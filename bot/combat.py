@@ -1,0 +1,803 @@
+"""
+Sorceress combat: buffs, threat clustering, kiting, and element switching.
+
+On immunity handling -- the original spec asked us to "read immunity
+indicators beneath the monster nameplate".  That cannot work: D2R only
+renders a nameplate for the monster under the cursor, so reading immunities
+for a pack means hovering each monster in turn, several hundred milliseconds
+apiece, mid-fight.  Two things replace it here:
+
+1. STATIC EXPECTATION.  Route areas declare which immunities are common
+   there, so we pick the right opening element before the first cast.
+2. STALEMATE DETECTION.  If a cluster survives `element_switch_after_sec` of
+   sustained casting, it is treated as immune to the current element and we
+   switch; if it survives the switch too, we abandon it.  This is empirical
+   and needs no OCR.
+
+Without the stalemate timeout a Blizzard sorceress facing a cold-immune pack
+loops in COMBAT_ENGAGE forever, because the threat never clears and the
+"area clear" counter never advances.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass
+from typing import Callable, Dict, List, Optional, Set, Tuple
+
+
+from .config import BotConfig
+from .input_controller import InputController
+from .logkit import get_logger
+from .targeting import TargetingSystem
+from .vision import Blob, Cluster, ScreenCapture, cluster_blobs
+
+logger = get_logger("combat")
+
+
+# Element each build's primary skill deals, and the fallback element.
+BUILD_ELEMENTS: Dict[str, Tuple[str, str]] = {
+    "blizzard": ("cold", "fire"),
+    "orb":      ("cold", "lightning"),
+    "meteor":   ("fire", "cold"),
+    "nova":     ("lightning", "cold"),
+}
+
+
+@dataclass
+class BuffState:
+    last_cast: float = 0.0
+    duration: float = 120.0
+
+    def expired(self, now: float) -> bool:
+        return (now - self.last_cast) > self.duration
+
+
+@dataclass
+class EngageState:
+    started: float = 0.0
+    using_secondary: bool = False
+    casts: int = 0
+    clear_ticks: int = 0
+    abandoned: bool = False
+    consecutive_kites: int = 0
+    last_kite_pos: Optional[Tuple[float, float]] = None
+    kite_stuck_count: int = 0
+
+
+class SorceressCombat:
+    def __init__(self, cfg: BotConfig, input_ctrl: InputController,
+                 capture: ScreenCapture,
+                 targeting: Optional[TargetingSystem] = None,
+                 learner=None):
+        self.cfg = cfg
+        self.input = input_ctrl
+        self.capture = capture
+        self.skill_known = None          # set by the engine (memory)
+        self._skipped: set = set()
+        # Detection is pluggable: exact unit data from memory when it is
+        # available, a trained detector when it is not, colour clustering
+        # only as a last resort. See targeting.py.
+        self.targeting = targeting
+        self.learner = learner
+        self.hp_pct_now: Optional[Callable[[], float]] = None
+        self.mana_pct_now: Optional[Callable[[], float]] = None
+        self._rl_prev_monsters: Optional[int] = None
+        self._rl_prev_hp: float = 100.0
+        self._rl_stance: Optional[str] = None
+        self._rl_features = None
+
+        c = cfg.combat
+        self.buffs: Dict[str, BuffState] = {
+            "frozen_armor": BuffState(0.0, c.frozen_armor_duration_sec),
+            "energy_shield": BuffState(0.0, c.energy_shield_duration_sec),
+            "battle_orders": BuffState(0.0, c.battle_orders_duration_sec),
+        }
+        self.engage = EngageState()
+        self.element_switch_after_sec = 12.0
+        self.expected_immunities: Set[str] = set()
+        # Set by the engine when memory is attached: current mana (absolute).
+        self.mana_now: Optional[Callable[[], Optional[int]]] = None
+        self._cast_cost: float = float(cfg.combat.min_cast_mana)
+        self._meleeing = False
+        self._warned_no_switch = False
+        self._warned_no_melee = False
+        self.character = None
+        self._safe_trail: List[Tuple[float, float]] = []
+        self.is_clear_ground: Optional[Callable[[float, float], Optional[bool]]] = None
+
+    # ------------------------------------------------------------------
+    # Buffs
+    # ------------------------------------------------------------------
+
+    def set_area_immunities(self, immunities: Set[str]) -> None:
+        """Called by the route runner when entering a new area."""
+        self.expected_immunities = set(immunities or ())
+
+    def _primary_element(self) -> str:
+        return BUILD_ELEMENTS.get(self.cfg.build, ("cold", "fire"))[0]
+
+    def _secondary_element(self) -> str:
+        return BUILD_ELEMENTS.get(self.cfg.build, ("cold", "fire"))[1]
+
+    def attack_key(self) -> str:
+        """Pick primary or secondary skill, honouring expected immunities."""
+        if self.engage.using_secondary:
+            return self.cfg.keys.secondary_aoe
+        if self._primary_element() in self.expected_immunities:
+            logger.info("Area is %s-immune heavy; opening with secondary",
+                        self._primary_element())
+            self.engage.using_secondary = True
+            return self.cfg.keys.secondary_aoe
+        return self.cfg.keys.primary_aoe
+
+    def maintain_buffs(self, force: bool = False) -> bool:
+        """Recast expired buffs.  Returns True if anything was cast."""
+        in_town = getattr(self, "in_town", None)
+        if callable(in_town):
+            try:
+                if in_town():
+                    return False
+            except Exception:
+                pass
+        now = time.monotonic()
+        did = False
+        k = self.cfg.keys
+        c = self.cfg.combat
+
+        if c.use_cta and (force or self.buffs["battle_orders"].expired(now)):
+            logger.info("Refreshing CTA Battle Orders / Battle Command")
+            self.input.press_key(k.weapon_swap)
+            time.sleep(0.35)
+            self.input.cast_self(k.battle_command)
+            time.sleep(self.cfg.timing.spell_sec())
+            self.input.cast_self(k.battle_orders)
+            time.sleep(self.cfg.timing.spell_sec())
+            self.input.press_key(k.weapon_swap)
+            time.sleep(0.35)
+            self.buffs["battle_orders"].last_cast = now
+            did = True
+
+        if (force or self.buffs["frozen_armor"].expired(now)) \
+                and self._knows_buff("frozen_armor", 0):
+            label = self._buff_label(0, "Frozen Armor")
+            logger.info("Refreshing %s", label)
+            self.input.cast_self(k.frozen_armor)
+            time.sleep(self.cfg.timing.spell_sec())
+            self.buffs["frozen_armor"].last_cast = now
+            did = True
+
+        want_second = c.use_energy_shield or (
+            self.character is not None
+            and len(getattr(self.character, "buffs", ())) > 1)
+        if want_second and (force or self.buffs["energy_shield"].expired(now)) \
+                and self._knows_buff("energy_shield", 1):
+            label = self._buff_label(1, "Energy Shield")
+            logger.info("Refreshing %s", label)
+            self.input.cast_self(k.energy_shield)
+            time.sleep(self.cfg.timing.spell_sec())
+            self.buffs["energy_shield"].last_cast = now
+            did = True
+
+        return did
+
+    def _buff_label(self, index: int, default: str) -> str:
+        char = getattr(self, "character", None)
+        if char is not None and getattr(char, "buffs", None):
+            if index < len(char.buffs):
+                return char.label(char.buffs[index])
+        return default
+
+    def _knows_buff(self, skill: str, index: int) -> bool:
+        char = getattr(self, "character", None)
+        if char is not None and getattr(char, "buffs", None) is not None:
+            if index >= len(char.buffs):
+                return False
+            fn = getattr(self, "skill_known", None)
+            if fn is not None:
+                try:
+                    if fn(char.buffs[index]) is False:
+                        return False
+                except Exception:
+                    pass
+            return True
+        return self._knows(skill)
+
+    def _combat_kind(self) -> str:
+        char = getattr(self, "character", None)
+        return (getattr(char, "kind", "") or "ranged") if char is not None else "ranged"
+
+    def _has_attack_skill(self) -> bool:
+        char = getattr(self, "character", None)
+        if char is not None:
+            return getattr(char, "attack", None) is not None
+        return True
+
+    def _knows_support_cast(self) -> bool:
+        char = getattr(self, "character", None)
+        if char is not None:
+            if getattr(char, "class_id", None) == 1:
+                return self._knows("static_field")
+            return bool(getattr(char, "curses", None))
+        return self._knows("static_field")
+
+    def _knows(self, skill: str) -> bool:
+        """False only when the game says the skill is not learned. Casting an
+        unlearned buff presses an unbound key and right-clicks the player:
+        that casts whatever IS on the right button (Fire Bolt at your feet)."""
+        fn = getattr(self, "skill_known", None)
+        if fn is None:
+            return True
+        try:
+            known = fn(skill)
+        except Exception:
+            return True
+        if known is False:
+            if skill not in self._skipped:
+                logger.info("Skipping %s: not learned yet", skill)
+                self._skipped.add(skill)
+            return False
+        return True
+
+    # ------------------------------------------------------------------
+    # Threat detection
+    # ------------------------------------------------------------------
+
+    def scan_threats(self) -> List[Cluster]:
+        """Find hostile clusters, via whichever backend is trustworthy.
+
+        Returns Clusters so the kiting and AoE logic is unchanged whether
+        the targets came from the unit list, a trained detector, or colour.
+        """
+        if self.targeting is None:
+            return []
+        targets = [t for t in self.targeting.scan() if t.hostile]
+        tactics = getattr(self, "tactics", None)
+        if tactics is not None:
+            # monsters left alone for a while (out of reach behind walls)
+            targets = [t for t in targets if not tactics.ignored(t.unit_id)]
+        self._targets = targets
+        if not targets or min(t.distance_px for t in targets) > 360.0:
+            self._record_safe_pos()
+        if not targets:
+            return []
+
+        px, py = self.cfg.player_center_x, self.cfg.player_center_y
+        # Memory and YOLO give per-unit positions, so group them into packs
+        # the same way, and let the AoE aim at the densest group.
+        blobs = [Blob(t.x, t.y, max(1, int(100 * max(t.confidence, 0.1))))
+                 for t in targets]
+        clusters = cluster_blobs(blobs,
+                                 self.cfg.combat.cluster_merge_radius_px)
+        for c in clusters:
+            c.distance_px = math.hypot(c.x - px, c.y - py)
+        clusters.sort(key=lambda c: c.distance_px)
+        return clusters
+
+    def detection_quality(self) -> str:
+        return (self.targeting.describe_quality() if self.targeting
+                else "no targeting system attached")
+
+    # ------------------------------------------------------------------
+    # Engagement
+    # ------------------------------------------------------------------
+
+    def _clock(self) -> float:
+        fn = getattr(self.input, "active_clock", None)
+        return float(fn()) if callable(fn) else time.monotonic()
+
+    def begin_engagement(self) -> None:
+        self.engage = EngageState(started=self._clock())
+        self._rl_prev_monsters = None
+        self._rl_prev_hp = (float(self.hp_pct_now())
+                            if callable(self.hp_pct_now) else 100.0)
+        self._rl_stance = None
+        self._rl_features = None
+        self._warned_no_melee = False
+
+    def _rl_observe_outcome(self, cur_monsters: int, *,
+                            cleared: bool = False,
+                            abandoned: bool = False) -> None:
+        if self.learner is None or self._rl_prev_monsters is None:
+            return
+        cur_hp = (float(self.hp_pct_now())
+                  if callable(self.hp_pct_now) else self._rl_prev_hp)
+        r = self.learner.compute_combat_reward(
+            monsters_before=self._rl_prev_monsters,
+            monsters_after=cur_monsters,
+            hp_before=self._rl_prev_hp,
+            hp_after=cur_hp,
+            cleared=cleared,
+            abandoned=abandoned,
+        )
+        self.learner.record_combat_outcome(
+            r,
+            stance=self._rl_stance,
+            features=self._rl_features,
+            episode_done=cleared or abandoned,
+        )
+        self._rl_prev_monsters = cur_monsters
+        self._rl_prev_hp = cur_hp
+
+    def _record_safe_pos(self) -> None:
+        """Remember recently stood-on threat-free coordinates so kiting can
+        retreat along cleared ground rather than blindly into new packs."""
+        pos_fn = getattr(self, "player_world", None)
+        if not callable(pos_fn):
+            return
+        try:
+            here = pos_fn()
+        except Exception:
+            here = None
+        if here is None:
+            return
+        hx, hy = float(here[0]), float(here[1])
+        trail = getattr(self, "_safe_trail", None)
+        if trail is None:
+            self._safe_trail = [(hx, hy)]
+            return
+        if trail:
+            last_x, last_y = trail[-1]
+            dist = math.hypot(hx - last_x, hy - last_y)
+            if dist > 80.0:
+                trail.clear()
+            elif dist < 4.0:
+                return
+        trail.append((hx, hy))
+        if len(trail) > 24:
+            del trail[0]
+
+    def _target_power(self, t, tactics) -> float:
+        """Weight danger by monster rank so kiting strongly avoids running
+        into another pack -- especially champions/uniques/summoners."""
+        if tactics is not None:
+            try:
+                from .memory.d2r_tactics import (
+                    F_CHAMPION, F_SUPERUNIQUE, F_UNIQUE, SUMMONERS,
+                )
+                uid = getattr(t, "unit_id", -1)
+                cls = getattr(t, "type_id", -1)
+                fl = tactics.flags(uid) if uid >= 0 else 0
+                if fl & (F_UNIQUE | F_SUPERUNIQUE):
+                    return 4.0
+                if cls in SUMMONERS:
+                    return 3.0
+                if fl & F_CHAMPION:
+                    return 2.5
+            except Exception:
+                pass
+        return float(getattr(t, "power", 1.0) or 1.0)
+
+    def _pick_kite_point(
+        self,
+        cluster: Cluster,
+        here: Optional[Tuple[float, float]],
+        ux: float,
+        uy: float,
+        use_tele: bool,
+    ) -> Tuple[int, int]:
+        px, py = self.cfg.player_center_x, self.cfg.player_center_y
+        step_px = float(self.cfg.combat.safe_cast_distance_px)
+        tactics = getattr(self, "tactics", None)
+        targets = getattr(self, "_targets", None) or []
+        trail = getattr(self, "_safe_trail", None) or []
+        clear_fn = getattr(self, "is_clear_ground", None)
+        if (tactics is None and len(targets) <= 1 and not trail
+                and clear_fn is None):
+            return int(px + ux * step_px), int(py + uy * step_px)
+
+        sw = int(getattr(self.cfg, "screen_width", 1920) or 1920)
+        sh = int(getattr(self.cfg, "screen_height", 1080) or 1080)
+        kx, ky = sw / 1920.0, sh / 1080.0
+        iso_a = 28.5 * kx
+        iso_b = 14.25 * ky
+
+        m = None
+        line_fn = None
+        if tactics is not None:
+            try:
+                m = tactics.local_map()
+                from .memory.d2r_tactics import line_clear
+                line_fn = line_clear
+            except Exception:
+                m = None
+
+        powered = [(t, self._target_power(t, tactics)) for t in targets]
+        best_score = -1e18
+        best_xy: Optional[Tuple[int, int]] = None
+        angles = (0, 25, -25, 50, -50, 75, -75, 100, -100, 125, -125, 150, -150, 180)
+        for deg in angles:
+            rad = math.radians(deg)
+            ca, sa = math.cos(rad), math.sin(rad)
+            dx_u = ux * ca - uy * sa
+            dy_u = ux * sa + uy * ca
+            sx = int(max(60, min(sw - 60, px + dx_u * step_px)))
+            sy = int(max(60, min(int(sh * 0.76), py + dy_u * step_px)))
+
+            score = 15.0 * ca
+            wx = wy = None
+            if here is not None:
+                a_off = (sx - px) / (iso_a or 28.5)
+                b_off = (sy - py) / (iso_b or 14.25)
+                wx = here[0] + (a_off + b_off) / 2.0
+                wy = here[1] + (b_off - a_off) / 2.0
+                if m is not None:
+                    gx = int(wx) - m.x0
+                    gy = int(wy) - m.y0
+                    mh, mw = m.walk.shape
+                    if not (0 <= gx < mw and 0 <= gy < mh) or not m.walk[gy, gx]:
+                        continue
+                    if not use_tele and line_fn is not None:
+                        if line_fn(m.walk, m.x0, m.y0, here, (wx, wy)) is False:
+                            score -= 180.0
+
+                if callable(clear_fn):
+                    try:
+                        vis = clear_fn(wx, wy)
+                    except Exception:
+                        vis = None
+                    if vis is True:
+                        score += 45.0
+                    elif vis is False:
+                        score -= 35.0
+                if trail:
+                    min_d = min(math.hypot(wx - tx, wy - ty) for tx, ty in trail)
+                    if min_d <= 12.0:
+                        score += 35.0 * (1.0 - min_d / 16.0)
+
+            for t, pwr in powered:
+                d_scr = math.hypot(sx - t.x, sy - t.y)
+                d_now = math.hypot(px - t.x, py - t.y)
+                if d_scr < 200.0:
+                    score -= 500.0 * pwr * (200.0 - d_scr) / 200.0
+                if d_scr < d_now:
+                    score -= 140.0 * pwr * (d_now - d_scr) / max(80.0, d_now)
+                score += min(420.0, d_scr) * 0.15 * pwr
+
+            if score > best_score:
+                best_score = score
+                best_xy = (sx, sy)
+
+        if best_xy is not None:
+            return best_xy
+        return int(px + ux * step_px), int(py + uy * step_px)
+
+    def _kite_from(self, cluster: Cluster) -> None:
+        pos_fn = getattr(self, "player_world", None)
+        here = None
+        if callable(pos_fn):
+            try:
+                here = pos_fn()
+            except Exception:
+                here = None
+        if here is not None and self.engage.last_kite_pos is not None:
+            if math.hypot(here[0] - self.engage.last_kite_pos[0],
+                          here[1] - self.engage.last_kite_pos[1]) < 2.0:
+                self.engage.kite_stuck_count += 1
+            else:
+                self.engage.kite_stuck_count = 0
+        else:
+            self.engage.kite_stuck_count = 0
+        self.engage.last_kite_pos = here
+        self.engage.consecutive_kites += 1
+
+        px, py = self.cfg.player_center_x, self.cfg.player_center_y
+        vx, vy = px - cluster.x, py - cluster.y
+        norm = math.hypot(vx, vy) or 1.0
+        ux, uy = vx / norm, vy / norm
+        if self.engage.kite_stuck_count > 0:
+            deg = (90, -90, 135, -135, 180)[
+                (self.engage.kite_stuck_count - 1) % 5]
+            rad = math.radians(deg)
+            ca, sa = math.cos(rad), math.sin(rad)
+            ux, uy = ux * ca - uy * sa, ux * sa + uy * ca
+        knows_tele = self._knows("teleport")
+        mana = self._mana()
+        mana_val = 100 if mana is None else int(mana)
+        min_kite_mana = int(getattr(self.cfg.combat, "teleport_kite_min_mana", 45))
+        close_px = int(getattr(self.cfg.combat, "teleport_kite_close_px", 115))
+        char_lvl = int(getattr(getattr(self, "character", None), "level", 0)
+                       or getattr(self.cfg, "character_level", 1) or 1)
+        hp_pct = float(self.hp_pct_now()) if callable(self.hp_pct_now) else 100.0
+        use_tele = (
+            knows_tele
+            and mana_val >= min_kite_mana
+            and (cluster.distance_px <= close_px
+                 or hp_pct < 55.0
+                 or char_lvl >= 24
+                 or mana_val >= 90
+                 or self.engage.kite_stuck_count > 0)
+        )
+        ex, ey = self._pick_kite_point(cluster, here, ux, uy, use_tele)
+        if use_tele:
+            logger.info("Threat at %.0fpx -> kiting to (%d,%d)",
+                        cluster.distance_px, ex, ey)
+            self.input.cast_at(self.cfg.keys.teleport, ex, ey)
+            time.sleep(self.cfg.timing.teleport_sec())
+        else:
+            logger.info("Threat at %.0fpx -> walk-kiting to (%d,%d)",
+                        cluster.distance_px, ex, ey)
+            self.input.click(ex, ey, button="left")
+            time.sleep(0.28)
+
+    def tick(self) -> bool:
+        """One combat tick.  True = still engaged, False = area clear."""
+        self.maintain_buffs()
+        clusters = self.scan_threats()
+
+        if not clusters:
+            self.engage.clear_ticks += 1
+            still = self.engage.clear_ticks < self.cfg.combat.clear_confirm_ticks
+            if not still:
+                self._rl_observe_outcome(0, cleared=True)
+            return still
+
+        # A weak backend has to clear a higher bar before the bot commits.
+        # Previously the heuristic's low confidence was cosmetic -- the bot
+        # engaged a lone red blood decal exactly as it engaged an exact
+        # memory target.
+        if (self.targeting is not None
+                and self.targeting.confidence_floor < 0.5):
+            credible = [c for c in clusters if c.count >= 2]
+            if not credible:
+                self.engage.clear_ticks += 1
+                return (self.engage.clear_ticks
+                        < self.cfg.combat.clear_confirm_ticks)
+            clusters = credible
+
+        self.engage.clear_ticks = 0
+        now = self._clock()
+        elapsed = now - self.engage.started
+
+        # Stalemate -> switch element, then abandon. With exact (memory)
+        # targets a slow kill is NOT evidence of immunity: on 2026-11-15 the
+        # bot ran dry, the pack lived 12 s, and it switched to a key with no
+        # spell on it. Element switching there waits for real resist data.
+        exact = (self.targeting is not None
+                 and self.targeting.confidence_floor >= 0.99)
+        if exact and elapsed > self.element_switch_after_sec \
+                and not self._warned_no_switch:
+            logger.info("Pack alive %.0fs; not switching element (memory "
+                        "targets: slow kill is not proof of immunity)",
+                        elapsed)
+            self._warned_no_switch = True
+        if (not exact and elapsed > self.element_switch_after_sec
+                and not self.engage.using_secondary):
+            logger.warning("Pack alive after %.0fs of %s damage -- switching "
+                           "to %s (likely immune)", elapsed,
+                           self._primary_element(), self._secondary_element())
+            self.engage.using_secondary = True
+        if elapsed > self.cfg.combat.engage_timeout_sec:
+            logger.warning("Engagement timeout (%.0fs) -- abandoning pack",
+                           elapsed)
+            self.engage.abandoned = True
+            self._rl_observe_outcome(sum(c.count for c in clusters),
+                                     abandoned=True)
+            return False
+
+        nearest = clusters[0]
+        densest = max(clusters, key=lambda c: c.area)
+        kind = self._combat_kind()
+
+        # 0. Out of mana -> low-level characters melee until mana refills, but
+        #    past `melee_when_oom_max_level` (default 15) ranged casters kite
+        #    safely and wait for mana instead of running into melee danger.
+        mana = self._mana()
+        if mana is not None and self.cfg.combat.melee_when_oom:
+            need = max(self.cfg.combat.min_cast_mana, self._cast_cost)
+            char_lvl = int(getattr(getattr(self, "character", None),
+                                   "level", 0)
+                           or getattr(self.cfg, "character_level", 1) or 1)
+            max_melee_lvl = int(getattr(self.cfg.combat,
+                                        "melee_when_oom_max_level", 15))
+            if kind != "melee" and char_lvl > max_melee_lvl:
+                self._meleeing = False
+                if mana < need:
+                    if not self._warned_no_melee:
+                        logger.info(
+                            "Out of mana (%d < %.0f) at level %d (> %d) -- "
+                            "kiting/waiting for mana instead of melee",
+                            mana, need, char_lvl, max_melee_lvl)
+                        self._warned_no_melee = True
+                    if nearest.distance_px < self.cfg.combat.danger_kite_radius_px:
+                        self._kite_from(nearest)
+                    else:
+                        time.sleep(0.25)
+                    return True
+                self._warned_no_melee = False
+            else:
+                if self._meleeing:
+                    if mana >= need * self.cfg.combat.resume_casting_casts:
+                        logger.info("Mana back to %d -- casting again", mana)
+                        self._meleeing = False
+                elif mana < need:
+                    logger.info("Out of mana (%d < %.0f) -- staff melee until it "
+                                "refills", mana, need)
+                    self._meleeing = True
+                if self._meleeing:
+                    self.engage.consecutive_kites = 0
+                    self.input.click(nearest.x, nearest.y, button="left")
+                    time.sleep(0.35)
+                    return True
+
+        if not self._has_attack_skill():
+            self.engage.consecutive_kites = 0
+            self.input.click(nearest.x, nearest.y, button="left")
+            time.sleep(0.35)
+            return True
+
+        # Online RL stance selection & incremental reward update
+        total_monsters = sum(c.count for c in clusters)
+        self._rl_observe_outcome(total_monsters)
+        kite_scale = 1.0
+        support_boost = False
+        if self.learner is not None:
+            from .rl_learner import build_combat_features, STANCE_PARAMS
+            cur_hp = (float(self.hp_pct_now())
+                      if callable(self.hp_pct_now) else 100.0)
+            if callable(self.mana_pct_now):
+                cur_mp = float(self.mana_pct_now())
+                if cur_mp < 0:
+                    cur_mp = 100.0
+            else:
+                cur_mp = float(mana) if mana is not None else 100.0
+            feats = build_combat_features(
+                hp_pct=cur_hp,
+                mp_pct=min(100.0, max(0.0, cur_mp)),
+                monster_count=total_monsters,
+                closest_dist_px=nearest.distance_px,
+                combat_kind=kind,
+            )
+            stance = self.learner.select_combat_stance(feats)
+            params = STANCE_PARAMS.get(stance, STANCE_PARAMS["balanced"])
+            kite_scale = params["kite_scale"]
+            support_boost = params["support_boost"] > 0.5
+            self._rl_stance = stance
+            self._rl_features = feats
+            self._rl_prev_monsters = total_monsters
+            self._rl_prev_hp = cur_hp
+
+        # 1. Kite if anything is inside the danger radius (except melee/nova),
+        #    capped at 2 consecutive kites so cornered threats still get hit.
+        kite_r = self.cfg.combat.danger_kite_radius_px * kite_scale
+        if kind == "nova":
+            kite_r *= 0.45
+        if (kind != "melee" and nearest.distance_px < kite_r
+                and self.engage.consecutive_kites < 2):
+            self._kite_from(nearest)
+            return True
+
+        # 1b. Memory targets: summoners first, line of sight, reposition
+        #     when the casts do not land (bot/memory/d2r_tactics.py).
+        tactics = getattr(self, "tactics", None)
+        if exact and tactics is not None and getattr(self, "_targets", None):
+            tactics.active_element = (
+                self._secondary_element() if self.engage.using_secondary
+                else self._primary_element())
+            if self._tactical_tick(tactics):
+                return True
+
+        # Close in for PBAoE (Nova/Hammers/War Cry) or melee builds.
+        if kind == "nova" and densest.distance_px > 180:
+            self.input.cast_at(self.cfg.keys.teleport, densest.x, densest.y)
+            time.sleep(self.cfg.timing.teleport_sec())
+            return True
+        if kind == "melee" and nearest.distance_px > 160:
+            self.input.click(nearest.x, nearest.y, button="left")
+            time.sleep(0.3)
+            return True
+
+        # 2. Static Field / support curse on a fixed cadence (or RL support_first).
+        every = self.cfg.combat.static_field_every_n_casts
+        if (((every > 0 and self.engage.casts % every == 0)
+             or (support_boost and self.engage.casts == 0))
+                and self._knows_support_cast()
+                and densest.distance_px <= self.cfg.combat.static_field_radius_px):
+            self.input.cast_at(self.cfg.keys.static_field, densest.x, densest.y)
+            time.sleep(self.cfg.timing.spell_sec())
+
+        # 3. Primary (or fallback) AoE on the densest cluster (or nearest for melee).
+        target_cluster = nearest if kind == "melee" else densest
+        key = self.attack_key()
+        logger.info("AoE [%s] on cluster of %d at (%d,%d) %.0fpx",
+                    key, target_cluster.count, target_cluster.x,
+                    target_cluster.y, target_cluster.distance_px)
+        before = self._mana()
+        self.input.cast_at(key, target_cluster.x, target_cluster.y)
+        self.engage.casts += 1
+        self.engage.consecutive_kites = 0
+        time.sleep(self.cfg.timing.spell_sec())
+        after = self._mana()
+        if before is not None and after is not None and 0 < before - after < 60:
+            # Learn the real cost (regen only makes this an underestimate).
+            self._cast_cost = max(self._cast_cost * 0.7 + (before - after) * 0.3,
+                                  float(self.cfg.combat.min_cast_mana))
+        return True
+
+    def _tactical_tick(self, tactics) -> bool:
+        """One tick against the target tactics picks. False = fall back to
+        the cluster logic below."""
+        pos = getattr(self, "player_world", None)
+        here = pos() if callable(pos) else None
+        if here is None:
+            return False
+        choice = tactics.choose(self._targets, here)
+        if choice is None:
+            return False
+        t = choice.target
+        if choice.action == "skip":
+            return True                       # re-scan next tick without it
+        if not self._has_attack_skill():
+            self.input.click(t.x, t.y, button="left")
+            time.sleep(0.35)
+            return True
+        kind = self._combat_kind()
+        if choice.action == "move":
+            moved = False
+            goal = getattr(choice, "vantage", None) or t.world
+            if tactics.move is not None and goal is not None:
+                try:
+                    moved = bool(tactics.move(goal))
+                except Exception as exc:
+                    logger.warning("TACTICS: move failed: %s", exc)
+            logger.info("TACTICS: %s -> %s", choice.reason,
+                        "moving" if moved else "could not move")
+            if not moved:
+                self.input.click(t.x, t.y, button="left")   # walk-click
+                time.sleep(0.3)
+            return True
+        if kind == "nova" and t.distance_px > 180:
+            moved = False
+            if tactics.move is not None and t.world is not None:
+                try:
+                    moved = bool(tactics.move(t.world))
+                except Exception:
+                    moved = False
+            if not moved:
+                self.input.cast_at(self.cfg.keys.teleport, t.x, t.y)
+                time.sleep(self.cfg.timing.teleport_sec())
+            return True
+        if kind == "melee" and t.distance_px > 160:
+            moved = False
+            if tactics.move is not None and t.world is not None:
+                try:
+                    moved = bool(tactics.move(t.world))
+                except Exception:
+                    moved = False
+            if not moved:
+                self.input.click(t.x, t.y, button="left")
+                time.sleep(0.3)
+            return True
+        # cast
+        every = self.cfg.combat.static_field_every_n_casts
+        if (every > 0 and self.engage.casts % every == 0
+                and self._knows_support_cast()
+                and t.distance_px <= self.cfg.combat.static_field_radius_px):
+            self.input.cast_at(self.cfg.keys.static_field, t.x, t.y)
+            time.sleep(self.cfg.timing.spell_sec())
+        key = self.attack_key()
+        logger.info("CAST [%s] at %s target %d (%d,%d) %.0fpx -- %s", key,
+                    "summoner" if choice.tier >= 3 else
+                    "elite" if choice.tier >= 2 else "normal",
+                    t.unit_id, t.x, t.y, t.distance_px, choice.reason)
+        before = self._mana()
+        self.input.cast_at(key, t.x, t.y)
+        self.engage.casts += 1
+        self.engage.consecutive_kites = 0
+        tactics.note_cast(t)
+        time.sleep(self.cfg.timing.spell_sec())
+        after = self._mana()
+        if before is not None and after is not None and 0 < before - after < 60:
+            self._cast_cost = max(self._cast_cost * 0.7 + (before - after) * 0.3,
+                                  float(self.cfg.combat.min_cast_mana))
+        return True
+
+    def _mana(self) -> Optional[int]:
+        fn = self.mana_now
+        if fn is None:
+            return None
+        try:
+            return fn()
+        except Exception:
+            return None

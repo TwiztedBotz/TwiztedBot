@@ -1,0 +1,1413 @@
+"""
+Walking with the game's own map: leave town, sweep a level room by room,
+go to the next level, and go to monsters -- planned on the collision map of
+the loaded rooms (bot/memory/d2r_map.py), executed with ordinary clicks.
+
+Why this exists: on 2026-11-15 the screen-based explorer walked the
+character back into the Rogue Encampment and then spent 70+ "runs" pressing
+it against the palisade next to Charsi, because nothing told it which area
+it was in or where the walls were. Memory tells us both.
+
+Plan per step:
+  1. read the collision of the loaded rooms (about 120x120 world units),
+  2. flood-fill a distance field from the player over walkable cells
+     (shrunk by one cell so paths keep off walls),
+  3. pick a goal cell -- the target itself if it is in the loaded area and
+     reachable, otherwise the reachable cell that best trades closeness to
+     the target against path length and against places we keep revisiting,
+  4. walk back down the distance field to get the path, and click the
+     farthest point on it that is in a straight walkable line and on
+     screen. Teleport replaces the click when the skill is learned and we
+     are not in town.
+
+Nothing here writes memory or injects anything; it only decides where to
+click.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+import time
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Set, Tuple
+
+import numpy as np
+
+from ..config import BotConfig
+from ..logkit import get_logger
+from .d2r import D2RReader, LEVEL, MANA, MAXMANA, UNIT_MONSTER, UNIT_OBJECT
+from .d2r_map import (TOWN_EXIT, TOWNS, LocalMap, MapReader, RoomRect,
+                      level_name)
+
+logger = get_logger("memory.d2r_nav")
+
+Cell = Tuple[int, int]
+
+# Act 1..5 wilderness, in the order a levelling character clears them.
+NEXT_LEVEL = {2: 3, 3: 4, 4: 5, 5: 6, 6: 7,
+              41: 42, 42: 43, 76: 77, 77: 78,
+              104: 105, 105: 106, 110: 111, 111: 112}
+
+# Side areas lead nowhere new: once cleared, walk back to where they hang
+# off the main path (2026-11-15 13:19: the bot re-swept an empty Burial
+# Grounds every few seconds because it had no "next" level).
+SIDE_RETURN = {17: 3, 8: 2, 9: 3, 13: 9, 18: 17, 19: 17, 10: 4, 14: 10,
+               11: 6, 15: 11, 12: 7, 16: 12}
+
+# Levels joined by a walkable border (no cave entrance or waypoint needed).
+WALK_LINKS = {1: [2], 2: [1, 3], 3: [2, 4, 17], 4: [3], 17: [3],
+              5: [6], 6: [5, 7], 7: [6, 26], 26: [7, 27], 27: [26, 28],
+              40: [41], 41: [40, 42], 42: [41, 43], 43: [42, 44],
+              44: [43, 45], 75: [76], 76: [75, 77], 77: [76, 78],
+              78: [77, 79], 79: [78, 80], 80: [79, 81], 81: [80, 82],
+              82: [81, 83], 103: [104], 104: [103, 105], 105: [104, 106],
+              106: [105, 107], 107: [106, 108], 108: [107],
+              109: [110], 110: [109, 111], 111: [110, 112],
+              112: [111, 113]}
+
+
+# Cave and dungeon entrances, tower doors and stairs: WARPS, not walkable
+# borders. The character clicks the entrance (a tile unit, type 5) and the
+# game moves it to the other level. Acts 1-5 (Levels.txt ids).
+WARP_LINKS = {2: [8], 8: [2], 3: [9], 9: [3, 13], 13: [9],
+              17: [18, 19], 18: [17], 19: [17],
+              4: [10], 10: [4, 5, 14], 5: [10], 14: [10],
+              6: [11, 20], 11: [6, 15], 15: [11],
+              20: [6, 21], 21: [20, 22], 22: [21, 23], 23: [22, 24],
+              24: [23, 25], 25: [24],
+              7: [12], 12: [7, 16], 16: [12],
+              27: [28], 28: [27, 29], 29: [28, 30], 30: [29, 31],
+              31: [30, 32], 32: [31],
+              33: [34], 34: [33, 35], 35: [34, 36], 36: [35, 37], 37: [36],
+              # Act 2
+              40: [47, 50], 47: [40, 48], 48: [47, 49], 49: [48],
+              41: [55], 55: [41, 59], 59: [55],
+              42: [56], 56: [42, 57], 57: [56, 60], 60: [57],
+              43: [62], 62: [43, 63], 63: [62, 64], 64: [63],
+              44: [65], 65: [44],
+              45: [58], 58: [45, 61], 61: [58],
+              50: [40, 51], 51: [50, 52], 52: [51, 53], 53: [52, 54],
+              54: [53, 74], 74: [54, 46], 46: [74, 73], 73: [46],
+              # Act 3
+              76: [84, 85], 84: [76], 85: [76],
+              78: [91], 91: [78],
+              80: [93, 94], 93: [80], 94: [80],
+              83: [100], 100: [83, 101], 101: [100, 102], 102: [101],
+              # Act 5
+              113: [114, 115], 114: [113], 115: [113, 117], 117: [115],
+              118: [120], 120: [118, 128], 128: [120, 129],
+              129: [128, 130], 130: [129, 131], 131: [130, 132], 132: [131]}
+WALK_EXTRA = {32: [33], 33: [32]}          # Inner Cloister -> Cathedral
+
+
+# Where a warp tile leads, by (level, tile class). The tile's position
+# changes every game but its class does not: in the Tower Cellars class 8 is
+# the way up and 9 the way down, in the Forgotten Tower 11 is the door out
+# to Black Marsh and 12 the stairs down. Verified live 2026-11-15 (17:44,
+# 18:04, 18:19, 18:56-18:57). Classes learned in play are added to
+# warp_classes.json; a class seen leading to two places is not used.
+WARP_CLASS_SEED = {(20, 11): 6, (20, 12): 21,
+                   (21, 8): 20, (21, 9): 22, (22, 8): 21, (22, 9): 23,
+                   (23, 8): 22, (23, 9): 24, (24, 8): 23, (24, 9): 25,
+                   (25, 8): 24}
+WARP_CLASS_FILE = "warp_classes.json"
+CONFLICT = -1
+
+
+def load_warp_classes(path: str = WARP_CLASS_FILE) -> Dict[Tuple[int, int],
+                                                           int]:
+    out = dict(WARP_CLASS_SEED)
+    try:
+        import json
+        import os
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                for k, v in json.load(f).items():
+                    lv, cl = (int(x) for x in k.split(":"))
+                    out[(lv, cl)] = int(v)
+    except Exception as exc:
+        logger.debug("warp classes not read: %s", exc)
+    return out
+
+
+def route_hop(here: int, target: int) -> Optional[Tuple[int, str]]:
+    """Next level on the way from here to target over walkable borders AND
+    warps: (level, "walk" | "warp"), or None."""
+    if here == target:
+        return None
+    links: Dict[int, List[Tuple[int, str]]] = {}
+    for src, kind in ((WALK_LINKS, "walk"), (WALK_EXTRA, "walk"),
+                      (WARP_LINKS, "warp")):
+        for a, bs in src.items():
+            for b in bs:
+                links.setdefault(a, []).append((b, kind))
+    prev: Dict[int, Optional[Tuple[int, str]]] = {here: None}
+    queue = [here]
+    while queue:
+        cur = queue.pop(0)
+        for nb, kind in links.get(cur, []):
+            if nb in prev:
+                continue
+            prev[nb] = (cur, kind)
+            if nb == target:
+                step = nb
+                while prev[step][0] != here:
+                    step = prev[step][0]
+                return step, prev[step][1]
+            queue.append(nb)
+    return None
+
+
+def route_len(here: int, target: int) -> Optional[int]:
+    """Number of level changes from here to target (walk + warp), or None
+    when there is no known way."""
+    n, cur, seen = 0, here, set()
+    while cur != target:
+        hop = route_hop(cur, target)
+        if hop is None or hop[0] in seen or n > 60:
+            return None
+        seen.add(cur)
+        cur = hop[0]
+        n += 1
+    return n
+
+
+def warp_linked(a: Optional[int], b: Optional[int]) -> bool:
+    """Are two levels joined by a warp (entrance, door, stairs)?"""
+    if a is None or b is None:
+        return False
+    return b in WARP_LINKS.get(a, []) or a in WARP_LINKS.get(b, [])
+
+
+def walk_hop(here: int, target: int) -> Optional[int]:
+    """Next level on a walking route from here to target, or None if the
+    target cannot be reached on foot (cave entrance / waypoint needed)."""
+    if here == target:
+        return None
+    prev = {here: None}
+    queue = [here]
+    while queue:
+        cur = queue.pop(0)
+        for nb in WALK_LINKS.get(cur, []):
+            if nb in prev:
+                continue
+            prev[nb] = cur
+            if nb == target:
+                step = nb
+                while prev[step] != here:
+                    step = prev[step]
+                return step
+            queue.append(nb)
+    return None
+
+
+REACH_WALK = 18          # world units per click when walking
+REACH_TELE = 30          # per teleport
+VISIT_RADIUS = 22        # a room counts as seen once we pass this close
+HEAT_BLOCK = 8           # world units per heat cell
+HEAT_WEIGHT = 15.0
+HEAT_CAP = 90.0
+PATH_WEIGHT = 0.1
+STUCK_MOVE = 1.0
+ROOM_FAIL_LIMIT = 6
+SCREEN_MARGIN = 60
+HUD_TOP_FRACTION = 0.76
+NPC_CLEARANCE = 3.5      # never click this close to a town NPC (talks)
+
+
+@dataclass
+class NavResult:
+    status: str               # moved | arrived | blocked | no_map | cleared
+    moved: bool = False
+    detail: str = ""
+    target: Optional[Tuple[float, float]] = None
+
+
+# ---------------------------------------------------------------- grid ops
+
+def _shift(a: np.ndarray, dy: int, dx: int, fill=False) -> np.ndarray:
+    out = np.full_like(a, fill)
+    h, w = a.shape
+    ys = slice(max(dy, 0), h + min(dy, 0))
+    xs = slice(max(dx, 0), w + min(dx, 0))
+    yd = slice(max(-dy, 0), h + min(-dy, 0))
+    xd = slice(max(-dx, 0), w + min(-dx, 0))
+    out[ys, xs] = a[yd, xd]
+    return out
+
+
+def erode(walk: np.ndarray) -> np.ndarray:
+    """Walkable cells whose four neighbours are walkable too."""
+    out = walk.copy()
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        out &= _shift(walk, dy, dx, False)
+    return out
+
+
+_N8 = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
+
+
+def distance_field(walk: np.ndarray, start: Cell, limit: int = 4000
+                   ) -> np.ndarray:
+    """Steps from start (8-connected) to every reachable cell, -1 elsewhere.
+    start is (cx, cy)."""
+    h, w = walk.shape
+    dist = np.full((h, w), -1, dtype=np.int32)
+    sx, sy = start
+    if not (0 <= sx < w and 0 <= sy < h):
+        return dist
+    passable = walk.copy()
+    passable[sy, sx] = True
+    frontier = np.zeros((h, w), dtype=bool)
+    frontier[sy, sx] = True
+    dist[sy, sx] = 0
+    reached = frontier.copy()
+    d = 0
+    while frontier.any() and d < limit:
+        d += 1
+        grown = np.zeros_like(frontier)
+        for dy, dx in _N8:
+            grown |= _shift(frontier, dy, dx, False)
+        new = grown & passable & ~reached
+        if not new.any():
+            break
+        dist[new] = d
+        reached |= new
+        frontier = new
+    return dist
+
+
+def backtrack(dist: np.ndarray, goal: Cell) -> List[Cell]:
+    """Path start..goal by walking down the distance field."""
+    gx, gy = goal
+    if dist[gy, gx] < 0:
+        return []
+    h, w = dist.shape
+    path = [(gx, gy)]
+    x, y = gx, gy
+    d = dist[gy, gx]
+    while d > 0:
+        best = None
+        for dy, dx in _N8:            # orthogonal first: straighter paths
+            nx, ny = x + dx, y + dy
+            if 0 <= nx < w and 0 <= ny < h and dist[ny, nx] == d - 1:
+                best = (nx, ny)
+                break
+        if best is None:
+            return []
+        x, y = best
+        d -= 1
+        path.append(best)
+    path.reverse()
+    return path
+
+
+def line_walkable(walk: np.ndarray, a: Cell, b: Cell) -> bool:
+    (x0, y0), (x1, y1) = a, b
+    n = max(abs(x1 - x0), abs(y1 - y0))
+    if n == 0:
+        return True
+    for i in range(n + 1):
+        x = int(round(x0 + (x1 - x0) * i / n))
+        y = int(round(y0 + (y1 - y0) * i / n))
+        if not walk[y, x]:
+            return False
+    return True
+
+
+# ------------------------------------------------------------- navigator
+
+class MemNavigator:
+    def __init__(self, cfg: BotConfig, reader: D2RReader, input_ctl,
+                 maps: Optional[MapReader] = None,
+                 interrupted: Optional[Callable[[], bool]] = None,
+                 sleep: Callable[[float], None] = time.sleep):
+        self.cfg = cfg
+        self.r = reader
+        self.input = input_ctl
+        self.maps = maps or MapReader(reader)
+        self.interrupted = interrupted or (lambda: False)
+        self.sleep = sleep
+        self._area: Optional[int] = None
+        self.visited: Dict[int, Set[int]] = {}
+        self.heat: Dict[int, Counter] = {}
+        self.room_fail: Counter = Counter()
+        self.stuck = 0
+        self.last_path: List[Tuple[float, float]] = []
+        self.last_goal: Optional[Tuple[float, float]] = None
+        self.last_click: Optional[Tuple[float, float]] = None
+        self._rng = random.Random(7)
+        self._levels: Dict[int, int] = {}
+        self._levels_at = 0.0
+        # (from level, to level) -> last point we stood on before crossing
+        self.exits: Dict[Tuple[int, int], Tuple[float, float]] = {}
+        # warps: (level, tile class, x, y) -> level it led to (learned)
+        self.warp_dest: Dict[Tuple[int, int, int, int], int] = {}
+        # (level, tile class) -> destination, kept across games
+        self.warp_class = load_warp_classes()
+        self._warp_click: Optional[Tuple[int, Tuple[int, int, int, int],
+                                         float]] = None
+        self._warp_tries: Counter = Counter()
+        self._warp_rooms: Dict[Tuple[int, int], list] = {}
+        self._border_prog: Dict[int, Tuple[float, int]] = {}
+        self._last_pos: Optional[Tuple[float, float]] = None
+        # set by the planner: the level to level up in
+        self.target_area: Optional[int] = None
+        self.objective_kind: str = ""
+        self.objective_quest: str = ""
+        self.cleared: Set[int] = set()
+        # (town level, target level) -> NavResult or None (walk)
+        self.waypoint_hook: Optional[Callable] = None
+        # d2r_acts.ActTravel: first trip into a new act (Warriv, Meshif ...)
+        self.act_travel = None
+        self.wp_known: Optional[Callable[[], Optional[set]]] = None
+        self.on_waypoint_active: Optional[Callable[[int], None]] = None
+        self.wp_done: Set[int] = set()
+        self._wp_announced: Set[int] = set()
+        self.wp_coords: Dict[int, Tuple[float, float]] = {}
+
+    def _known_levels(self) -> Dict[int, int]:
+        now = time.monotonic()
+        if now - self._levels_at > 2.0 or not self._levels:
+            self._levels = self.maps.levels()
+            self._levels_at = now
+        return self._levels
+
+    # ---- state ---------------------------------------------------------
+
+    def reset(self) -> None:
+        """New game: the map, the gate and every address are different."""
+        self.visited.clear()
+        self.heat.clear()
+        self.room_fail.clear()
+        self.exits.clear()
+        self.cleared.clear()
+        self.wp_done.clear()
+        self._wp_announced.clear()
+        self.wp_coords.clear()
+        self.warp_dest.clear()
+        self._warp_tries.clear()
+        self._warp_rooms.clear()
+        self._border_prog.clear()
+        self._warp_click = None
+        self._arrival = None
+        self._levels.clear()
+        self._area = None
+        self._last_pos = None
+        self.stuck = 0
+        self.maps.reset()
+
+    def _check_new_game(self) -> None:
+        try:
+            key = self.maps.game_key()
+        except Exception:
+            return
+        if key is None:
+            return
+        if getattr(self, "_game", None) not in (None, key):
+            logger.info("New game detected -- map memory reset")
+            self.reset()
+        self._game = key
+
+    def area(self) -> Optional[int]:
+        self._check_new_game()
+        a = self.maps.area()
+        if a is not None and a != self._area:
+            logger.info("AREA: %s -> %s", level_name(self._area),
+                        level_name(a))
+            if self._warp_click is not None and \
+                    self._warp_click[0] == self._area and \
+                    time.monotonic() - self._warp_click[2] < 15.0:
+                key = self._warp_click[1]
+                self.warp_dest[key] = a
+                self._learn_class(key, a)
+                logger.info("WARP: the entrance at %d,%d in %s leads to %s",
+                            key[2], key[3], level_name(self._area),
+                            level_name(a))
+                self._warp_click = None
+                # we stand next to the way back: learn it as soon as the
+                # tile loads (18:04 live: in the one-room Forgotten Tower
+                # the bot clicked the nearest tile -- the way back to Black
+                # Marsh -- instead of the stairs down)
+                self._arrival = (a, self._area, time.monotonic(), 0.0)
+            elif self._area is not None and warp_linked(self._area, a):
+                # Came through a warp the bot did not click (the user did,
+                # or the character walked onto it): the tile it stands next
+                # to is still the way back. User 20:45: moved into the tower
+                # by hand, the bot then clicked the exit instead of the
+                # stairs -- it only learned arrivals after its own clicks.
+                self._arrival = (a, self._area, time.monotonic(), 0.0)
+            elif self._area is not None and self._last_pos is not None:
+                # Walked across: remember where, for next time (after a
+                # death or a town visit the gate is then found at once).
+                self.exits[(self._area, a)] = self._last_pos
+            self._area = a
+            self.stuck = 0
+        if a is not None:
+            p = self.r.player()
+            if p is not None:
+                self._last_pos = (p.x, p.y)
+                self._learn_arrival(a, p)
+        return a
+
+    ARRIVAL_RANGE = 12.0
+
+    def _learn_arrival(self, a: int, p) -> None:
+        arr = getattr(self, "_arrival", None)
+        if arr is None:
+            return
+        level, came_from, at, last_try = arr
+        now = time.monotonic()
+        if level != a or now - at > 10.0:
+            self._arrival = None
+            return
+        if now - last_try < 0.5:
+            return
+        self._arrival = (level, came_from, at, now)
+        try:
+            tiles = self.r.warps()
+        except Exception:
+            return
+        near = [t for t in tiles
+                if math.hypot(t.x - p.x, t.y - p.y) <= self.ARRIVAL_RANGE]
+        if not near:
+            return
+        t = min(near, key=lambda t: math.hypot(t.x - p.x, t.y - p.y))
+        key = (a, t.cls, int(t.x), int(t.y))
+        if key not in self.warp_dest:
+            self.warp_dest[key] = came_from
+            self._learn_class(key, came_from)
+            logger.info("WARP: arrived next to the way back -- the entrance "
+                        "at %d,%d in %s leads to %s", key[2], key[3],
+                        level_name(a), level_name(came_from))
+        self._arrival = None
+
+    def _learn_class(self, key, dest: int) -> None:
+        """Remember (level, tile class) -> dest for every later game."""
+        ck = (key[0], key[1])
+        old = self.warp_class.get(ck)
+        if old == dest or old == CONFLICT:
+            return
+        self.warp_class[ck] = dest if old is None else CONFLICT
+        if old is not None:
+            logger.info("WARP: tile class %d in %s leads to more than one "
+                        "place -- not trusting the class", ck[1],
+                        level_name(ck[0]))
+        try:
+            import json
+            seed = {k: v for k, v in self.warp_class.items()
+                    if WARP_CLASS_SEED.get(k) != v}
+            with open(WARP_CLASS_FILE, "w", encoding="utf-8") as f:
+                json.dump({f"{lv}:{cl}": v for (lv, cl), v in seed.items()},
+                          f, indent=1)
+        except Exception as exc:
+            logger.debug("warp classes not saved: %s", exc)
+
+    def tile_dest(self, here: int, t) -> Optional[int]:
+        """Where a tile leads: this game's own record, else its class."""
+        dest = self.warp_dest.get((here, t.cls, int(t.x), int(t.y)))
+        if dest is not None:
+            return dest
+        dest = self.warp_class.get((here, t.cls))
+        return None if dest in (None, CONFLICT) else dest
+
+    def in_town(self) -> bool:
+        return self.area() in TOWNS
+
+    def _heat(self, level: int) -> Counter:
+        return self.heat.setdefault(level, Counter())
+
+    def _mark(self, level: int, px: float, py: float, amount: float = 1.0):
+        """Heat the block we are in and, more lightly, its neighbours: when
+        the target is behind a wall this is what pushes the next goal along
+        the wall instead of back to the same spot (gate found ~3x faster
+        than heating one block, measured on the test map)."""
+        heat = self._heat(level)
+        bx, by = int(px) // HEAT_BLOCK, int(py) // HEAT_BLOCK
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                heat[(bx + dx, by + dy)] += amount * (1.0 if dx == dy == 0
+                                                      else 0.6)
+
+    def _mark_visited(self, level: int, rooms: List[RoomRect],
+                      px: float, py: float) -> None:
+        seen = self.visited.setdefault(level, set())
+        for r in rooms:
+            if r.addr in seen:
+                continue
+            nx = min(max(px, r.x), r.x + r.w)
+            ny = min(max(py, r.y), r.y + r.h)
+            if math.hypot(nx - px, ny - py) <= VISIT_RADIUS:
+                seen.add(r.addr)
+
+    def _heat_grid(self, m: LocalMap, level: int) -> np.ndarray:
+        heat = self.heat.get(level)
+        pen = np.zeros((m.h, m.w), dtype=np.float32)
+        if not heat:
+            return pen
+        bx0, by0 = m.x0 // HEAT_BLOCK, m.y0 // HEAT_BLOCK
+        for (bx, by), v in heat.items():
+            x0 = bx * HEAT_BLOCK - m.x0
+            y0 = by * HEAT_BLOCK - m.y0
+            if x0 + HEAT_BLOCK <= 0 or y0 + HEAT_BLOCK <= 0 or \
+                    x0 >= m.w or y0 >= m.h:
+                continue
+            pen[max(y0, 0):max(0, y0 + HEAT_BLOCK),
+                max(x0, 0):max(0, x0 + HEAT_BLOCK)] += v
+        del bx0, by0
+        return np.minimum(pen * HEAT_WEIGHT, HEAT_CAP)
+
+    # ---- high level steps ---------------------------------------------
+
+    def explore_step(self) -> NavResult:
+        """One move of 'find something to kill': out of town first, then
+        toward loaded monsters, then toward the nearest room of this level
+        we have not passed yet, then on to the next level."""
+        p = self.r.player()
+        if p is None:
+            return NavResult("no_map", detail="no player")
+        area = self.area()
+        if area is None:
+            return NavResult("no_map", detail="area unknown")
+        tgt = self.target_area
+        act = getattr(self, "act_travel", None)
+        if act is not None and tgt and tgt not in self.cleared:
+            # A target in an act never visited: take this act's exit first
+            # (d2r_acts.py), walking to where that exit is.
+            try:
+                res = act.step(area, tgt)
+            except Exception as exc:
+                logger.warning("act travel failed: %s", exc)
+                res = None
+            if res is not None:
+                return res
+            try:
+                tgt = act.redirect(area, tgt)
+            except Exception as exc:
+                logger.debug("act redirect failed: %s", exc)
+        if area in TOWNS:
+            # waypoint to the level nearest the goal (d2r_waypoints.py)
+            wp = self.waypoint_hook
+            if wp is not None and tgt and tgt not in self.cleared:
+                try:
+                    res = wp(area, tgt)
+                except Exception as exc:
+                    logger.warning("waypoint travel failed: %s", exc)
+                    res = None
+                if res is not None:
+                    return res
+            hop = route_hop(area, tgt) if tgt and tgt not in self.cleared \
+                else None
+            if hop:
+                return self.travel(hop[0])
+            return self.goto_level(TOWN_EXIT[area])
+        lvl = self.maps.level_addr()
+        rooms = self.maps.level_rooms(lvl) if lvl else []
+        # Mark what we pass on the way to monsters too (live 04:05: the
+        # bot fought its way across Blood Moor with 0/84 rooms marked).
+        self._mark_visited(area, rooms, p.x, p.y)
+        in_transit = bool(tgt and tgt != area and tgt not in self.cleared)
+        obj_kind = getattr(self, "objective_kind", "")
+        obj_quest = getattr(self, "objective_quest", "")
+        obj_mode = bool(obj_kind in ("quest", "boss")
+                        and obj_quest != "den_of_evil")
+        # navtowaypoint first: collect this area's waypoint if still missing,
+        # then continue navtoquest toward the objective.
+        wp_res = self._waypoint_step(area, p, rooms)
+        if wp_res is not None:
+            return wp_res
+        if in_transit:
+            # Objective-first transit: skip all unnecessary fights in
+            # intermediate zones and head straight for the next exit/waypoint.
+            res = self._field_waypoint(area, tgt, p)
+            if res is not None:
+                return res
+            hop = route_hop(area, tgt)
+            if hop:
+                return self.travel(hop[0])
+        else:
+            is_scripted = False
+            if obj_mode and obj_quest:
+                from .d2r_bosses import QUEST_BOSSES
+                spec = QUEST_BOSSES.get(obj_quest)
+                if spec is not None and spec.area == area:
+                    try:
+                        boss_pool = [
+                            u for u in self.r.hostiles(max_dist=120.0)
+                            if u.cls in spec.classes
+                        ]
+                    except Exception:
+                        boss_pool = []
+                    if boss_pool:
+                        b = min(boss_pool,
+                                key=lambda m: (m.x - p.x) ** 2 + (m.y - p.y) ** 2)
+                        return self.move_toward(
+                            (b.x, b.y), why=f"quest boss {b.cls}")
+                from ..quests import SCRIPTS
+                is_scripted = obj_quest in SCRIPTS
+            hostile_range = 0.0 if is_scripted else 90.0
+            if hostile_range > 0.0:
+                hs = [u for u in self.r.hostiles(max_dist=hostile_range)]
+                if hs:
+                    u = min(hs, key=lambda m: (m.x - p.x) ** 2 + (m.y - p.y) ** 2)
+                    return self.move_toward((u.x, u.y), why=f"monster {u.cls}")
+        if tgt and tgt != area and tgt not in self.cleared:
+            res = self._field_waypoint(area, tgt, p)
+            if res is not None:
+                return res
+            hop = route_hop(area, tgt)
+            if hop:
+                return self.travel(hop[0])
+        if not rooms:
+            return NavResult("no_map", detail="no rooms for this level")
+        seen = self.visited.get(area, set())
+        todo = [r for r in rooms if r.addr not in seen
+                and self.room_fail[r.addr] < ROOM_FAIL_LIMIT]
+        if not todo:
+            self.cleared.add(area)
+            nxt = NEXT_LEVEL.get(area) or SIDE_RETURN.get(area)
+            if nxt:
+                return self.travel(nxt)
+            self.visited[area] = set()
+            return NavResult("cleared", detail=level_name(area))
+        target = min(todo, key=lambda r: math.hypot(r.center[0] - p.x,
+                                                    r.center[1] - p.y))
+        res = self.move_toward(target.center,
+                               why=f"room {len(seen)}/{len(rooms)}")
+        if not res.moved:
+            self.room_fail[target.addr] += 1
+        return res
+
+    def is_visited_world(self, wx: float, wy: float) -> Optional[bool]:
+        """True if (wx, wy) lies in a room already visited in the current
+        area, False if it lies in an unvisited room, None if unknown."""
+        area = self._area
+        if area is None:
+            return None
+        seen = self.visited.get(area)
+        if not seen:
+            return False
+        try:
+            lvl = self.maps.level_addr()
+            rooms = self.maps.level_rooms(lvl) if lvl else []
+        except Exception:
+            rooms = []
+        for r in rooms:
+            if r.contains(wx, wy):
+                return r.addr in seen
+        return None
+
+    def _loaded_waypoints(self) -> list:
+        from .d2r_objects import WAYPOINTS
+        try:
+            units = self.r.units((UNIT_OBJECT,), with_stats=False)
+        except Exception:
+            return []
+        wp_set = set(WAYPOINTS)
+        found = [u for u in units
+                 if getattr(u, "type", UNIT_OBJECT) == UNIT_OBJECT
+                 and u.cls in wp_set]
+        if found:
+            area = self._area or self.area()
+            if area is not None and not hasattr(self, "wp_coords"):
+                self.wp_coords = {}
+            if area is not None:
+                self.wp_coords[area] = (found[0].x, found[0].y)
+        return found
+
+    def needs_waypoint(self, area: Optional[int] = None) -> bool:
+        """True when this area has an unactivated waypoint (or we haven't
+        verified it active yet)."""
+        area = area if area is not None else self.area()
+        if area is None or area in TOWNS:
+            return False
+        wps = self._loaded_waypoints()
+        if any(getattr(u, "mode", 0) != 0 for u in wps):
+            wp_done = getattr(self, "wp_done", None)
+            if wp_done is not None:
+                wp_done.add(area)
+            cb = getattr(self, "on_waypoint_active", None)
+            if callable(cb):
+                try:
+                    cb(area)
+                except Exception:
+                    pass
+            return False
+        if any(getattr(u, "mode", 0) == 0 for u in wps):
+            return True
+        from .d2r_waypoints import LEVEL_ACT
+        wp_done = getattr(self, "wp_done", set())
+        wp_known = getattr(self, "wp_known", None)
+        if area not in LEVEL_ACT or area in wp_done or wp_known is None:
+            return False
+        try:
+            known = wp_known()
+        except Exception:
+            known = None
+        if known is not None and area in known:
+            if isinstance(wp_done, set):
+                wp_done.add(area)
+            return False
+        return True
+
+    def _waypoint_step(self, area: int, p, rooms: List[RoomRect]
+                       ) -> Optional[NavResult]:
+        if area in TOWNS:
+            return None
+        wp_done = self.__dict__.setdefault("wp_done", set())
+        announced = self.__dict__.setdefault("_wp_announced", set())
+        cb = getattr(self, "on_waypoint_active", None)
+        wps = self._loaded_waypoints()
+        if any(getattr(u, "mode", 0) != 0 for u in wps):
+            if area not in wp_done:
+                wp_done.add(area)
+                if callable(cb):
+                    try:
+                        cb(area)
+                    except Exception:
+                        pass
+                logger.info("WAYPOINT: %s waypoint is already active",
+                            level_name(area))
+            return None
+        unlit = [u for u in wps if getattr(u, "mode", 0) == 0]
+        if unlit:
+            u = min(unlit, key=lambda item: math.hypot(item.x - p.x,
+                                                       item.y - p.y))
+            if area not in announced:
+                announced.add(area)
+                logger.info("WAYPOINT: %s waypoint spotted at %.0f,%.0f "
+                            "(%.0f away) -- prioritizing it",
+                            level_name(area), u.x, u.y,
+                            math.hypot(u.x - p.x, u.y - p.y))
+            return self.move_toward((u.x, u.y),
+                                    why=f"to the {level_name(area)} waypoint")
+        if not self.needs_waypoint(area) or not rooms:
+            return None
+        if area not in announced:
+            announced.add(area)
+            logger.info("WAYPOINT: entered %s without its waypoint -- "
+                        "searching for the waypoint before continuing",
+                        level_name(area))
+        seen = self.visited.get(area, set())
+        todo = [r for r in rooms if r.addr not in seen
+                and self.room_fail[r.addr] < ROOM_FAIL_LIMIT]
+        if not todo:
+            wp_done.add(area)
+            logger.info("WAYPOINT: swept all rooms of %s without finding the "
+                        "waypoint -- continuing", level_name(area))
+            return None
+        target = min(todo, key=lambda r: math.hypot(r.center[0] - p.x,
+                                                    r.center[1] - p.y))
+        res = self.move_toward(
+            target.center,
+            why=f"finding {level_name(area)} waypoint ({len(seen)}/{len(rooms)})")
+        if not res.moved:
+            self.room_fail[target.addr] += 1
+        return res
+
+    FIELD_WP_RANGE = 85.0        # world units: a waypoint "right here"
+
+    def _field_waypoint(self, area: int, tgt: int, p) -> Optional[NavResult]:
+        """A waypoint standing near the character in the field: take it
+        when it beats walking (user, 19:15: after Akara the bot walked from
+        Dark Wood back to Stony Field past the Dark Wood waypoint). Only a
+        waypoint already loaded nearby is used -- walk_to would otherwise
+        go looking for one. WaypointTravel.choose compares with walking."""
+        wp = self.waypoint_hook
+        if wp is None:
+            return None
+        n = route_len(area, tgt)
+        if n is not None and n < 2:
+            return None                  # next door: just walk
+        from .d2r_objects import WAYPOINTS
+        try:
+            near = [u for u in self.r.units((UNIT_OBJECT,), with_stats=False)
+                    if u.cls in WAYPOINTS and math.hypot(
+                        u.x - p.x, u.y - p.y) <= self.FIELD_WP_RANGE]
+        except Exception:
+            near = []
+        if not near:
+            return None
+        try:
+            return wp(area, tgt)
+        except Exception as exc:
+            logger.warning("field waypoint failed: %s", exc)
+            return None
+
+    def travel(self, level_no: int) -> NavResult:
+        """One step toward a neighbouring level, over its border or through
+        its entrance, whichever links them."""
+        here = self.area()
+        hop = route_hop(here, level_no) if here is not None else None
+        if hop is not None and hop[0] == level_no and hop[1] == "warp":
+            return self.warp_step(level_no)
+        return self.goto_level(level_no)
+
+    def warp_rooms(self, target: int) -> list:
+        """Rooms of this level that touch a room of `target` (the game lists
+        rooms across a warp as neighbours too) -- where its entrance is."""
+        here = self.area()
+        key = (here or -1, target)
+        if key in self._warp_rooms:
+            return self._warp_rooms[key]
+        if not hasattr(self.maps, "_near_room2"):
+            return []
+        out = []
+        lvl = self.maps.level_addr()
+        for room in (self.maps.level_rooms(lvl) if lvl else []):
+            for n2 in self.maps._near_room2(room.addr):
+                lv = self.maps._room2_level(n2)
+                if lv and self.maps.level_no(lv) == target:
+                    out.append(room)
+                    break
+        self._warp_rooms[key] = out
+        if out:
+            logger.info("WARP: %s entrance is in %d room(s) of %s, nearest "
+                        "at %.0f,%.0f", level_name(target), len(out),
+                        level_name(here), *out[0].center)
+        return out
+
+    WARP_CLICK_RANGE = 6.0
+    WARP_LIFTS = (20, 45, 0, 70, -15, 95)
+
+    def warp_step(self, target: int) -> NavResult:
+        """Go into a cave/dungeon/tower/stairs: find the entrance tile,
+        walk to it, click it. The area change is seen by area() (and the
+        tile's destination learned)."""
+        here = self.area()
+        if here == target:
+            return NavResult("arrived", detail=level_name(target))
+        p = self.r.player()
+        if p is None or here is None:
+            return NavResult("no_map", detail="no player")
+        rooms = self.warp_rooms(target)
+
+        def near_rooms(t) -> bool:
+            return any(r.x - 15 <= t.x <= r.x + r.w + 15
+                       and r.y - 15 <= t.y <= r.y + r.h + 15 for r in rooms)
+        cands = []
+        exhausted = []
+        try:
+            tiles = self.r.warps()
+        except Exception:
+            tiles = []
+        max_tries = 2 * len(self.WARP_LIFTS)
+        for t in tiles:
+            key = (here, t.cls, int(t.x), int(t.y))
+            dest = self.tile_dest(here, t)
+            if dest is not None and dest != target:
+                continue                       # known to lead elsewhere
+            rank = 0 if dest == target else (1 if near_rooms(t) else 2)
+            entry = (rank, math.hypot(t.x - p.x, t.y - p.y), t, key)
+            if self._warp_tries[key] >= max_tries:
+                if rank <= 1:
+                    exhausted.append(entry)
+                continue
+            cands.append(entry)
+        # Never permanently blacklist the only known exit(s) to our target
+        # (e.g. Maggot Lair Level 1 -> Far Oasis): reset retries and keep
+        # trying after repositioning instead of spinning in place forever.
+        if not cands and exhausted:
+            for _rank, _d, _t, key in exhausted:
+                self._warp_tries[key] = 0
+            cands = exhausted
+        if cands:
+            rank, d, t, key = min(cands, key=lambda c: (c[0], c[1]))
+            if d > self.WARP_CLICK_RANGE:
+                res = self.move_toward((t.x, t.y),
+                                       why=f"to the {level_name(target)} "
+                                       "entrance")
+                if res.moved:
+                    return res
+                if d > 14.0:
+                    return res
+            n = self._warp_tries[key]
+            lift = self.WARP_LIFTS[n % len(self.WARP_LIFTS)]
+            sx, sy = self.r.world_to_screen(t.x, t.y, p.x, p.y)
+            sy -= int(lift * self.r.screen_h / 1080)
+            logger.info("WARP: clicking the entrance (tile %d at %.0f,%.0f, "
+                        "%.0f away, try %d) for %s", t.cls, t.x, t.y, d,
+                        n + 1, level_name(target))
+            if self.input is not None:
+                self.input.move_to(int(sx), int(sy))
+                self.sleep(0.25)
+                self.input.click(int(sx), int(sy), button="left")
+            self._warp_tries[key] += 1
+            self._warp_click = (here, key, time.monotonic())
+            self.sleep(1.2)
+            return NavResult("moved", True,
+                             detail=f"entering {level_name(target)}")
+        if rooms:
+            r = min(rooms, key=lambda r: math.hypot(r.center[0] - p.x,
+                                                    r.center[1] - p.y))
+            res = self.move_toward(r.center, why=f"to the "
+                                   f"{level_name(target)} entrance")
+            if not res.moved and res.status == "arrived":
+                return NavResult("blocked", moved=False,
+                                 detail=f"{level_name(target)} entrance not clickable")
+            return res
+        # where the entrance is is not known: sweep this level until a tile
+        # shows up (rooms load as we pass)
+        lvl = self.maps.level_addr()
+        all_rooms = self.maps.level_rooms(lvl) if lvl else []
+        self._mark_visited(here, all_rooms, p.x, p.y)
+        seen = self.visited.get(here, set())
+        todo = [r for r in all_rooms if r.addr not in seen]
+        if todo:
+            r = min(todo, key=lambda r: math.hypot(r.center[0] - p.x,
+                                                   r.center[1] - p.y))
+            return self.move_toward(r.center, why=f"looking for the "
+                                    f"{level_name(target)} entrance")
+        self.visited[here] = set()
+        return NavResult("blocked", detail=f"{level_name(target)} entrance "
+                         "not found")
+
+    def goto_level(self, level_no: int) -> NavResult:
+        if self.area() == level_no:
+            return NavResult("arrived", detail=level_name(level_no))
+        p = self.r.player()
+        m = self.maps.local_map()
+        if p is None or m is None:
+            return NavResult("no_map", detail=self.maps.last_error)
+        start = m.cell(p.x, p.y)
+        if start is None:
+            return NavResult("no_map", detail="player outside loaded rooms")
+        walk = self._walk_grid(m, start)
+        dist = distance_field(walk, start)
+        inside = (m.level == level_no) & (dist > 0)
+        if not inside.any() or int((dist >= 0).sum()) < 25:
+            raw_dist = distance_field(m.walk, start)
+            raw_inside = (m.level == level_no) & (raw_dist > 0)
+            if raw_inside.any() or int((raw_dist >= 0).sum()) > int((dist >= 0).sum()):
+                walk, dist, inside = m.walk, raw_dist, raw_inside
+        if inside.any():
+            ys, xs = np.nonzero(inside)
+            i = int(np.argmin(dist[ys, xs]))
+            # a few cells past the border, so we actually cross it
+            goal = (int(xs[i]), int(ys[i]))
+            return self._follow(m, p, walk, dist, goal,
+                                why=f"into {level_name(level_no)}")
+        here = self.area()
+        known_exit = self.exits.get((here, level_no)) if here else None
+        if known_exit is not None:
+            return self._toward(m, p, walk, dist, known_exit,
+                                why=f"to the {level_name(level_no)} exit")
+        # Not loaded yet: use map memory (Room2._near_room2) to find the exact
+        # rooms of the current level that border `level_no`, instead of sweeping.
+        border = self.warp_rooms(level_no) if here is not None else []
+        if border:
+            self._mark_visited(here, border, p.x, p.y)
+            seen = self.visited.get(here, set())
+            raw_dist_cache = None
+            for r in border:
+                if r.addr in seen or self.room_fail[r.addr] >= ROOM_FAIL_LIMIT:
+                    continue
+                gc = m.cell(*r.center)
+                if gc is not None and dist[gc[1], gc[0]] < 0:
+                    if raw_dist_cache is None:
+                        raw_dist_cache = distance_field(m.walk, start)
+                    if raw_dist_cache[gc[1], gc[0]] < 0:
+                        self.room_fail[r.addr] = ROOM_FAIL_LIMIT
+            todo_b = [r for r in border if r.addr not in seen
+                      and self.room_fail[r.addr] < ROOM_FAIL_LIMIT]
+            if todo_b:
+                target = min(todo_b, key=lambda r: math.hypot(
+                    r.center[0] - p.x, r.center[1] - p.y))
+                d0 = math.hypot(target.center[0] - p.x, target.center[1] - p.y)
+                res = self._toward(m, p, walk, dist, target.center,
+                                   why=f"to {level_name(level_no)} border")
+                p2 = self.r.player()
+                d1 = (math.hypot(target.center[0] - p2.x, target.center[1] - p2.y)
+                      if p2 is not None else d0)
+                best_d, stalls = getattr(self, "_border_prog", {}).get(
+                    target.addr, (d0, 0))
+                if not hasattr(self, "_border_prog"):
+                    self._border_prog = {}
+                if d1 < best_d - 3.0:
+                    self._border_prog[target.addr] = (d1, 0)
+                else:
+                    stalls += 1
+                    self._border_prog[target.addr] = (best_d, stalls)
+                if not res.moved or self.stuck >= 2:
+                    self.room_fail[target.addr] += 1
+                if stalls >= 4:
+                    self.room_fail[target.addr] = ROOM_FAIL_LIMIT
+                return res
+        addr = self._known_levels().get(level_no)
+        if addr is None:
+            self._levels_at = time.monotonic() - 1.0   # look again in 1 s
+        rooms = self.maps.level_rooms(addr) if addr else []
+        if rooms and not (here in TOWNS and self.stuck >= 2):
+            target = min(rooms, key=lambda r: math.hypot(
+                r.center[0] - p.x, r.center[1] - p.y))
+            return self._toward(m, p, walk, dist, target.center,
+                                why=f"to {level_name(level_no)}")
+        # Unknown level: sweep this level's rooms until the border loads.
+        if here is not None and (here not in TOWNS
+                                 or level_no == TOWN_EXIT.get(here)):
+            lvl = self.maps.level_addr()
+            rooms = self.maps.level_rooms(lvl) if lvl else []
+            self._mark_visited(here, rooms, p.x, p.y)
+            seen = self.visited.get(here, set())
+            todo = [r for r in rooms if r.addr not in seen]
+            if todo:
+                target = min(todo, key=lambda r: math.hypot(
+                    r.center[0] - p.x, r.center[1] - p.y))
+                return self._toward(m, p, walk, dist, target.center,
+                                    why=f"looking for {level_name(level_no)}")
+            # Swept everything and the next level never loaded: start over.
+            self.visited[here] = set()
+            self.room_fail.clear()
+            if hasattr(self, "_border_prog"):
+                self._border_prog.clear()
+            return NavResult("cleared", detail=f"{level_name(here)} swept; "
+                             f"{level_name(level_no)} not found")
+        return NavResult("blocked", detail=f"{level_name(level_no)} unknown")
+
+    def move_toward(self, goal: Tuple[float, float], why: str = ""
+                    ) -> NavResult:
+        p = self.r.player()
+        m = self.maps.local_map()
+        if p is None or m is None:
+            return NavResult("no_map", detail=self.maps.last_error)
+        start = m.cell(p.x, p.y)
+        if start is None:
+            return NavResult("no_map", detail="player outside loaded rooms")
+        walk = self._walk_grid(m, start)
+        dist = distance_field(walk, start)
+        return self._toward(m, p, walk, dist, goal, why)
+
+    # ---- planning ------------------------------------------------------
+
+    @staticmethod
+    def _walk_grid(m: LocalMap, start: Cell) -> np.ndarray:
+        safe = erode(m.walk)
+        # Hugging a wall: let the first steps use the unshrunk grid.
+        sx, sy = start
+        y0, y1 = max(0, sy - 2), min(m.h, sy + 3)
+        x0, x1 = max(0, sx - 2), min(m.w, sx + 3)
+        safe[y0:y1, x0:x1] |= m.walk[y0:y1, x0:x1]
+        return safe
+
+    def _toward(self, m: LocalMap, p, walk, dist, goal, why: str
+                ) -> NavResult:
+        self.last_goal = goal
+        gcell = m.cell(*goal)
+        if gcell is not None and dist[gcell[1], gcell[0]] >= 0:
+            return self._follow(m, p, walk, dist, gcell, why)
+        start = m.cell(p.x, p.y)
+        if start is not None and (
+                int((dist >= 0).sum()) < 25
+                or (gcell is not None and dist[gcell[1], gcell[0]] < 0)):
+            raw_dist = distance_field(m.walk, start)
+            if (gcell is not None and raw_dist[gcell[1], gcell[0]] >= 0):
+                return self._follow(m, p, m.walk, raw_dist, gcell, why)
+            if int((raw_dist >= 0).sum()) > int((dist >= 0).sum()) * 2:
+                walk, dist = m.walk, raw_dist
+        reach = dist >= 0
+        if reach.sum() < 2:
+            return NavResult("blocked", detail="no reachable cells")
+        ys, xs = np.nonzero(reach)
+        wx = xs + m.x0 + 0.5
+        wy = ys + m.y0 + 0.5
+        level = self._area if self._area is not None else -1
+        pen = self._heat_grid(m, level)[ys, xs]
+        score = (np.hypot(wx - goal[0], wy - goal[1])
+                 + PATH_WEIGHT * dist[ys, xs] + pen)
+        i = int(np.argmin(score))
+        target = (int(xs[i]), int(ys[i]))
+        return self._follow(m, p, walk, dist, target, why)
+
+    def _follow(self, m: LocalMap, p, walk, dist, goal: Cell, why: str
+                ) -> NavResult:
+        path = backtrack(dist, goal)
+        if len(path) < 2:
+            self.stuck += 1
+            if self._area is not None:
+                self._mark(self._area, p.x, p.y, 3)
+            return NavResult("blocked", detail=f"{why}: already there")
+        self.last_path = [m.world(*c) for c in path]
+        wp = self._waypoint(m, p, path, why)
+        return self._go(m, p, wp, why)
+
+    def _waypoint(self, m: LocalMap, p, path: List[Cell], why: str = ""
+                  ) -> Tuple[float, float]:
+        teleport = self._can_teleport(why=why, m=m, p=p)
+        reach = REACH_TELE if teleport else REACH_WALK
+        start = path[0]
+        npcs = self._npc_positions() if self._area in TOWNS else []
+        w, h = self.cfg.screen_width, self.cfg.screen_height
+        y_max = int(h * HUD_TOP_FRACTION)
+        best = path[min(2, len(path) - 1)]
+        for c in path[1:]:
+            wx, wy = m.world(*c)
+            if math.hypot(wx - p.x, wy - p.y) > reach:
+                break
+            sx, sy = self.r.world_to_screen(wx, wy, p.x, p.y)
+            if not (SCREEN_MARGIN <= sx <= w - SCREEN_MARGIN
+                    and SCREEN_MARGIN <= sy <= y_max):
+                break
+            if any(math.hypot(wx - nx, wy - ny) < NPC_CLEARANCE
+                   for nx, ny in npcs):
+                continue
+            if teleport or line_walkable(m.walk, start, c):
+                best = c
+        return m.world(*best)
+
+    def _npc_positions(self) -> List[Tuple[float, float]]:
+        """Things a town click must not land on: NPCs (opens dialogue) and
+        objects such as the stash and waypoint (opens their panel)."""
+        out: List[Tuple[float, float]] = []
+        try:
+            out += [(u.x, u.y) for u in self.r.units((UNIT_MONSTER,))
+                    if not u.hostile]
+        except Exception:
+            pass
+        try:
+            out += [(u.x, u.y) for u in self.r.objects()]
+        except Exception:
+            pass
+        return out
+
+    @staticmethod
+    def _is_tight_space(m: Optional[LocalMap], p) -> bool:
+        """True when the local 11x11 map patch around the player has <45%
+        walkable cells (narrow corridors, doorways, dungeon rooms)."""
+        if m is None or p is None:
+            return False
+        cell = m.cell(p.x, p.y)
+        if cell is None:
+            return False
+        cx, cy = cell
+        y0, y1 = max(0, cy - 5), min(m.h, cy + 6)
+        x0, x1 = max(0, cx - 5), min(m.w, cx + 6)
+        patch = m.walk[y0:y1, x0:x1]
+        if patch.size == 0:
+            return False
+        return float(patch.mean()) < 0.45
+
+    def _can_teleport(self, why: str = "", dist: float = 999.0,
+                      force_wall: bool = False,
+                      m: Optional[LocalMap] = None,
+                      p=None) -> bool:
+        if self._area in TOWNS:
+            return False                       # skills do not work in town
+        try:
+            if not self.r.has_skill("teleport"):
+                return False
+            if p is None:
+                p = self.r.player()
+            if p is None:
+                return False
+            mana = int(p.stats.get(MANA, 0) or 0)
+            if mana < 25:
+                return False
+            if self.stuck >= 1 or force_wall:
+                return True
+            if why in ("loot", "tactics", "jiggle"):
+                return False
+            nav_cfg = getattr(self.cfg, "nav", None)
+            min_dist = float(getattr(nav_cfg, "teleport_min_dist", 14.0))
+            if dist < min_dist:
+                return False
+            if why.startswith("quest:") and dist < 22.0:
+                return False
+            # Situational teleport before mana is stable: use Teleport in
+            # tight spaces (corridors/doorways) or when enemies are nearby;
+            # walk across open, safe ground.
+            if self._is_tight_space(m, p):
+                return True
+            hostiles_fn = getattr(self.r, "hostiles", None)
+            if callable(hostiles_fn):
+                try:
+                    if hostiles_fn(max_dist=12.0):
+                        return True
+                except Exception:
+                    pass
+            maxmana = int(p.stats.get(MAXMANA, 0) or 0)
+            lvl = int(p.stats.get(LEVEL, 0)
+                      or getattr(self.cfg, "character_level", 1) or 1)
+            min_lvl = int(getattr(nav_cfg, "teleport_min_level", 24))
+            min_max_mana = int(getattr(nav_cfg, "teleport_min_max_mana", 150))
+            min_mana_pct = float(getattr(nav_cfg, "teleport_min_mana_pct", 60.0))
+            if lvl < min_lvl and maxmana < min_max_mana:
+                return False
+            if mana < 55:
+                return False
+            if maxmana > 0 and (100.0 * mana / maxmana) < min_mana_pct:
+                return False
+            return True
+        except Exception:
+            return False
+
+    # ---- acting --------------------------------------------------------
+
+    def _avoid_portal_click(self, sx: int, sy: int, p, why: str
+                            ) -> Tuple[int, int]:
+        """Nudge a walking left-click away from any open Town Portal (cls 59)
+        hitbox or unwanted dungeon warp tile so walking never accidentally
+        re-enters a portal in town or drops into a side dungeon in the field."""
+        why_l = (why or "").lower()
+        k = float(getattr(self.r, "screen_h", 1080) or 1080) / 1080.0
+        sw = int(getattr(self.r, "screen_w", 1920) or 1920)
+        if "portal" not in why_l:
+            try:
+                objs = self.r.objects()
+            except Exception:
+                objs = []
+            half_w = int(125 * k)
+            top_h = int(230 * k)
+            bot_h = int(75 * k)
+            for u in objs:
+                if getattr(u, "cls", None) != 59:
+                    continue
+                if math.hypot(u.x - p.x, u.y - p.y) > 25.0:
+                    continue
+                px, py = self.r.world_to_screen(u.x, u.y, p.x, p.y)
+                if abs(sx - px) <= half_w and (py - top_h) <= sy <= (py + bot_h):
+                    side = 1 if sx >= px else -1
+                    nx = int(px + side * (half_w + int(75 * k)))
+                    if nx < 80 or nx > sw - 80:
+                        nx = int(px - side * (half_w + int(75 * k)))
+                    nx = max(60, min(sw - 60, nx))
+                    logger.info("nav: nudging click (%d,%d) -> (%d,%d) away "
+                                "from Town Portal at (%d,%d)",
+                                sx, sy, nx, sy, int(px), int(py))
+                    sx = nx
+                    break
+        if "entrance" not in why_l and "warp" not in why_l and "entering" not in why_l:
+            try:
+                warps = self.r.warps()
+            except Exception:
+                warps = []
+            w_half = int(45 * k)
+            w_top = int(95 * k)
+            w_bot = int(25 * k)
+            for t in warps:
+                if math.hypot(t.x - p.x, t.y - p.y) > 20.0:
+                    continue
+                px, py = self.r.world_to_screen(t.x, t.y, p.x, p.y)
+                if abs(sx - px) <= w_half and (py - w_top) <= sy <= (py + w_bot):
+                    side = 1 if sx >= px else -1
+                    nx = int(px + side * (w_half + int(30 * k)))
+                    sx = max(60, min(sw - 60, nx))
+                    break
+        return sx, sy
+
+    def _go(self, m: LocalMap, p, wp: Tuple[float, float], why: str
+            ) -> NavResult:
+        sx, sy = self.r.world_to_screen(wp[0], wp[1], p.x, p.y)
+        dist = math.hypot(wp[0] - p.x, wp[1] - p.y)
+        start = m.cell(p.x, p.y)
+        goal_c = m.cell(wp[0], wp[1])
+        force_wall = bool(start and goal_c
+                          and not line_walkable(m.walk, start, goal_c))
+        teleport = self._can_teleport(why=why, dist=dist, force_wall=force_wall,
+                                      m=m, p=p)
+        self.last_click = wp
+        if teleport:
+            self.input.cast_at(self.cfg.keys.teleport, sx, sy)
+        else:
+            sx, sy = self._avoid_portal_click(sx, sy, p, why)
+            self.input.click(sx, sy, button="left")
+        moved = self._wait_arrival(p.x, p.y, wp, teleport)
+        level = self._area if self._area is not None else -1
+        q = self.r.player()
+        if q is not None:
+            self._mark(level, q.x, q.y, 1.0)
+        if moved < STUCK_MOVE:
+            self.stuck += 1
+            self._mark(level, wp[0], wp[1], 4.0)
+            logger.debug("nav: no progress toward %s (%s) x%d", wp, why,
+                         self.stuck)
+            if self.stuck >= 3:
+                self.stuck = 0
+                self._jiggle(m, p)
+            return NavResult("blocked", moved=False, detail=why, target=wp)
+        self.stuck = 0
+        return NavResult("moved", moved=True, detail=why, target=wp)
+
+    def _wait_arrival(self, x0: float, y0: float, wp, teleport: bool
+                      ) -> float:
+        """Poll the player until it reaches the click point or stops."""
+        deadline = time.monotonic() + (0.6 if teleport else 2.2)
+        last = (x0, y0)
+        still_since = time.monotonic()
+        moved = 0.0
+        arrive_dist = 3.0 if teleport else 4.5
+        self.sleep(0.08)
+        while time.monotonic() < deadline and not self.interrupted():
+            q = self.r.player()
+            if q is None:
+                break
+            moved = math.hypot(q.x - x0, q.y - y0)
+            if math.hypot(q.x - wp[0], q.y - wp[1]) < arrive_dist:
+                break
+            if math.hypot(q.x - last[0], q.y - last[1]) > 0.3:
+                last = (q.x, q.y)
+                still_since = time.monotonic()
+            elif time.monotonic() - still_since > 0.18:
+                break
+            self.sleep(0.05)
+        return moved
+
+    def _jiggle(self, m: LocalMap, p) -> None:
+        """Three clicks without progress: step somewhere random nearby."""
+        start = m.cell(p.x, p.y)
+        if start is None:
+            return
+        dist = distance_field(m.walk, start, limit=14)
+        ys, xs = np.nonzero((dist >= 5) & (dist <= 14))
+        if len(xs) == 0:
+            return
+        i = self._rng.randrange(len(xs))
+        wx, wy = m.world(int(xs[i]), int(ys[i]))
+        sx, sy = self.r.world_to_screen(wx, wy, p.x, p.y)
+        sx, sy = self._avoid_portal_click(sx, sy, p, "jiggle")
+        logger.info("nav: stuck -- side-step to (%.0f, %.0f)", wx, wy)
+        self.input.click(sx, sy, button="left")
+        self._wait_arrival(p.x, p.y, (wx, wy), False)
+
+    # ---- diagnostics -----------------------------------------------------
+
+    def status(self) -> dict:
+        p = self.r.player()
+        a = self.area()
+        lvl = self.maps.level_addr()
+        rooms = self.maps.level_rooms(lvl) if lvl else []
+        return {"area": a, "area_name": level_name(a),
+                "in_town": a in TOWNS if a is not None else None,
+                "rooms": len(rooms),
+                "rooms_seen": len(self.visited.get(a, set())) if a else 0,
+                "player": [round(p.x, 1), round(p.y, 1)] if p else None,
+                "last_goal": self.last_goal, "last_click": self.last_click,
+                "levels": sorted(self.maps.levels().keys())}
+
+    def render(self, scale: int = 5) -> Optional[np.ndarray]:
+        """Top-down picture of the local map for the remote channel."""
+        m = self.maps.local_map()
+        p = self.r.player()
+        if m is None or p is None:
+            return None
+        img = np.zeros((m.h, m.w, 3), dtype=np.uint8)
+        img[m.walk] = (70, 70, 70)
+        img[~m.walk & (m.level >= 0)] = (0, 0, 150)
+        if self._area is not None:
+            img[m.walk & (m.level != self._area) & (m.level >= 0)] = (60, 90, 60)
+        img = np.repeat(np.repeat(img, scale, axis=0), scale, axis=1)
+        import cv2
+
+        def pt(wx, wy):
+            return (int((wx - m.x0) * scale), int((wy - m.y0) * scale))
+        for a, b in zip(self.last_path, self.last_path[1:]):
+            cv2.line(img, pt(*a), pt(*b), (0, 200, 255), 1)
+        for u in self.r.units((UNIT_MONSTER,)):
+            col = (0, 0, 255) if u.hostile and not u.dead else (255, 200, 0)
+            cv2.circle(img, pt(u.x, u.y), scale + 1, col, -1)
+        if self.last_click:
+            cv2.drawMarker(img, pt(*self.last_click), (255, 0, 255),
+                           cv2.MARKER_CROSS, scale * 4, 2)
+        cv2.circle(img, pt(p.x, p.y), scale + 2, (0, 255, 0), -1)
+        return img

@@ -1,0 +1,50 @@
+{
+  "tree_tabs": [
+    [
+      1363,
+      905
+    ],
+    [
+      1480,
+      905
+    ],
+    [
+      1597,
+      905
+    ]
+  ],
+  "tree_origin": [
+    1395,
+    190
+  ],
+  "tree_cell_w": 104,
+  "tree_cell_h": 102,
+  "plus_offset": [
+    34,
+    36
+  ],
+  "stat_plus": {
+    "strength": [
+      424,
+      272
+    ],
+    "dexterity": [
+      424,
+      342
+    ],
+    "vitality": [
+      424,
+      452
+    ],
+    "energy": [
+      424,
+      522
+    ]
+  },
+  "skill_points_roi": [
+    1395,
+    870,
+    60,
+    22
+  ]
+}

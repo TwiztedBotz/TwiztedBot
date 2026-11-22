@@ -1,0 +1,13 @@
+# Runtime
+opencv-python>=4.9.0
+numpy>=1.26.0
+mss>=9.0.1
+pydirectinput>=1.0.4
+keyboard>=0.13.5
+
+# Build only
+pyinstaller>=6.3.0
+
+# Tests (optional: most test files also run as `python tests/test_x.py`;
+# tests/test_price_ocr.py needs pytest)
+pytest>=8.0

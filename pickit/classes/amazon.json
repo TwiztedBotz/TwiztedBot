@@ -1,0 +1,539 @@
+{
+  "class": "amazon",
+  "archetype": "hybrid",
+  "class_types": [
+    86,
+    87,
+    88
+  ],
+  "class_code_prefixes": [],
+  "weapon_types": [
+    27,
+    33,
+    34,
+    35,
+    44,
+    86,
+    87,
+    88
+  ],
+  "chase_magic_types": [
+    86,
+    87,
+    88,
+    44
+  ],
+  "tiers": {
+    "early": {
+      "level_range": [
+        1,
+        24
+      ],
+      "min_rune": 1,
+      "utility_runes": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "gem_grades": [
+        "chipped",
+        "flawed",
+        "standard",
+        "flawless",
+        "perfect"
+      ],
+      "keep_large_charm": true,
+      "keep_magic_jewellery": true,
+      "keep_rare_jewellery": true,
+      "vendor_magic_below_comfortable_gold": true,
+      "vendor_normal_below_comfortable_gold": false,
+      "rare_min_score": 25.0,
+      "socket_bases": [
+        {
+          "label": "2os armor (Stealth)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            3
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2os helm (Lore)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            37,
+            76
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os shield (Rhyme/Ancient's Pledge)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            2
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os Crystal/Broad/Long Sword (Spirit)",
+          "sockets": [
+            4
+          ],
+          "types": [],
+          "codes": [
+            "bsd",
+            "crs",
+            "lsd"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os polearm (Insight)",
+          "sockets": [
+            4
+          ],
+          "types": [
+            34
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os bow (Zephyr/Edge)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            27,
+            86
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os spear (Malice/Strength)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            33,
+            87
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        }
+      ]
+    },
+    "mid": {
+      "level_range": [
+        25,
+        59
+      ],
+      "min_rune": 7,
+      "utility_runes": [
+        3,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        15
+      ],
+      "gem_grades": [
+        "standard",
+        "flawless",
+        "perfect"
+      ],
+      "keep_large_charm": true,
+      "keep_magic_jewellery": true,
+      "keep_rare_jewellery": true,
+      "vendor_magic_below_comfortable_gold": true,
+      "vendor_normal_below_comfortable_gold": false,
+      "rare_min_score": 45.0,
+      "socket_bases": [
+        {
+          "label": "2-3os armor (Smoke/Treachery/Hustle)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            3
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os armor (Fortitude/Chains prep)",
+          "sockets": [
+            4
+          ],
+          "types": [],
+          "codes": [
+            "uea",
+            "ula",
+            "urs",
+            "utp",
+            "utu",
+            "uui",
+            "xtp"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2os helm (Lore)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            37,
+            76
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os shield (Rhyme/Splendor/Sanctuary)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            2
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os Monarch (Spirit)",
+          "sockets": [
+            4
+          ],
+          "types": [],
+          "codes": [
+            "uit"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os Spirit sword",
+          "sockets": [
+            4
+          ],
+          "types": [],
+          "codes": [
+            "bsd",
+            "crs",
+            "lsd"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os polearm (Insight)",
+          "sockets": [
+            4
+          ],
+          "types": [
+            34
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4-5os Flail (HOTO/CTA)",
+          "sockets": [
+            4,
+            5
+          ],
+          "types": [],
+          "codes": [
+            "7fl",
+            "9fl",
+            "fla"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "3-4os Amazon bow (+skills)",
+          "sockets": [
+            3,
+            4
+          ],
+          "types": [
+            86
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "3-4os bow (Harmony/Faith)",
+          "sockets": [
+            3,
+            4
+          ],
+          "types": [
+            27,
+            86
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os Amazon spear (Infinity prep)",
+          "sockets": [
+            4
+          ],
+          "types": [
+            87
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        }
+      ]
+    },
+    "endgame": {
+      "level_range": [
+        60,
+        99
+      ],
+      "min_rune": 18,
+      "utility_runes": [
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        15
+      ],
+      "gem_grades": [
+        "flawless",
+        "perfect"
+      ],
+      "keep_large_charm": false,
+      "keep_magic_jewellery": true,
+      "keep_rare_jewellery": true,
+      "vendor_magic_below_comfortable_gold": false,
+      "vendor_normal_below_comfortable_gold": false,
+      "rare_min_score": 60.0,
+      "socket_bases": [
+        {
+          "label": "3-4os elite light armor",
+          "sockets": [
+            3,
+            4
+          ],
+          "types": [],
+          "codes": [
+            "uea",
+            "ula",
+            "urs",
+            "utp",
+            "utu",
+            "uui",
+            "xtp"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "3-4os eth armor (merc Fortitude/Treachery)",
+          "sockets": [
+            3,
+            4
+          ],
+          "types": [
+            3
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": true,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os Monarch (Spirit)",
+          "sockets": [
+            4
+          ],
+          "types": [],
+          "codes": [
+            "uit"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os Spirit sword",
+          "sockets": [
+            4
+          ],
+          "types": [],
+          "codes": [
+            "bsd",
+            "crs",
+            "lsd"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os elite/eth polearm (Insight/Infinity)",
+          "sockets": [
+            4
+          ],
+          "types": [],
+          "codes": [
+            "7h7",
+            "7pa",
+            "7s8",
+            "7vo",
+            "7wc"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os eth polearm (any elite)",
+          "sockets": [
+            4
+          ],
+          "types": [
+            34
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": true,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4-5os Flail (HOTO/CTA)",
+          "sockets": [
+            4,
+            5
+          ],
+          "types": [],
+          "codes": [
+            "7fl",
+            "9fl",
+            "fla"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "5-6os Phase Blade / Berserker Axe",
+          "sockets": [
+            5,
+            6
+          ],
+          "types": [],
+          "codes": [
+            "72h",
+            "7bt",
+            "7cr",
+            "7fb",
+            "7gd",
+            "7wa"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os +skill Amazon bow (Faith/Ice)",
+          "sockets": [
+            4
+          ],
+          "types": [
+            86
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 2
+        },
+        {
+          "label": "4os +skill Amazon spear",
+          "sockets": [
+            4
+          ],
+          "types": [
+            87
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 2
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,670 @@
+"""
+What to do next: level up, do a side quest, kill the act boss, or move on
+to the next difficulty -- chosen from the character's level, its progress
+and its readiness.
+
+Structure taken from D2_Agent's leveling script (GainLevelBot.json in the
+user's D2_Agent folder, cold-sorc autoleveling):
+  * GainLevelRules: for each difficulty, which area to level in while the
+    character's level is in [min_level, leave_level).
+  * Side quests, each with the level at which it becomes worth doing.
+  * LevelForNightmare / LevelForHell: when to move up a difficulty.
+Their Normal table is used as the default; everything is editable in
+progression.json next to the exe (written on first start).
+
+Priorities, highest first:
+  1. Not ready (no potions, broken gear, ...) -> town. (readiness.py)
+  2. A finished quest whose reward was not collected -> collect it
+     (Blood Raven's free mercenary, Den of Evil's skill point ...).
+  3. The next quest IN ORDER (DEFAULT_QUESTS is the order a player does
+     them, act by act) once its level is reached. Quests the bot cannot do
+     yet, or gave up on, are skipped; it does not jump ahead to a later
+     quest whose level is reached while an earlier one is still waiting
+     for its level -- it levels up first.
+  4. Otherwise level up in the area the table gives for this level.
+  5. Difficulty done and level reached -> next difficulty.
+
+User, 2026-11-15 18:16: "We completely missed The search for Cain quest,
+we should attempt to complete quests in order for acts 1-3, act 4 is a bit
+different and act 5 has some prerequisites like 1-3." The order and the
+prerequisites (Quest.requires) follow the usual way through the game:
+  Act 1  Den of Evil, Sisters' Burial Grounds (Blood Raven), The Search for
+         Cain, The Forgotten Tower (Countess), Tools of the Trade, Andariel.
+  Act 2  Radament, the Horadric Staff (cube, scroll, shaft, and the amulet
+         from the Tainted Sun quest), the Arcane Sanctuary and the Summoner
+         -- all needed to open Tal Rasha's tomb -- then Duriel.
+  Act 3  Golden Bird (a drop), Blade of the Old Religion (Gidbinn), Khalim's
+         Will (eye, brain, heart, flail), Lam Esen's Tome, the Blackened
+         Temple (council), Mephisto -- Khalim's Will opens the Durance.
+  Act 4  Izual and the Hellforge are optional; Diablo opens Act 5.
+  Act 5  Shenk, the barbarians, Anya, then Nihlathak (needs Anya), the
+         Ancients (minimum level 20/40/60), Baal (needs the Ancients).
+main=True marks a quest the next act cannot be reached without.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import asdict, dataclass, field
+from typing import Dict, List, Optional, Sequence
+
+DIFFICULTIES = ["normal", "nightmare", "hell"]
+
+# Levels.txt ids (Act 1..5) used below
+AREA_NAMES = {
+    1: "Rogue Encampment", 2: "Blood Moor", 3: "Cold Plains",
+    4: "Stony Field", 5: "Dark Wood", 6: "Black Marsh", 7: "Tamoe Highland",
+    8: "Den of Evil", 16: "Pit Level 2", 17: "Burial Grounds",
+    20: "Forgotten Tower", 28: "Barracks", 36: "Catacombs Level 3",
+    37: "Catacombs Level 4", 38: "Tristram", 49: "Sewers Level 3",
+    65: "Ancient Tunnels", 73: "Duriel's Lair", 76: "Spider Forest",
+    83: "Travincal", 94: "Ruined Temple", 102: "Durance of Hate Level 3", 105: "Plains of Despair",
+    106: "City of the Damned", 107: "River of Flame",
+    108: "Chaos Sanctuary", 110: "Bloody Foothills", 111: "Frigid Highlands",
+    114: "Frozen River", 132: "Worldstone Chamber",
+}
+
+
+@dataclass
+class FarmRule:
+    difficulty: int
+    min_level: int
+    leave_level: int
+    area: int
+
+
+@dataclass
+class Quest:
+    key: str
+    act: int
+    area: int
+    level: Dict[str, int]          # difficulty -> level to do it at
+    reward: str
+    boss: bool = False             # an act boss: unlocks the next act
+    npc: str = ""                  # who gives the reward
+    claim: str = ""                # what to do to get it
+    main: bool = False             # needed to reach the next act
+    requires: List[str] = field(default_factory=list)  # quests before it
+
+
+# D2_Agent's Normal GainLevelRules (areas by Levels.txt id), extended to 100
+# and Nightmare / Hell so high-level characters always have a farm area.
+DEFAULT_FARM = [
+    FarmRule(0, 1, 4, 2), FarmRule(0, 4, 6, 3), FarmRule(0, 6, 9, 4),
+    FarmRule(0, 9, 10, 5), FarmRule(0, 10, 11, 6), FarmRule(0, 11, 12, 7),
+    FarmRule(0, 12, 15, 36), FarmRule(0, 15, 21, 65),
+    FarmRule(0, 21, 24, 76), FarmRule(0, 24, 27, 106),
+    FarmRule(0, 27, 29, 107), FarmRule(0, 29, 30, 111),
+    FarmRule(0, 30, 100, 132),
+    # Nightmare
+    FarmRule(1, 1, 43, 36), FarmRule(1, 43, 48, 65),
+    FarmRule(1, 48, 52, 76), FarmRule(1, 52, 56, 107),
+    FarmRule(1, 56, 60, 111), FarmRule(1, 60, 100, 132),
+    # Hell
+    FarmRule(2, 1, 72, 16), FarmRule(2, 72, 78, 65),
+    FarmRule(2, 78, 82, 83), FarmRule(2, 82, 86, 107),
+    FarmRule(2, 86, 90, 111), FarmRule(2, 90, 100, 132),
+]
+
+
+def _act_of_area(area: Optional[int]) -> Optional[int]:
+    if area is None or area < 1:
+        return None
+    for act, last in ((1, 39), (2, 74), (3, 102), (4, 108), (5, 136)):
+        if area <= last:
+            return act
+    return None
+
+
+def pick_farm_area(farm_rules: Sequence[FarmRule], difficulty: int,
+                   level: int, act: Optional[int] = None,
+                   learner=None) -> Optional[int]:
+    """Pick the best farming area for (difficulty, level), optionally constrained
+    to a specific act. Always falls back to the highest/nearest matching rule so
+    level 99 characters never get None."""
+    def _match(rules: Sequence[FarmRule], diff: Optional[int]) -> Optional[int]:
+        pool = [r for r in rules
+                if (diff is None or r.difficulty == diff)
+                and (act is None or _act_of_area(r.area) == act)]
+        if not pool:
+            return None
+        if learner is not None:
+            cand_rules = [
+                r for r in pool
+                if r.min_level - 2 <= level < r.leave_level + 3
+            ]
+            cands = list(dict.fromkeys(r.area for r in cand_rules))
+            if len(cands) > 1:
+                diff_idx = diff if diff is not None else difficulty
+                diff_name = (DIFFICULTIES[diff_idx]
+                             if 0 <= diff_idx < len(DIFFICULTIES) else "normal")
+                try:
+                    picked = learner.best_area(cands, diff_name)
+                    if picked is not None:
+                        return picked
+                except Exception:
+                    pass
+        exact = next((r for r in pool if r.min_level <= level < r.leave_level),
+                     None)
+        if exact is not None:
+            return exact.area
+        below = [r for r in pool if r.min_level <= level]
+        if below:
+            return max(below, key=lambda r: (r.min_level, r.leave_level)).area
+        return min(pool, key=lambda r: r.min_level).area
+
+    hit = _match(farm_rules, difficulty)
+    if hit is not None:
+        return hit
+    combined = list(farm_rules) + list(DEFAULT_FARM)
+    hit = _match(combined, difficulty)
+    if hit is not None:
+        return hit
+    return _match(combined, None)
+
+DEFAULT_QUESTS = [
+    # ---- Act 1 ------------------------------------------------------
+    Quest("den_of_evil", 1, 8, {"normal": 5, "nightmare": 45, "hell": 91},
+          "1 skill point", npc="akara", claim="talk"),
+    Quest("blood_raven", 1, 17, {"normal": 6, "nightmare": 45, "hell": 80},
+          "free Rogue mercenary", npc="kashya", claim="talk, then hire"),
+    Quest("cain", 1, 5, {"normal": 8, "nightmare": 45, "hell": 80},
+          "Cain identifies for free; Akara's reward", npc="akara",
+          claim="talk"),
+    Quest("countess", 1, 25, {"normal": 10, "nightmare": 45, "hell": 80},
+          "runes (rune collection)"),
+    Quest("tools_of_the_trade", 1, 28,
+          {"normal": 13, "nightmare": 45, "hell": 80},
+          "Charsi imbues one item", npc="charsi", claim="talk"),
+    Quest("andariel", 1, 37, {"normal": 15, "nightmare": 50, "hell": 75},
+          "Act 2", boss=True),
+    # ---- Act 2 ------------------------------------------------------
+    Quest("radament", 2, 49, {"normal": 18, "nightmare": 48, "hell": 91},
+          "1 skill point (book)"),
+    Quest("tainted_sun", 2, 61, {"normal": 19, "nightmare": 50, "hell": 80},
+          "Viper Amulet (staff part)", main=True),
+    Quest("horadric_staff", 2, 64, {"normal": 20, "nightmare": 51,
+                                    "hell": 80},
+          "Horadric Staff: opens Tal Rasha's tomb", main=True,
+          requires=["tainted_sun"]),
+    Quest("arcane_sanctuary", 2, 74, {"normal": 21, "nightmare": 52,
+                                      "hell": 80},
+          "way to the Summoner", main=True),
+    Quest("summoner", 2, 74, {"normal": 21, "nightmare": 52, "hell": 80},
+          "way to Tal Rasha's tomb", main=True,
+          requires=["arcane_sanctuary"]),
+    Quest("duriel", 2, 73, {"normal": 22, "nightmare": 54, "hell": 78},
+          "Act 3", boss=True, requires=["horadric_staff", "summoner"]),
+    # ---- Act 3 ------------------------------------------------------
+    Quest("golden_bird", 3, 76, {"normal": 23, "nightmare": 55, "hell": 91},
+          "potion of life (+20 life)", npc="cain", claim="talk"),
+    Quest("gidbinn", 3, 78, {"normal": 23, "nightmare": 55, "hell": 91},
+          "a ring from Asheara", npc="ormus", claim="talk"),
+    Quest("khalims_will", 3, 85, {"normal": 24, "nightmare": 55,
+                                  "hell": 80},
+          "Khalim's Will: breaks the Compelling Orb", main=True),
+    Quest("lam_esen", 3, 94, {"normal": 24, "nightmare": 55, "hell": 91},
+          "5 stat points", npc="alkor", claim="talk"),
+    Quest("blackened_temple", 3, 83, {"normal": 25, "nightmare": 56,
+                                      "hell": 80},
+          "the council: way to the Durance", main=True,
+          requires=["khalims_will"]),
+    Quest("mephisto", 3, 102, {"normal": 25, "nightmare": 56, "hell": 80},
+          "Act 4", boss=True, requires=["khalims_will",
+                                        "blackened_temple"]),
+    # ---- Act 4 ------------------------------------------------------
+    Quest("izual", 4, 105, {"normal": 24, "nightmare": 55, "hell": 91},
+          "2 skill points", npc="tyrael", claim="talk"),
+    Quest("hellforge", 4, 107, {"normal": 27, "nightmare": 58, "hell": 91},
+          "gems from the Hellforge"),
+    Quest("diablo", 4, 108, {"normal": 28, "nightmare": 60, "hell": 82},
+          "Act 5", boss=True),
+    # ---- Act 5 ------------------------------------------------------
+    Quest("shenk", 5, 110, {"normal": 29, "nightmare": 68, "hell": 91},
+          "Larzuk sockets one item", npc="larzuk", claim="talk"),
+    Quest("rescue_barbarians", 5, 111, {"normal": 30, "nightmare": 68,
+                                        "hell": 91},
+          "three runes from Qual-Kehk", npc="qual_kehk", claim="talk"),
+    Quest("anya", 5, 114, {"normal": 34, "nightmare": 68, "hell": 91},
+          "+10 all resistances (scroll)", npc="malah", claim="talk"),
+    Quest("nihlathak", 5, 124, {"normal": 36, "nightmare": 69, "hell": 91},
+          "Anya personalizes an item", npc="anya", claim="talk",
+          requires=["anya"]),
+    Quest("ancients", 5, 120, {"normal": 38, "nightmare": 69, "hell": 88},
+          "way to the Worldstone Keep (level 20/40/60 needed)", main=True),
+    Quest("baal", 5, 132, {"normal": 38, "nightmare": 70, "hell": 90},
+          "next difficulty", boss=True, requires=["ancients"]),
+]
+
+
+# names as the game's quest log shows them (Setup tab, dashboard)
+QUEST_TITLES = {
+    "den_of_evil": "Den of Evil",
+    "blood_raven": "Sisters' Burial Grounds (Blood Raven)",
+    "cain": "The Search for Cain",
+    "countess": "The Forgotten Tower (Countess)",
+    "tools_of_the_trade": "Tools of the Trade",
+    "andariel": "Sisters to the Slaughter (Andariel)",
+    "radament": "Radament's Lair",
+    "tainted_sun": "The Tainted Sun",
+    "horadric_staff": "The Horadric Staff",
+    "arcane_sanctuary": "The Arcane Sanctuary",
+    "summoner": "The Summoner",
+    "duriel": "The Seven Tombs (Duriel)",
+    "golden_bird": "The Golden Bird",
+    "gidbinn": "Blade of the Old Religion",
+    "khalims_will": "Khalim's Will",
+    "lam_esen": "Lam Esen's Tome",
+    "blackened_temple": "The Blackened Temple",
+    "mephisto": "The Guardian (Mephisto)",
+    "izual": "The Fallen Angel (Izual)",
+    "hellforge": "Hell's Forge",
+    "diablo": "Terror's End (Diablo)",
+    "shenk": "Siege on Harrogath (Shenk)",
+    "rescue_barbarians": "Rescue on Mount Arreat",
+    "anya": "Prison of Ice (Anya)",
+    "nihlathak": "Betrayal of Harrogath (Nihlathak)",
+    "ancients": "Rite of Passage (Ancients)",
+    "baal": "Eve of Destruction (Baal)",
+}
+
+
+def quest_title(key: str) -> str:
+    return QUEST_TITLES.get(key, key.replace("_", " ").title())
+
+
+def _with_game_facts(q: "Quest") -> "Quest":
+    """Where a quest happens, who rewards it and whether it is an act boss
+    are facts of the game, not preferences: take them from the code, keep
+    only the user's level thresholds from progression.json.
+
+    2026-11-15 17:44: the file written at 13:47 still had the Countess in
+    the Forgotten Tower (20) instead of Tower Cellar 5 (25); the tiny tower
+    level counted as "swept" at once and the quest failed 3 times in a
+    second."""
+    d = next((x for x in DEFAULT_QUESTS if x.key == q.key), None)
+    if d is None:
+        return q
+    return Quest(q.key, d.act, d.area, dict(q.level), d.reward, boss=d.boss,
+                 npc=d.npc, claim=d.claim, main=d.main,
+                 requires=list(d.requires))
+
+
+def merge_quests(saved: List[dict]) -> List["Quest"]:
+    """The quest list in the game's order (DEFAULT_QUESTS), with the level
+    thresholds the user saved in progression.json. A file written before a
+    quest was added still gets that quest (with its default levels)."""
+    levels = {}
+    for q in saved or []:
+        try:
+            levels[q["key"]] = dict(q.get("level") or {})
+        except Exception:
+            continue
+    out = []
+    for d in DEFAULT_QUESTS:
+        lv = dict(d.level)
+        lv.update({k: int(v) for k, v in levels.get(d.key, {}).items()
+                   if isinstance(v, (int, float))})
+        out.append(Quest(d.key, d.act, d.area, lv, d.reward, boss=d.boss,
+                         npc=d.npc, claim=d.claim, main=d.main,
+                         requires=list(d.requires)))
+    return out
+
+
+@dataclass
+class Progression:
+    level_for_nightmare: int = 45
+    level_for_hell: int = 72
+    farm: List[FarmRule] = field(default_factory=lambda: list(DEFAULT_FARM))
+    quests: List[Quest] = field(default_factory=lambda: list(DEFAULT_QUESTS))
+    side_quests_enabled: bool = True
+
+    @classmethod
+    def load(cls, path: str = "progression.json") -> "Progression":
+        prog = cls()
+        try:
+            if os.path.exists(path):
+                with open(path, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                prog.level_for_nightmare = d.get("level_for_nightmare",
+                                                 prog.level_for_nightmare)
+                prog.level_for_hell = d.get("level_for_hell",
+                                            prog.level_for_hell)
+                prog.side_quests_enabled = d.get("side_quests_enabled", True)
+                if d.get("farm"):
+                    prog.farm = [FarmRule(**r) for r in d["farm"]]
+                    norm = [r for r in prog.farm if r.difficulty == 0]
+                    if norm and max(r.leave_level for r in norm) <= 48:
+                        top = max(norm, key=lambda r: r.leave_level)
+                        top.leave_level = max(top.leave_level, 100)
+                    have_diffs = {r.difficulty for r in prog.farm}
+                    for r in DEFAULT_FARM:
+                        if r.difficulty in (1, 2) and r.difficulty not in have_diffs:
+                            prog.farm.append(FarmRule(**asdict(r)))
+                if d.get("quests"):
+                    prog.quests = merge_quests(d["quests"])
+                    known = {q.get("key") for q in d["quests"]
+                             if isinstance(q, dict)}
+                    if any(q.key not in known for q in prog.quests):
+                        # new quests in this version: write them in, with
+                        # the user's levels kept
+                        d["quests"] = [asdict(q) for q in prog.quests]
+                        with open(path, "w", encoding="utf-8") as f:
+                            json.dump(d, f, indent=1)
+            else:
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump({"_help": "Leveling plan (from D2_Agent's "
+                               "GainLevelRules). farm: level in 'area' while "
+                               "min_level <= level < leave_level. quests: the "
+                               "level to do each one at, per difficulty.",
+                               "level_for_nightmare": prog.level_for_nightmare,
+                               "level_for_hell": prog.level_for_hell,
+                               "side_quests_enabled": prog.side_quests_enabled,
+                               "farm": [asdict(r) for r in prog.farm],
+                               "quests": [asdict(q) for q in prog.quests]},
+                              f, indent=1)
+        except Exception:
+            pass
+        return prog
+
+
+@dataclass
+class CharProgress:
+    """Per character: quests done, rewards collected. Kept in
+    progress_<name>.json until quest flags are read from memory."""
+    difficulty: int = 0
+    done: List[str] = field(default_factory=list)       # "normal:andariel"
+    claimed: List[str] = field(default_factory=list)
+    failed: Dict[str, int] = field(default_factory=dict)
+    # active waypoints (Levels.txt ids) per difficulty, read from the menu
+    waypoints: Dict[str, List[int]] = field(default_factory=dict)
+    # the hired mercenary once seen ({"cls": 271}): a missing one is dead
+    merc: Dict[str, int] = field(default_factory=dict)
+    # steps of scripted quests (bot/quests.py): {"normal:cain": ["akara"]}
+    steps: Dict[str, List[str]] = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, path: str) -> "CharProgress":
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                return cls(**json.load(f))
+        except Exception:
+            return cls()
+
+    def save(self, path: str) -> None:
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(asdict(self), f, indent=1)
+        except Exception:
+            pass
+
+    def key(self, quest: str) -> str:
+        return f"{DIFFICULTIES[self.difficulty]}:{quest}"
+
+    def is_done(self, quest: str) -> bool:
+        return self.key(quest) in self.done
+
+    def mark_done(self, quest: str) -> None:
+        if not self.is_done(quest):
+            self.done.append(self.key(quest))
+
+    def is_claimed(self, quest: str) -> bool:
+        return self.key(quest) in self.claimed
+
+    def quest_steps(self, quest: str) -> set:
+        return set(self.steps.get(self.key(quest), []))
+
+    def mark_step(self, quest: str, step: str) -> None:
+        got = self.steps.setdefault(self.key(quest), [])
+        if step not in got:
+            got.append(step)
+
+    def mark_claimed(self, quest: str) -> None:
+        self.mark_done(quest)
+        if not self.is_claimed(quest):
+            self.claimed.append(self.key(quest))
+
+    def set_done(self, quest: str, done: bool) -> None:
+        """The user's word from the Setup tab (the game's quest flags are
+        not read yet): done = done and collected; not done = start over
+        (steps and failures cleared)."""
+        k = self.key(quest)
+        if done:
+            self.mark_claimed(quest)
+        else:
+            self.done = [x for x in self.done if x != k]
+            self.claimed = [x for x in self.claimed if x != k]
+            self.steps.pop(k, None)
+        self.failed.pop(k, None)
+
+    def known_waypoints(self) -> Optional[set]:
+        got = self.waypoints.get(DIFFICULTIES[self.difficulty])
+        return set(got) if got is not None else None
+
+    def set_waypoints(self, levels) -> None:
+        self.waypoints[DIFFICULTIES[self.difficulty]] = sorted(levels)
+
+    def apply_quest_log(self, done: set, reward_waiting: set,
+                        known: set) -> bool:
+        """Make the record match the game's own quest log (read from memory,
+        bot/memory/d2r_quests.py) for every quest in `known`: completed ->
+        done and collected; reward waiting -> done, not collected; neither
+        -> not done. The game is authoritative, so heuristic guesses from
+        sync_for_character are overruled. Scripted-quest steps and failure
+        counts are left alone. Returns True if anything changed."""
+        before = (list(self.done), list(self.claimed))
+        for q in known:
+            k = self.key(q)
+            if q in done:
+                self.mark_claimed(q)
+            elif q in reward_waiting:
+                self.mark_done(q)
+                self.claimed = [x for x in self.claimed if x != k]
+            else:
+                self.done = [x for x in self.done if x != k]
+                self.claimed = [x for x in self.claimed if x != k]
+        return before != (self.done, self.claimed)
+
+    def sync_for_character(self, prog: "Progression", level: int,
+                           act: Optional[int] = None,
+                           is_new_file: bool = False,
+                           keep_quest: Optional[str] = None,
+                           quest_points: Optional[int] = None,
+                           cain_in_town: bool = False) -> bool:
+        """Align quest progress with an existing character's act, level, and
+        memory signals (quest skill points, Deckard Cain in town, mercenary,
+        waypoints) so characters do not replay already-completed quests."""
+        changed = False
+        known = self.known_waypoints() or set()
+        max_act = max([act or 1] + [a for a in (_act_of_area(w) for w in known)
+                                   if a is not None])
+        if max_act > 1:
+            for q in prog.quests:
+                if q.act < max_act and (q.boss or q.main) \
+                        and q.key != keep_quest and not self.is_done(q.key):
+                    self.mark_claimed(q.key)
+                    changed = True
+        if quest_points is not None:
+            base = 4 * self.difficulty
+            if quest_points >= base + 1 and keep_quest != "den_of_evil" \
+                    and not self.is_claimed("den_of_evil"):
+                self.mark_claimed("den_of_evil")
+                changed = True
+            if quest_points >= base + 2 and keep_quest != "radament" \
+                    and not self.is_claimed("radament"):
+                self.mark_claimed("radament")
+                changed = True
+            if quest_points >= base + 4 and keep_quest != "izual" \
+                    and not self.is_claimed("izual"):
+                self.mark_claimed("izual")
+                changed = True
+        if cain_in_town and keep_quest != "cain" \
+                and not self.is_claimed("cain"):
+            self.mark_claimed("cain")
+            changed = True
+        if self.difficulty == 0 and self.merc.get("cls") == 271 \
+                and keep_quest != "blood_raven" \
+                and ((quest_points or 0) >= 1 or level >= 8) \
+                and not self.is_claimed("blood_raven"):
+            self.mark_claimed("blood_raven")
+            changed = True
+        if is_new_file and level >= 60:
+            diff = DIFFICULTIES[self.difficulty]
+            for q in prog.quests:
+                if q.key == keep_quest or self.is_done(q.key):
+                    continue
+                if q.level.get(diff, 999) <= level - 25:
+                    self.mark_claimed(q.key)
+                    changed = True
+        return changed
+
+
+def progress_path_for(name: str) -> str:
+    """Per-character progress file path (`progress_<name>.json`)."""
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", (name or "").strip()).strip("_")
+    return f"progress_{safe}.json" if safe else "progress.json"
+
+
+@dataclass
+class Objective:
+    kind: str           # town | claim | quest | boss | farm | difficulty
+    area: Optional[int]
+    reason: str
+    quest: Optional[str] = None
+
+    def describe(self) -> str:
+        where = ""
+        if self.area:
+            where = AREA_NAMES.get(self.area)
+            if where is None:
+                try:
+                    from .memory.d2r_map import level_name
+                    where = level_name(self.area)
+                except Exception:
+                    where = str(self.area)
+        return f"{self.kind.upper()} {self.quest or ''} {where} -- {self.reason}"
+
+
+def current_act(prog: Progression, cp: CharProgress) -> int:
+    act = 1
+    for q in prog.quests:
+        if q.boss and cp.is_done(q.key):
+            act = max(act, q.act + 1)
+    return min(act, 5)
+
+
+PRIORITIES = ("auto", "questing", "leveling", "farming")
+QUEST_EARLY_LEVELS = 3        # "questing": take quests this many levels early
+
+
+def next_objective(level: int, prog: Progression, cp: CharProgress,
+                   ready: bool = True, ready_why: str = "",
+                   can_do: Optional[set] = None, priority: str = "auto",
+                   farm_area: Optional[int] = None,
+                   quest_choice: Optional[str] = None,
+                   learner=None) -> Objective:
+    """can_do: quest keys the bot is able to carry out now (navigation and
+    scripts exist). Others are reported as due but skipped.
+
+    priority (Setup tab):
+      auto      quests when due, act bosses, otherwise level by the farm
+                rules -- the bot decides (default)
+      questing  quests and bosses first, up to QUEST_EARLY_LEVELS early
+      leveling  no side quests; act bosses only (they open the next act),
+                otherwise the farm rules for the level
+      farming   no quests at all; stay in farm_area (or the level's area)
+    Finished quests are still collected in every mode.
+
+    quest_choice (questing only): the quest picked on the Setup tab comes
+    first, whatever its level and place in the order, until it is done;
+    then the game's order again. "auto"/None = the order."""
+    diff = DIFFICULTIES[cp.difficulty]
+    if not ready:
+        return Objective("town", 1, ready_why or "not ready")
+    priority = priority if priority in PRIORITIES else "auto"
+    if priority == "farming":
+        for q in prog.quests:
+            if q.npc and cp.is_done(q.key) and not cp.is_claimed(q.key) \
+                    and (can_do is None or ("claim:" + q.key) in can_do):
+                return Objective("claim", None,
+                                 f"collect from {q.npc}: {q.reward} "
+                                 f"({q.claim})", q.key)
+        area = farm_area or pick_farm_area(prog.farm, cp.difficulty, level,
+                                           learner=learner)
+        return Objective("farm", area, f"level {level} (farming priority)")
+    early = QUEST_EARLY_LEVELS if priority == "questing" else 0
+    act = current_act(prog, cp)
+    unclaimed = []
+    for q in prog.quests:
+        if q.npc and cp.is_done(q.key) and not cp.is_claimed(q.key):
+            if can_do is None or ("claim:" + q.key) in can_do:
+                return Objective("claim", None,
+                                 f"collect from {q.npc}: {q.reward} "
+                                 f"({q.claim})", q.key)
+            unclaimed.append(f"{q.reward} from {q.npc}")
+    skipped: List[str] = []
+    waiting: Optional[Quest] = None
+    if priority == "questing" and quest_choice and quest_choice != "auto":
+        q = next((x for x in prog.quests if x.key == quest_choice), None)
+        if q is not None and not cp.is_done(q.key):
+            why = None
+            if can_do is not None and q.key not in can_do:
+                why = "the bot cannot do it yet"
+            elif cp.failed.get(cp.key(q.key), 0) >= 3:
+                why = "failed 3 times"
+            elif [r for r in q.requires if not cp.is_done(r)]:
+                why = "needs " + ", ".join(
+                    quest_title(r) for r in q.requires if not cp.is_done(r))
+            if why is None:
+                return Objective("boss" if q.boss else "quest", q.area,
+                                 f"your pick on the Setup tab: {q.reward}",
+                                 q.key)
+            skipped.append(f"your pick {quest_title(q.key)} ({why})")
+    pick_note = f" ({skipped[0]})" if skipped else ""
+    for q in prog.quests:                 # the game's order
+        if q.act > act or cp.is_done(q.key):
+            continue
+        if not (q.boss or q.main) and (not prog.side_quests_enabled
+                                       or priority == "leveling"):
+            continue                      # side quests are off
+        if cp.failed.get(cp.key(q.key), 0) >= 3:
+            skipped.append(f"{q.key} (gave up)")
+            continue
+        if can_do is not None and q.key not in can_do:
+            skipped.append(q.key)
+            continue
+        blocked = [r for r in q.requires if not cp.is_done(r)]
+        if blocked:
+            skipped.append(f"{q.key} (needs {', '.join(blocked)})")
+            continue
+        need = q.level.get(diff, 999)
+        if level + early < need:
+            waiting = q                   # level up first, do not jump ahead
+            break
+        if q.boss:
+            if q.key == "baal" and cp.difficulty < 2:
+                need_d = (prog.level_for_nightmare if cp.difficulty == 0
+                          else prog.level_for_hell)
+                if level >= need_d:
+                    return Objective("boss", q.area,
+                                     f"then {DIFFICULTIES[cp.difficulty + 1]}",
+                                     q.key)
+            return Objective("boss", q.area, f"level {level}: {q.reward}"
+                             f"{pick_note}", q.key)
+        return Objective("quest", q.area, f"level {level} >= {need}: "
+                         f"{q.reward}{pick_note}", q.key)
+    area = pick_farm_area(prog.farm, cp.difficulty, level, learner=learner)
+    note = ""
+    if waiting is not None:
+        note += (f" (next quest: {waiting.key} at level "
+                 f"{waiting.level.get(diff, 999) - early})")
+    if skipped:
+        note += f" (skipped for now: {', '.join(skipped)})"
+    if unclaimed:
+        note += f" (reward waiting: {'; '.join(unclaimed)} -- collect it " \
+                "yourself for now)"
+    if priority != "auto":
+        note += f" ({priority} priority)"
+    return Objective("farm", area, f"level {level}{note}")

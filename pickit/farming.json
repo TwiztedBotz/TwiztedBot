@@ -1,0 +1,1143 @@
+{
+  "mode": "farming",
+  "all_classes": true,
+  "target_classes": [
+    "amazon",
+    "sorceress",
+    "necromancer",
+    "paladin",
+    "barbarian",
+    "druid",
+    "assassin",
+    "warlock"
+  ],
+  "description": "Multi-character farming rules. Collects uniques, sets, high & crafting runes, flawless/perfect gems, jewels, charms, strong rares, chase magic items, and premier runeword bases across ALL 8 classes while leaving vendor trash on the ground.",
+  "keep_qualities": [
+    "unique",
+    "set",
+    "crafted"
+  ],
+  "chase_magic_codes": [
+    "amu",
+    "ci0",
+    "ci1",
+    "ci2",
+    "ci3",
+    "cjw",
+    "jew",
+    "rin",
+    "uit"
+  ],
+  "chase_magic_types": [
+    24,
+    25,
+    44,
+    68,
+    69,
+    70,
+    71,
+    72,
+    73,
+    86,
+    87,
+    88,
+    89
+  ],
+  "rare_armor_types": [
+    3,
+    15,
+    16,
+    19,
+    37,
+    68,
+    69,
+    70,
+    71,
+    72,
+    73,
+    76,
+    86,
+    87,
+    88,
+    89
+  ],
+  "premier_white_codes": [
+    "72h",
+    "7bt",
+    "7cr",
+    "7fb",
+    "7gd",
+    "7h7",
+    "7pa",
+    "7s8",
+    "7vo",
+    "7wa",
+    "7wc",
+    "pab",
+    "pac",
+    "pad",
+    "pae",
+    "paf",
+    "uea",
+    "uit",
+    "ula",
+    "urs",
+    "utp",
+    "utu",
+    "uui",
+    "xtp"
+  ],
+  "tiers": {
+    "early": {
+      "level_range": [
+        1,
+        24
+      ],
+      "min_rune": 1,
+      "utility_runes": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33
+      ],
+      "gem_grades": [
+        "chipped",
+        "flawed",
+        "standard",
+        "flawless",
+        "perfect"
+      ],
+      "keep_large_charm": true,
+      "rare_min_score": 25.0,
+      "socket_bases": [
+        {
+          "label": "2os armor (Stealth)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            3
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2os helm (Lore)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            37,
+            76
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os shield (Rhyme/Ancient's Pledge)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            2
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os Crystal/Broad/Long Sword (Spirit)",
+          "sockets": [
+            4
+          ],
+          "types": [],
+          "codes": [
+            "bsd",
+            "crs",
+            "lsd"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os polearm (Insight)",
+          "sockets": [
+            4
+          ],
+          "types": [
+            34
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os bow (Zephyr/Edge)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            27,
+            86
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os spear (Malice/Strength)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            33,
+            87
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2os staff (Leaf)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            26
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2os wand (White prep)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            25
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2os shrunken head (Rhyme/Splendor)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            70
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os sword/scepter/mace (Steel/Malice/Black)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            24,
+            30,
+            36
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-4os Paladin shield",
+          "sockets": [
+            2,
+            3,
+            4
+          ],
+          "types": [
+            71
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os axe/sword/mace/polearm",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            28,
+            30,
+            31,
+            34,
+            36
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os Barbarian helm",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            72
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2os Druid pelt (Lore)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            73
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os maul/polearm/staff",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            26,
+            31,
+            34
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os claw (Pattern/Strength)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            68,
+            89
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os sword/mace/flail (Steel/Spirit)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            30,
+            36
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        }
+      ]
+    },
+    "mid": {
+      "level_range": [
+        25,
+        59
+      ],
+      "min_rune": 7,
+      "utility_runes": [
+        3,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        15
+      ],
+      "gem_grades": [
+        "standard",
+        "flawless",
+        "perfect"
+      ],
+      "keep_large_charm": true,
+      "rare_min_score": 45.0,
+      "socket_bases": [
+        {
+          "label": "2-3os armor (Smoke/Treachery/Hustle)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            3
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os armor (Fortitude/Chains prep)",
+          "sockets": [
+            4
+          ],
+          "types": [],
+          "codes": [
+            "uea",
+            "ula",
+            "urs",
+            "utp",
+            "utu",
+            "uui",
+            "xtp"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2os helm (Lore)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            37,
+            76
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os shield (Rhyme/Splendor/Sanctuary)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            2
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os Monarch (Spirit)",
+          "sockets": [
+            4
+          ],
+          "types": [],
+          "codes": [
+            "uit"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os Spirit sword",
+          "sockets": [
+            4
+          ],
+          "types": [],
+          "codes": [
+            "bsd",
+            "crs",
+            "lsd"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os polearm (Insight)",
+          "sockets": [
+            4
+          ],
+          "types": [
+            34
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4-5os Flail (HOTO/CTA)",
+          "sockets": [
+            4,
+            5
+          ],
+          "types": [],
+          "codes": [
+            "7fl",
+            "9fl",
+            "fla"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "3-4os Amazon bow (+skills)",
+          "sockets": [
+            3,
+            4
+          ],
+          "types": [
+            86
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "3-4os bow (Harmony/Faith)",
+          "sockets": [
+            3,
+            4
+          ],
+          "types": [
+            27,
+            86
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os Amazon spear (Infinity prep)",
+          "sockets": [
+            4
+          ],
+          "types": [
+            87
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2os staff (Leaf)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            26
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os staff (Memory / +skills)",
+          "sockets": [
+            4
+          ],
+          "types": [
+            26
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 1
+        },
+        {
+          "label": "2os wand (White)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            25
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2os shrunken head (Rhyme/Splendor)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            70
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-4os Paladin shield",
+          "sockets": [
+            2,
+            3,
+            4
+          ],
+          "types": [
+            71
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "3-5os scepter/mace/sword (Black/Spirit/HOTO)",
+          "sockets": [
+            3,
+            4,
+            5
+          ],
+          "types": [
+            24,
+            30,
+            36
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-5os axe/sword/mace/polearm (Honor/Black/Oath)",
+          "sockets": [
+            2,
+            3,
+            4,
+            5
+          ],
+          "types": [
+            28,
+            30,
+            31,
+            34,
+            36
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os Barbarian helm",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            72
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os Druid pelt",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            73
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "3-4os maul/polearm/flail",
+          "sockets": [
+            3,
+            4
+          ],
+          "types": [
+            31,
+            34,
+            36
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os claw (Pattern/Chaos/Mosaic)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            68,
+            89
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2os Warlock grimoire (Splendor/Rhyme)",
+          "sockets": [
+            2
+          ],
+          "types": [],
+          "codes": [],
+          "slots": [
+            "left_hand"
+          ],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-4os Warlock sword/staff",
+          "sockets": [
+            2,
+            4
+          ],
+          "types": [
+            26,
+            30
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        }
+      ]
+    },
+    "endgame": {
+      "level_range": [
+        60,
+        99
+      ],
+      "min_rune": 18,
+      "utility_runes": [
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        15
+      ],
+      "gem_grades": [
+        "flawless",
+        "perfect"
+      ],
+      "keep_large_charm": false,
+      "rare_min_score": 60.0,
+      "socket_bases": [
+        {
+          "label": "3-4os elite light armor",
+          "sockets": [
+            3,
+            4
+          ],
+          "types": [],
+          "codes": [
+            "uea",
+            "ula",
+            "urs",
+            "utp",
+            "utu",
+            "uui",
+            "xtp"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "3-4os eth armor (merc Fortitude/Treachery)",
+          "sockets": [
+            3,
+            4
+          ],
+          "types": [
+            3
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": true,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os Monarch (Spirit)",
+          "sockets": [
+            4
+          ],
+          "types": [],
+          "codes": [
+            "uit"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os Spirit sword",
+          "sockets": [
+            4
+          ],
+          "types": [],
+          "codes": [
+            "bsd",
+            "crs",
+            "lsd"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os elite/eth polearm (Insight/Infinity)",
+          "sockets": [
+            4
+          ],
+          "types": [],
+          "codes": [
+            "7h7",
+            "7pa",
+            "7s8",
+            "7vo",
+            "7wc"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os eth polearm (any elite)",
+          "sockets": [
+            4
+          ],
+          "types": [
+            34
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": true,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4-5os Flail (HOTO/CTA)",
+          "sockets": [
+            4,
+            5
+          ],
+          "types": [],
+          "codes": [
+            "7fl",
+            "9fl",
+            "fla"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "5-6os Phase Blade / Berserker Axe",
+          "sockets": [
+            5,
+            6
+          ],
+          "types": [],
+          "codes": [
+            "72h",
+            "7bt",
+            "7cr",
+            "7fb",
+            "7gd",
+            "7wa"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4os +skill Amazon bow (Faith/Ice)",
+          "sockets": [
+            4
+          ],
+          "types": [
+            86
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 2
+        },
+        {
+          "label": "4os +skill Amazon spear",
+          "sockets": [
+            4
+          ],
+          "types": [
+            87
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 2
+        },
+        {
+          "label": "4os +skill staff (Memory)",
+          "sockets": [
+            4
+          ],
+          "types": [
+            26
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 3
+        },
+        {
+          "label": "2os +skill wand (White)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            25
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 2
+        },
+        {
+          "label": "2os +skill shrunken head (Splendor)",
+          "sockets": [
+            2
+          ],
+          "types": [
+            70
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 2
+        },
+        {
+          "label": "3-4os Paladin shield (Exile/Spirit)",
+          "sockets": [
+            3,
+            4
+          ],
+          "types": [
+            71
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4-5os +skill elite scepter (CTA/FOH)",
+          "sockets": [
+            4,
+            5
+          ],
+          "types": [
+            24
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 2
+        },
+        {
+          "label": "3os +skill Barbarian helm (Delirium)",
+          "sockets": [
+            3
+          ],
+          "types": [
+            72
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 2
+        },
+        {
+          "label": "4-6os elite sword/axe/polearm (Oath/Grief/BotD)",
+          "sockets": [
+            4,
+            5,
+            6
+          ],
+          "types": [],
+          "codes": [
+            "72h",
+            "7bt",
+            "7cr",
+            "7fb",
+            "7gd",
+            "7wa"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os +skill Druid pelt (Lore/Delirium)",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [
+            73
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 2
+        },
+        {
+          "label": "4-6os Ribcracker/Thresher/Archon Staff base",
+          "sockets": [
+            4,
+            5,
+            6
+          ],
+          "types": [
+            34
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "3os elite claw (Chaos/Fury/Mosaic)",
+          "sockets": [
+            3
+          ],
+          "types": [],
+          "codes": [
+            "7ar",
+            "7cs",
+            "7lw",
+            "7qr",
+            "7tw",
+            "7wb",
+            "7xf",
+            "9tw"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "2-3os Warlock grimoire",
+          "sockets": [
+            2,
+            3
+          ],
+          "types": [],
+          "codes": [],
+          "slots": [
+            "left_hand"
+          ],
+          "eth_only": false,
+          "class_skill_min": 0
+        },
+        {
+          "label": "4-5os Warlock sword/flail (Spirit/HOTO/CTA)",
+          "sockets": [
+            4,
+            5
+          ],
+          "types": [],
+          "codes": [
+            "7fl",
+            "9fl",
+            "bsd",
+            "crs",
+            "fla",
+            "lsd"
+          ],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 0
+        }
+      ]
+    }
+  }
+}

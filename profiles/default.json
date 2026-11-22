@@ -1,0 +1,390 @@
+{
+  "screen_width": 1920,
+  "screen_height": 1080,
+  "player_center_x": 960,
+  "player_center_y": 500,
+  "hp_globe": {
+    "top": 875,
+    "left": 125,
+    "width": 90,
+    "height": 145
+  },
+  "mana_globe": {
+    "top": 875,
+    "left": 1705,
+    "width": 90,
+    "height": 145
+  },
+  "merc_hp": {
+    "top": 38,
+    "left": 58,
+    "width": 88,
+    "height": 10
+  },
+  "minimap": {
+    "top": 45,
+    "left": 1550,
+    "width": 320,
+    "height": 240
+  },
+  "viewport": {
+    "top": 50,
+    "left": 100,
+    "width": 1720,
+    "height": 800
+  },
+  "message_area": {
+    "top": 700,
+    "left": 120,
+    "width": 800,
+    "height": 120
+  },
+  "inventory_grid": {
+    "top": 555,
+    "left": 1293,
+    "width": 290,
+    "height": 116
+  },
+  "belt_roi": {
+    "top": 959,
+    "left": 1088,
+    "width": 219,
+    "height": 62
+  },
+  "merc_panel": {
+    "top": 115,
+    "left": 96,
+    "width": 422,
+    "height": 486
+  },
+  "char_level_roi": {
+    "top": 216,
+    "left": 196,
+    "width": 44,
+    "height": 20
+  },
+  "save_exit_x": 960,
+  "save_exit_y": 470,
+  "hsv_hp_red_low": [
+    [
+      0,
+      110,
+      80
+    ],
+    [
+      10,
+      255,
+      255
+    ]
+  ],
+  "hsv_hp_red_high": [
+    [
+      168,
+      110,
+      80
+    ],
+    [
+      180,
+      255,
+      255
+    ]
+  ],
+  "hsv_mana_blue": [
+    [
+      100,
+      110,
+      70
+    ],
+    [
+      135,
+      255,
+      255
+    ]
+  ],
+  "hsv_merc_low": [
+    [
+      0,
+      120,
+      70
+    ],
+    [
+      10,
+      255,
+      255
+    ]
+  ],
+  "hsv_merc_high": [
+    [
+      168,
+      120,
+      70
+    ],
+    [
+      180,
+      255,
+      255
+    ]
+  ],
+  "loot_hsv": {
+    "RUNE_ORANGE": [
+      [
+        10,
+        170,
+        160
+      ],
+      [
+        22,
+        255,
+        255
+      ]
+    ],
+    "UNIQUE_GOLD": [
+      [
+        20,
+        95,
+        135
+      ],
+      [
+        30,
+        210,
+        240
+      ]
+    ],
+    "SET_GREEN": [
+      [
+        50,
+        150,
+        130
+      ],
+      [
+        75,
+        255,
+        255
+      ]
+    ],
+    "RARE_YELLOW": [
+      [
+        26,
+        175,
+        180
+      ],
+      [
+        35,
+        255,
+        255
+      ]
+    ],
+    "MAGIC_BLUE": [
+      [
+        105,
+        140,
+        160
+      ],
+      [
+        125,
+        255,
+        255
+      ]
+    ],
+    "SOCKET_GREY": [
+      [
+        0,
+        0,
+        165
+      ],
+      [
+        180,
+        38,
+        245
+      ]
+    ]
+  },
+  "hp_globe_full_pixels": 0,
+  "mana_globe_full_pixels": 0,
+  "timing": {
+    "faster_cast_rate": 105,
+    "network_margin_sec": 0.05,
+    "skill_swap_sec": 0.07,
+    "menu_animation_sec": 0.25,
+    "post_click_sec": 0.08
+  },
+  "keys": {
+    "primary_aoe": "f1",
+    "secondary_aoe": "f2",
+    "static_field": "f3",
+    "teleport": "f4",
+    "frozen_armor": "f5",
+    "energy_shield": "f6",
+    "battle_orders": "f7",
+    "battle_command": "f8",
+    "weapon_swap": "w",
+    "show_items": "alt",
+    "inventory": "i",
+    "character_screen": "c",
+    "skill_tree": "t",
+    "quest_log": "q",
+    "waypoint_menu_close": "esc",
+    "town_portal": "f8",
+    "clear_screen": "space",
+    "probe": "f9",
+    "pause": "f10",
+    "kill": "f12",
+    "kill_alt": "end"
+  },
+  "belt": {
+    "column_types": [
+      "healing",
+      "healing",
+      "mana",
+      "rejuv"
+    ],
+    "heal_keys": [
+      "1",
+      "2"
+    ],
+    "rejuv_keys": [
+      "4"
+    ],
+    "mana_keys": [
+      "3"
+    ],
+    "rows_per_column": 4
+  },
+  "survival": {
+    "chicken_hp_pct": 28.0,
+    "rejuv_hp_pct": 47.0,
+    "heal_hp_pct": 80.0,
+    "mana_pot_pct": 40.0,
+    "merc_heal_pct": 60.0,
+    "heal_cooldown_sec": 1.2,
+    "rejuv_cooldown_sec": 0.6,
+    "mana_cooldown_sec": 3.5,
+    "merc_cooldown_sec": 2.0,
+    "zero_read_grace": 25,
+    "zero_read_grace_loading": 200,
+    "chicken_verify_attempts": 3,
+    "sample_hz": 50.0
+  },
+  "combat": {
+    "danger_kite_radius_px": 220,
+    "safe_cast_distance_px": 350,
+    "static_field_radius_px": 260,
+    "cluster_merge_radius_px": 110,
+    "min_blob_area": 80,
+    "max_blob_area": 12000,
+    "engage_timeout_sec": 45.0,
+    "clear_confirm_ticks": 3,
+    "kill_radius_world": 40.0,
+    "loot_radius_world": 60.0,
+    "frozen_armor_duration_sec": 130.0,
+    "energy_shield_duration_sec": 170.0,
+    "battle_orders_duration_sec": 160.0,
+    "use_energy_shield": false,
+    "use_cta": false,
+    "static_field_every_n_casts": 3
+  },
+  "nav": {
+    "grid_w": 80,
+    "grid_h": 60,
+    "automap_overlay": false,
+    "hsv_automap_wall": [
+      [
+        12,
+        60,
+        95
+      ],
+      [
+        34,
+        255,
+        255
+      ]
+    ],
+    "wall_luma_threshold": 115,
+    "wall_dilate_px": 3,
+    "wall_cell_threshold": 30,
+    "scale_x": 18.0,
+    "scale_y": 14.0,
+    "max_hop_cells": 18,
+    "world_scale_x": 16.0,
+    "world_scale_y": 8.0,
+    "stuck_frames_before_recovery": 3,
+    "stuck_diff_threshold": 2.5,
+    "max_nav_steps": 40
+  },
+  "pickit": {
+    "max_pickups_per_sweep": 8,
+    "pickup_range_px": 180,
+    "min_free_inventory_cells": 4,
+    "max_attempts_per_item": 2,
+    "label_min_height": 10,
+    "label_max_height": 34,
+    "inventory_cols": 10,
+    "inventory_rows": 4,
+    "empty_cell_value_max": 60,
+    "protected_slots": [
+      [
+        9,
+        0
+      ],
+      [
+        9,
+        1
+      ],
+      [
+        9,
+        2
+      ],
+      [
+        9,
+        3
+      ],
+      [
+        8,
+        0
+      ],
+      [
+        8,
+        1
+      ],
+      [
+        8,
+        2
+      ],
+      [
+        8,
+        3
+      ]
+    ]
+  },
+  "yolo": {
+    "weights_path": "d2_yolo.pt",
+    "monster_conf": 0.45,
+    "loot_conf": 0.6,
+    "npc_conf": 0.5,
+    "npc_veto_radius_px": 70,
+    "device": ""
+  },
+  "town": {
+    "enable_item_handling": false,
+    "identify_before_stash": true,
+    "repair_when_durability_low": true,
+    "repair_at_durability_pct": 50,
+    "keep_gold_amount": 100000,
+    "run_timeout_sec": 180,
+    "sell_unwanted": false,
+    "restock_potions": true,
+    "equip_merc": true,
+    "min_gold_to_shop": 2000,
+    "town_portal_key": "f8",
+    "belt_columns": 4
+  },
+  "dry_run": true,
+  "template_dir": "templates",
+  "calibrated_regions": [],
+  "difficulty": "normal",
+  "character_level": 1,
+  "build": "blizzard",
+  "memory_input_inject": true,
+  "memory_enabled": true,
+  "memory_offline_confirmed": true
+}

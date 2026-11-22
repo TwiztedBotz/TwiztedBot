@@ -1,0 +1,9 @@
+// D2R Sorceress default pickit.  One rule per line.
+// Observable fields: [quality] [width] [height] [distance]
+// Actions: [action] == pick | ignore, and [priority] (higher wins).
+[quality] == rune && [width] >= 25      # [action] == pick && [priority] == 100
+[quality] == unique && [width] >= 32    # [action] == pick && [priority] == 90
+[quality] == set && [width] >= 32       # [action] == pick && [priority] == 80
+[quality] == socket && [width] >= 30    # [action] == pick && [priority] == 60
+[quality] == rare && [width] >= 35      # [action] == pick && [priority] == 50
+[quality] == magic && [width] >= 45     # [action] == ignore && [priority] == 10
