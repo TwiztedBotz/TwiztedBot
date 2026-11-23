@@ -1198,6 +1198,18 @@ class MemNavigator:
         return NavResult("blocked", False, detail=f"the {level_name(target)}"
                          " entrance did not take us")
 
+    def _sweep_todo(self, here, p) -> list:
+        """Rooms of this level not walked through yet (marks the ones near
+        the player as visited)."""
+        maps = getattr(self, "maps", None)
+        if maps is None:
+            return []
+        lvl = maps.level_addr()
+        all_rooms = maps.level_rooms(lvl) if lvl else []
+        self._mark_visited(here, all_rooms, p.x, p.y)
+        seen = self.visited.get(here, set())
+        return [r for r in all_rooms if r.addr not in seen]
+
     def warp_step(self, target: int) -> NavResult:
         """Go into a cave/dungeon/tower/stairs: find the entrance tile,
         walk to it, click it. The area change is seen by area() (and the
@@ -1253,6 +1265,17 @@ class MemNavigator:
             for _rank, _d, _t, key in exhausted:
                 self._warp_tries[key] = 0
             cands = exhausted
+        if not cands and guessed_away:
+            # 2026-11-23 14:19: arrived in Sewers Level 2 by waypoint, only
+            # the stairs back up were loaded, and the bot went for them
+            # instead of walking to the room the Level 3 stairs are in.
+            # A guess is a last resort only at the target's own entrance
+            # rooms, or -- where those are unknown -- once the whole level
+            # has been searched.
+            if rooms:
+                guessed_away = [g for g in guessed_away if near_rooms(g[2])]
+            elif self._sweep_todo(here, p):
+                guessed_away = []
         if not cands and guessed_away:
             r0 = min(guessed_away, key=lambda c: (c[0], c[1]))
             if getattr(self, "_guess_logged", None) != r0[3]:
@@ -1326,11 +1349,7 @@ class MemNavigator:
             return res
         # where the entrance is is not known: sweep this level until a tile
         # shows up (rooms load as we pass)
-        lvl = self.maps.level_addr()
-        all_rooms = self.maps.level_rooms(lvl) if lvl else []
-        self._mark_visited(here, all_rooms, p.x, p.y)
-        seen = self.visited.get(here, set())
-        todo = [r for r in all_rooms if r.addr not in seen]
+        todo = self._sweep_todo(here, p)
         if todo:
             r = min(todo, key=lambda r: math.hypot(r.center[0] - p.x,
                                                    r.center[1] - p.y))

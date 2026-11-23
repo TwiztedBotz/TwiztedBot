@@ -141,11 +141,26 @@ def test_a_wrongly_saved_class_is_tried_when_nothing_else_is_left():
     # the saved table from the user's dist/warp_classes.json: every Sewers
     # Level 1 tile class "leads to Lut Gholein"
     stairs = tile(23, 7524, 5016)
-    nav = FakeNav(47, [tile(22, 7520, 5008), stairs], [], (7522, 5014))
+    # the map says the Level 2 entrance room is right here
+    room = RoomRect(addr=1, level=47, x=7500, y=5000, w=40, h=40)
+    nav = FakeNav(47, [tile(22, 7520, 5008), stairs], [room], (7522, 5014))
     nav.warp_class = {(47, 21): 40, (47, 22): 40, (47, 23): 40}
     nav.warp_step(48)
     assert nav.clicks, "the stairs were never tried"
     assert nav._warp_click[1] == (47, 23, 7524, 5016)   # nearest first
+
+
+def test_by_waypoint_the_way_back_is_not_taken_for_the_way_on():
+    """2026-11-23 14:19: waypoint into Sewers Level 2. Only the stairs up to
+    Level 1 were loaded; the bot went for them as a 'last resort' and never
+    walked to the room the Level 3 stairs are in."""
+    up = tile(22, 7640, 6568)
+    far = RoomRect(addr=2, level=48, x=7740, y=6750, w=40, h=40)
+    nav = FakeNav(48, [up], [far], (7650, 6600))
+    nav.warp_class = {(48, 22): 47, (48, 23): 49}
+    nav.warp_step(49)
+    assert not nav.clicks, "clicked the way back up"
+    assert nav.moves and nav.moves[-1][0] == far.center
 
 
 def test_a_clicked_way_back_is_a_fact_not_retried():

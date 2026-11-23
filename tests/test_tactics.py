@@ -82,15 +82,58 @@ def test_reposition_when_casts_do_not_land_then_give_up():
     hit = T(7, 136, 40, 20, life=400)
     assert tac.choose([hit], (20, 20)).action == "cast"
     # never landing: after MAX_REPOSITIONS it is left alone for a while
+    hidden = T(8, 136, 40, 20, life=500)
     for _ in range(40):
-        c = tac.choose([hunter], (20, 20))
+        c = tac.choose([hidden], (20, 20))
         if c is None or c.action == "skip":
             break
         if c.action == "cast":
-            tac.note_cast(hunter)
-    assert tac.ignored(7)
+            tac.note_cast(hidden)
+    assert tac.ignored(8)
     now[0] += 31.0
-    assert not tac.ignored(7)
+    assert tac.ignored(8)          # never hurt at all: a phantom, longer
+    now[0] += 90.0
+    assert not tac.ignored(8)
+
+
+def test_a_monster_that_never_takes_damage_is_dropped():
+    """2026-11-23 Sewers: ~11 Fire Balls at one 'unique' whose life never
+    moved, while the real monsters around it died."""
+    from bot.memory.d2r_tactics import PHANTOM_CASTS
+    now = [0.0]
+    tac, _ = make(Map(), flags={9: 0x08}, clock=lambda: now[0])  # "unique"
+    ghost = T(9, 3, 40, 20, life=800)
+    real = T(1, 19, 30, 20, life=100)
+    casts = 0
+    for _ in range(30):
+        c = tac.choose([ghost, real], (20, 20))
+        if c.target.unit_id != 9:
+            break
+        if c.action == "cast":
+            tac.note_cast(ghost)
+            casts += 1
+    assert casts == PHANTOM_CASTS
+    assert tac.ignored(9) and c.target.unit_id == 1
+
+
+def test_a_monster_that_was_hurt_once_is_never_a_phantom():
+    from bot.memory.d2r_tactics import PHANTOM_CASTS
+    tac, _ = make(Map())
+    tough = T(4, 19, 30, 20, life=900)
+    tac.note_cast(tough)
+    tac.choose([T(4, 19, 30, 20, life=850)], (20, 20))   # it was hit
+    for _ in range(PHANTOM_CASTS * 2):
+        tac.note_cast(tough)                 # then resists for a while
+    assert not tac.phantom(tough)
+
+
+def test_champions_carry_the_unique_bit_and_rank_as_champions():
+    from bot.memory.d2r_tactics import describe, sane_flags
+    assert sane_flags(0x08 | 0x04) == 0x04   # the game's champion
+    assert tier(19, sane_flags(0x0C)) == 2.0
+    assert describe(19, sane_flags(0x0C)) == "monster 19 (champion)"
+    assert sane_flags(0x02 | 0x08) == 0x0A   # super unique: kept
+    assert sane_flags(0x08) == 0x08 and sane_flags(0x18) == 0x18
 
 
 def test_offscreen_target_is_approached_not_shot_at_the_edge():

@@ -73,6 +73,24 @@ NO_PROGRESS_CASTS = 2      # casts at one target without its life dropping
 MAX_REPOSITIONS = 6        # then leave it alone for IGNORE_SEC
 IGNORE_SEC = 30.0
 MAP_TTL = 0.6
+# 2026-11-23 Sewers: the bot fired ~11 Fire Balls in 20 s at one "unique"
+# monster whose life never moved, all over the screen, while real monsters
+# died fine -- a unit that is not really there (or cannot be hurt). After
+# this many casts with its life never once lower than when first shot,
+# leave it alone for PHANTOM_IGNORE_SEC, whatever the repositioning says.
+PHANTOM_CASTS = 6
+PHANTOM_IGNORE_SEC = 120.0
+
+
+def sane_flags(val: int) -> int:
+    """MonsterData type flags with the game's extra bits folded in. The
+    game sets the unique bit on champions too (69 "unique, champion" picks
+    over many classes in the 2026-11-22/23 logs; d2go checks champion
+    before unique for the same reason), and on super uniques. A champion
+    is a champion: drop its unique bit so it ranks and logs as one."""
+    if val & F_CHAMPION:
+        return val & ~F_UNIQUE
+    return val
 
 
 def tier(cls: int, flags: int) -> float:
@@ -157,6 +175,8 @@ class Tactics:
         self._resists: Dict[Tuple[int, Optional[str]], Tuple[float, float]] = {}
         self.active_element: Optional[str] = None
         self._hist: Dict[int, List[float]] = {}     # id -> [casts, life]
+        self._dry: Dict[int, List[float]] = {}      # id -> [casts, first life]
+        self._hurt: set = set()                     # ids seen losing life
         self._moves: Dict[int, int] = {}
         self._ignored: Dict[int, float] = {}
         self._last_pick: Optional[int] = None
@@ -180,7 +200,7 @@ class Tactics:
             data = self.r.src.pointer(addr + 0x10) if addr else None
             raw = self.r.src.read_or_none(data + MD_FLAGS, 1) if data else None
             if raw:
-                val = raw[0]
+                val = sane_flags(raw[0])
         except Exception:
             val = 0
         self._flags[unit_id] = (val, self.clock())
@@ -250,8 +270,25 @@ class Tactics:
         if self.clock() > until:
             del self._ignored[unit_id]
             self._moves.pop(unit_id, None)
+            self._dry.pop(unit_id, None)
             return False
         return True
+
+    def _note_life(self, t) -> None:
+        """Remember whether this unit has ever been seen losing life."""
+        if t.unit_id in self._hurt:
+            return
+        hp = self._hp(t)
+        rec = self._dry.get(t.unit_id)
+        if hp >= 0 and rec is not None and hp < rec[1]:
+            self._hurt.add(t.unit_id)
+            self._dry.pop(t.unit_id, None)
+
+    def phantom(self, t) -> bool:
+        """Shot PHANTOM_CASTS times and never once hurt."""
+        rec = self._dry.get(t.unit_id)
+        return (t.unit_id not in self._hurt and rec is not None
+                and rec[0] >= PHANTOM_CASTS)
 
     @staticmethod
     def _hp(t) -> float:
@@ -265,6 +302,13 @@ class Tactics:
             self._hist[t.unit_id] = [1.0, hp]           # progress: restart
         else:
             rec[0] += 1
+        self._note_life(t)
+        if hp >= 0 and t.unit_id not in self._hurt:
+            dry = self._dry.get(t.unit_id)
+            if dry is None:
+                self._dry[t.unit_id] = [1.0, hp]
+            else:
+                dry[0] += 1
 
     def no_progress(self, t) -> bool:
         rec = self._hist.get(t.unit_id)
@@ -328,8 +372,20 @@ class Tactics:
     # ---- the decision ----------------------------------------------------
     def choose(self, targets: List, player_xy: Tuple[float, float]
                ) -> Optional[Choice]:
-        live = [t for t in targets if t.world is not None
-                and not self.ignored(t.unit_id)]
+        live = []
+        for t in targets:
+            if t.world is None or self.ignored(t.unit_id):
+                continue
+            self._note_life(t)
+            if self.phantom(t):
+                self._ignored[t.unit_id] = self.clock() + PHANTOM_IGNORE_SEC
+                self._hist.pop(t.unit_id, None)
+                logger.info("TACTICS: %s took no damage from %d casts -- "
+                            "not really there? leaving it for %.0fs",
+                            describe(t.type_id, self.flags(t.unit_id)),
+                            PHANTOM_CASTS, PHANTOM_IGNORE_SEC)
+                continue
+            live.append(t)
         if not live:
             return None
         info = []
