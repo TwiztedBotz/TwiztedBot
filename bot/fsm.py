@@ -1211,11 +1211,26 @@ class BotEngine:
                        "a game, then press Start again.")
         return False
 
+    # 2026-11-23 14:36: two Starts landed inside the ~2 s preflight before
+    # the loop thread existed (HOME hotkey + Start button), so two loops
+    # drove one character and it ran back and forth at an intersection.
+    _START_LOCK = threading.Lock()
+
     def start(self) -> None:
+        if not self._START_LOCK.acquire(blocking=False):
+            logger.info("Start ignored: the bot is already starting")
+            return
+        try:
+            self._start()
+        finally:
+            self._START_LOCK.release()
+
+    def _start(self) -> None:
         if not self._memory_ready():
             return
         if self.is_running:
-            self.resume()
+            if self.is_paused:
+                self.resume()
             return
         self._stop_flag.clear()
         self._pause_flag.clear()
