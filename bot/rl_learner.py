@@ -7,6 +7,19 @@ so experience carries across sessions.
 
 Uses a Linear UCB (Upper Confidence Bound) contextual bandit with numpy
 (O(d^2) with d=8, ~20 microseconds per tick) plus a UCB1 area-value tracker.
+
+Version 2 (2026-11-22, learning step 1 of docs/CAMPAIGN_PLAN.md):
+  * A combat stance is chosen once per FIGHT and scored once when the fight
+    ends (start_fight / end_fight), from monsters that really died (memory),
+    time taken and life lost. Version 1 re-chose and scored every tick and
+    counted a monster walking off screen as a kill: after 29,739 updates
+    the four stances averaged -0.04 .. +0.08, i.e. noise.
+  * Areas are scored from the segments a RunLedger attributes to them, with
+    real experience (None when unreadable -- never the old 1,000 XP
+    placeholder) and kills, so a level 99 character still learns.
+  * A version 1 brain is backed up to ai_brain.v1.json; its combat and area
+    statistics are dropped (they measured the wrong things), NPC positions
+    and town-trip totals are kept.
 """
 
 from __future__ import annotations
@@ -38,6 +51,17 @@ STANCE_PARAMS: Dict[str, Dict[str, float]] = {
 }
 
 FEATURE_DIM = 8
+BRAIN_VERSION = 2
+
+
+def default_brain_path() -> str:
+    """logs/ai_brain.json in the ONE learning folder shared by the exe and
+    source runs (diagnostics.learning_dir)."""
+    try:
+        from .diagnostics import learning_dir
+        return os.path.join(learning_dir(), "ai_brain.json")
+    except Exception:
+        return os.path.join("logs", "ai_brain.json")
 
 
 def build_combat_features(
@@ -68,11 +92,13 @@ class AdaptiveBotLearner:
 
     def __init__(
         self,
-        brain_path: str = os.path.join("logs", "ai_brain.json"),
+        brain_path: Optional[str] = None,
         alpha: float = 0.35,
         discount_decay: float = 0.995,
     ) -> None:
-        self.brain_path = brain_path
+        self.brain_path = brain_path or default_brain_path()
+        # proficiency scoreboard (bot/scoreboard.py), attached by the engine
+        self.scoreboard = None
         self.alpha = float(alpha)
         self.discount_decay = float(discount_decay)
         self._lock = threading.Lock()
@@ -206,6 +232,52 @@ class AdaptiveBotLearner:
         return reward
 
     # ------------------------------------------------------------------
+    # Whole-fight learning (version 2)
+    # ------------------------------------------------------------------
+
+    def start_fight(self, features: np.ndarray) -> str:
+        """Choose the stance for a whole fight. It is held until
+        end_fight(), so the result is credited to the choice that caused
+        it."""
+        return self.select_combat_stance(features)
+
+    @staticmethod
+    def compute_fight_reward(*, seconds: float, kills: int,
+                             life_lost_pct: float, outcome: str) -> float:
+        """One number for a finished fight: monsters killed, minus the time
+        it took and the life it cost; clearing is good, giving up bad,
+        chickening (or dying) much worse. outcome: cleared | abandoned |
+        left | chicken."""
+        r = (0.4 * min(int(kills), 12)
+             - 0.04 * max(0.0, float(seconds))
+             - 1.5 * max(0.0, float(life_lost_pct)) / 100.0)
+        if outcome == "cleared":
+            r += 0.5
+        elif outcome == "abandoned":
+            r -= 1.0
+        elif outcome == "chicken":
+            r -= 3.0
+        return max(-5.0, min(5.0, r))
+
+    def end_fight(self, stance: Optional[str], features: Optional[np.ndarray],
+                  *, seconds: float, kills: int, life_lost_pct: float,
+                  outcome: str) -> float:
+        """Score a finished fight and update the stance that fought it."""
+        r = self.compute_fight_reward(seconds=seconds, kills=kills,
+                                      life_lost_pct=life_lost_pct,
+                                      outcome=outcome)
+        if stance is not None and features is not None:
+            self.record_combat_outcome(r, stance=stance, features=features,
+                                       episode_done=True)
+        sb = self.scoreboard
+        if sb is not None:
+            try:
+                sb.fight(seconds, kills, life_lost_pct, outcome)
+            except Exception:
+                pass
+        return r
+
+    # ------------------------------------------------------------------
     # Area / Farming UCB1 bandit
     # ------------------------------------------------------------------
 
@@ -215,16 +287,24 @@ class AdaptiveBotLearner:
         difficulty: str,
         *,
         elapsed_sec: float,
-        xp_gained: int = 0,
+        xp_gained: Optional[int] = 0,
         items_picked: int = 0,
         chickened: bool = False,
+        kills: int = 0,
     ) -> float:
-        """Record the outcome of a run in an area and return its run reward."""
+        """Record time spent in an area and return its reward.
+
+        xp_gained None = the experience could not be read: it then counts
+        for nothing (never a made-up amount). kills keep a character whose
+        experience no longer rises (level 99) learning."""
         mins = max(0.25, float(elapsed_sec) / 60.0)
-        xp_score = min(3.0, math.log1p(max(0.0, float(xp_gained)) / 1000.0) / mins)
+        xp = max(0, int(xp_gained)) if xp_gained is not None else 0
+        xp_score = min(3.0, math.log1p(xp / 1000.0) / mins)
+        kill_score = min(2.0, 0.1 * max(0, int(kills)) / mins)
         loot_score = 0.25 * max(0, int(items_picked))
         survival_score = -2.5 if chickened else 0.5
-        reward = xp_score + loot_score + survival_score
+        reward = xp_score + kill_score + loot_score + survival_score
+        xp_gained = xp
         key = f"{int(area_id)}:{str(difficulty).lower()}"
         with self._lock:
             rec = self._areas.setdefault(
@@ -236,8 +316,10 @@ class AdaptiveBotLearner:
                     "items": 0.0,
                     "chickens": 0.0,
                     "seconds": 0.0,
+                    "kills": 0.0,
                 },
             )
+            rec["kills"] = rec.get("kills", 0.0) + max(0, int(kills))
             rec["pulls"] += 1.0
             rec["total_reward"] += reward
             rec["total_xp"] += max(0, int(xp_gained))
@@ -370,6 +452,12 @@ class AdaptiveBotLearner:
                 self._town_trips.get("failed", 0.0) + max(0, int(failed_count))
             )
             self._dirty_updates += 1
+        sb = self.scoreboard
+        if sb is not None:
+            try:
+                sb.town_trip(elapsed_sec, done_count, failed_count)
+            except Exception:
+                pass
         self.save()
 
     # ------------------------------------------------------------------
@@ -581,6 +669,15 @@ class AdaptiveBotLearner:
             else:
                 lines.append("  (no gear outcomes recorded yet)")
 
+        sb = self.scoreboard
+        if sb is not None:
+            lines.append("")
+            lines.append("--- Proficiency Scoreboard ---")
+            try:
+                lines.extend(sb.report())
+            except Exception as exc:
+                lines.append(f"  (scoreboard unavailable: {exc})")
+
         lines.append("")
         lines.append("--- Self-Improvement Findings ---")
         imps = s.get("improvements") or []
@@ -595,7 +692,7 @@ class AdaptiveBotLearner:
         """Persist learned weights and statistics to disk."""
         with self._lock:
             payload = {
-                "version": 1,
+                "version": BRAIN_VERSION,
                 "saved_at": time.time(),
                 "total_updates": self.total_updates,
                 "total_episodes": self.total_episodes,
@@ -621,6 +718,34 @@ class AdaptiveBotLearner:
         except Exception as exc:
             logger.debug("RL save skipped: %s", exc)
 
+    def _migrate_v1(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Version 1 measured combat per tick and credited fake experience
+        to areas (module docstring). Back the file up untouched, keep what
+        was measured correctly (NPC positions, town-trip totals, gear
+        outcomes) and start combat and areas fresh."""
+        backup = os.path.join(os.path.dirname(self.brain_path) or ".",
+                              "ai_brain.v1.json")
+        try:
+            if not os.path.exists(backup):
+                import shutil
+                shutil.copy2(self.brain_path, backup)
+        except Exception as exc:
+            # never overwrite an un-backed-up v1 file: learn into a new one
+            self.brain_path = os.path.join(
+                os.path.dirname(self.brain_path) or ".", "ai_brain.v2.json")
+            logger.warning("RL: could not back up the version 1 brain (%s) "
+                           "-- leaving it untouched, learning into %s", exc,
+                           self.brain_path)
+        logger.warning(
+            "RL: version 1 brain (%s updates) backed up to %s. Its combat "
+            "and area statistics measured the wrong things and are dropped; "
+            "NPC positions and town-trip totals are kept.",
+            data.get("total_updates", 0), backup)
+        kept = {k: data[k] for k in ("gear", "town_trips", "npc_offsets")
+                if isinstance(data.get(k), dict)}
+        kept["version"] = BRAIN_VERSION
+        return kept
+
     def load(self) -> None:
         """Load persisted weights if available."""
         if not self.brain_path or not os.path.exists(self.brain_path):
@@ -628,6 +753,8 @@ class AdaptiveBotLearner:
         try:
             with open(self.brain_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
+            if int(data.get("version", 1) or 1) < BRAIN_VERSION:
+                data = self._migrate_v1(data)
             with self._lock:
                 self.total_updates = int(data.get("total_updates", 0) or 0)
                 self.total_episodes = int(data.get("total_episodes", 0) or 0)

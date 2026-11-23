@@ -391,6 +391,10 @@ def _identify(class_id: Optional[int], level: int,
             prof.build_name = "no points spent"
             prof.kind = "ranged" if class_id in (0, 1, 2, 5, 7) else "melee"
             prof.support = SUPPORT.get(prof.kind, "yes")
+            from .skill_keys import ALL_ATTACK_ORDER
+            granted = {s.id for s in sk if s.cls == class_id}
+            prof.attack = next((sid for sid in ALL_ATTACK_ORDER
+                                if sid in granted), None)
     for group in BUFFS.get(class_id, []):
         got = next((b for b in group if b in learned), None)
         if got is not None:

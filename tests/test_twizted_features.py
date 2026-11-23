@@ -227,7 +227,27 @@ def test_menu_nav_fallback_and_ai_patch_and_starter_warlock():
         timeout_per_step=0.1,
     )
     check("menu_nav succeeds with 0 templates using screenshot fallback coords",
-          ok and (960, 970) in clicks and (960, 524) in clicks, clicks)
+          ok and len(steps) == 2 and clicks == [(960, 970), (960, 524)],
+          (ok, len(steps), clicks))
+
+    clicks_norm = []
+    steps_norm = build_navigation_steps(
+        offline=True, char_name="Sparky", difficulty="normal",
+        normal_completed=False)
+    ok_norm = execute_navigation(
+        steps=steps_norm,
+        find_template=lambda name: None,
+        click_func=lambda x, y: clicks_norm.append((x, y)),
+        grab_func=lambda: "frame",
+        should_stop=lambda: False,
+        screen_size=(1920, 1080),
+        timeout_per_step=0.1,
+    )
+    check("menu_nav skips offline/character/difficulty when normal not completed",
+          ok_norm and len(steps_norm) == 1
+          and steps_norm[0].template == "ui/play"
+          and clicks_norm == [(960, 970)],
+          (ok_norm, steps_norm, clicks_norm))
 
     ans = "Here is a fix:\n```json\n{\"config\": {\"nav.wp_prefer_dist\": 42.0}}\n```"
     patch = extract_config_patch(ans)
@@ -344,7 +364,7 @@ def test_attempt_new_game_clears_emergency_and_ignores_pause():
 
     ok = BotEngine._attempt_new_game(eng)
     check("_attempt_new_game clears emergency_abort and clicks PLAY despite _pause_flag",
-          ok and not emergency[0] and (960, 970) in clicks,
+          ok and not emergency[0] and clicks == [(960, 970)],
           (ok, emergency[0], clicks))
 
 
@@ -692,10 +712,11 @@ def test_mana_management_and_memory_resist_tactics():
         mk("hp1", mode=2, x=0), mk("hp1", mode=2, x=4),
         mk("hp1", mode=2, x=1), mk("hp1", mode=2, x=5),
     ]
+    from bot.belt_plan import BAG_RESERVE
     inv = Inventory(items=items, gold=900, level=12, char_class=1)
     need = plan_supplies(inv)
-    check("plan_supplies buys belt mp (2) + bag reserve mp (up to 6)",
-          need.mp >= 5, need.as_dict())
+    check("plan_supplies buys belt mp (2) + bag reserve mp",
+          need.mp == 2 + BAG_RESERVE["mp"], need.as_dict())
 
     # 0 mp at 30% mana -> urgent town trip; 1 mp at 30% mana -> proactive town trip
     inv_no_mp = Inventory(items=items, gold=300, level=12, char_class=1)
@@ -790,10 +811,11 @@ def test_barrel_kick_not_death_vitals_scaling_and_bag_reserve():
     mt = MemTown(BotConfig(), reader=None,
                  input_ctl=types.SimpleNamespace(click=lambda *a, **k: None),
                  capture=None, columns=cols)
+    from bot.belt_plan import BAG_RESERVE
     from bot.gear import plan_gear
     needs_akara_bag = mt._needs_akara(inv_full_belt, plan_gear(inv_full_belt), need_full)
-    check("490g stocks belt+bag mana (7) and full belt @300g triggers _needs_akara for bag reserve",
-          need_490.mp == 7 and need_full.mp == 4 and needs_akara_bag,
+    check("490g stocks belt+bag mana and full belt @300g triggers _needs_akara for bag reserve",
+          need_490.mp == 4 + BAG_RESERVE["mp"] and need_full.mp == BAG_RESERVE["mp"] and needs_akara_bag,
           (need_490.mp, need_full.mp, needs_akara_bag))
 
     # 4. SurvivalMonitor requires 3 consecutive dead reads & handles press_key('esc') cleanly
@@ -1893,7 +1915,7 @@ def test_difficulty_detection_and_selection_recovery():
     # 2. execute_navigation uses hotkey first and skips fallback click if loading starts
     keys_pressed = []
     clicks_load = []
-    grab_frames = [np.full((1080, 1920, 3), 60, dtype=np.uint8)] * 3 + [black_load]
+    grab_frames = [np.full((1080, 1920, 3), 60, dtype=np.uint8)] * 2 + [black_load]
     steps = build_navigation_steps(offline=True, char_name="Sorceress", difficulty="hell", normal_completed=True)
     ok_hk = execute_navigation(
         steps=steps,
@@ -1907,7 +1929,7 @@ def test_difficulty_detection_and_selection_recovery():
         in_game_check=lambda: False,
     )
     check("execute_navigation uses 'h' hotkey and omits (960, 592) click once loading starts",
-          ok_hk and keys_pressed == ["h"] and (960, 592) not in clicks_load,
+          ok_hk and keys_pressed == ["h"] and clicks_load == [(960, 970)],
           (ok_hk, keys_pressed, clicks_load))
 
     # 3. execute_navigation falls back to (960, 592) if still on bright menu after hotkey
@@ -1926,7 +1948,7 @@ def test_difficulty_detection_and_selection_recovery():
         in_game_check=lambda: False,
     )
     check("execute_navigation clicks Hell fallback (960, 592) when hotkey leaves menu open",
-          ok_fb and keys_pressed2 == ["h"] and (960, 592) in clicks_fb,
+          ok_fb and keys_pressed2 == ["h"] and clicks_fb == [(960, 970), (960, 592)],
           (ok_fb, keys_pressed2, clicks_fb))
 
     # 4. Matriarch with normal:baal done + quest_points=12 + cfg.difficulty="normal" still triggers Normal difficulty step
@@ -1964,7 +1986,7 @@ def test_difficulty_detection_and_selection_recovery():
     )
     ok_mat = BotEngine._attempt_new_game(eng)
     check("_attempt_new_game triggers Normal difficulty step for completed Matriarch even when cfg.difficulty='normal'",
-          ok_mat and eng_keys == ["r"] and (960, 970) in eng_clicks,
+          ok_mat and eng_keys == ["r"] and eng_clicks == [(960, 970)],
           (ok_mat, eng_keys, eng_clicks))
 
     # 5. Post-Play retry recovers even if initial normal_completed was False
@@ -1995,8 +2017,574 @@ def test_difficulty_detection_and_selection_recovery():
     # Speed up retry wait for unit test via fake clock or observe 2.5s real wait cleanly
     ok_retry = BotEngine._attempt_new_game(eng2)
     check("post-Play stuck-menu retry sends difficulty selection when modal persists",
-          ok_retry and ("r" in retry_keys or (960, 456) in retry_clicks),
+          ok_retry and ("r" in retry_keys or (960, 456) in retry_clicks)
+          and (1790, 50) not in retry_clicks
+          and (1725, 124) not in retry_clicks,
           (ok_retry, retry_keys, retry_clicks))
+
+
+def test_sparky_fixes_belt_planner_den_and_walk_to_town():
+    import tempfile
+    from bot.belt_plan import BeltLayout
+    from bot.memory.d2r_items import OwnedItem, code_to_cls
+    from bot.planner import FarmRule, pick_farm_area
+    from bot.quest_runner import QuestRunner
+    from bot.readiness import BOSS_AREAS
+    from bot.rl_learner import AdaptiveBotLearner
+    from tests.test_town import SimGame, make_town
+
+    # 1. Sparky town trip: 34g + 4x hp1 in belt + mp1 & sbw (+50g) in bag -> sells sbw, clears strays, buys mp1 -> 2hp+2mp belt
+    g = SimGame()
+    g.gold = 34
+    g.level = 2
+    g.add("sst", mode=1, body=4, x=4, quality=4,
+          stats={23: 1, 24: 5}, layered={(107, 36): 1})
+    for slot in range(4):
+        g.add("hp1", mode=2, x=slot)
+    g.add("mp1", x=0, y=1)
+    g.add("sbw", x=3, y=0, stats={23: 1, 24: 4})
+    for code, x, y in (("hp1", 9, 5), ("mp1", 9, 6), ("tsc", 9, 3)):
+        g.vendor["akara"].append(OwnedItem(
+            addr=0, cls=code_to_cls(code), id=950 + x * 10 + y, mode=0,
+            quality=2, flags=0x10, body=0, page=3, x=x, y=y))
+    orig_click = g.click
+
+    def _sparky_click(x, y, button, mods):
+        g0 = g.gold
+        orig_click(x, y, button, mods)
+        if "ctrl" in mods and g.trade and g.gold == g0 + 10:
+            g.gold = g0 + 50
+        elif g.trade == "akara" and button == "right" and x < 700 and g.gold == g0 - 25:
+            g.gold = g0 - 60
+
+    g.click = _sparky_click
+    t = make_town(g)
+    t.columns = ("hp", "hp", "mp", "mp")
+    t.layout = BeltLayout(t.columns)
+    t.log_path = os.path.join(tempfile.mkdtemp(), "sparky_town.jsonl")
+    rep = t.run()
+    belt_after = g.inventory().potions("belt")
+    check("Sparky town trip clears stray belt slots, sells sbw, buys mp1 -> 2 hp + 2 mp belt",
+          belt_after == {"hp": 2, "mp": 2, "rv": 0},
+          (belt_after, rep.done, rep.failed, g.gold))
+
+    # 2. Level-2 farm rule does not get pulled to level-4+ Cold Plains by RL learner
+    with tempfile.TemporaryDirectory() as td:
+        learner = AdaptiveBotLearner(brain_path=os.path.join(td, "b2.json"))
+        learner.record_area_outcome(3, "normal", elapsed_sec=30.0, xp_gained=50000, items_picked=5)
+        rules = [FarmRule(0, 1, 4, 2), FarmRule(0, 4, 6, 3)]
+        picked = pick_farm_area(rules, 0, 2, learner=learner)
+        check("level 2 stays in Blood Moor (area 2) despite high Cold Plains RL score",
+              picked == 2, picked)
+
+    # 3. Den of Evil (area 8) is not in BOSS_AREAS; boss_gate skips when transiting through a boss area
+    check("Den of Evil removed from BOSS_AREAS",
+          8 not in BOSS_AREAS and 17 in BOSS_AREAS, BOSS_AREAS)
+    qr = QuestRunner.__new__(QuestRunner)
+    qr.mem_nav = types.SimpleNamespace(area=lambda: 17, target_area=3)
+    qr.mem_town = object()
+    check("boss_gate allows transiting through a boss area when target_area != area",
+          qr.boss_gate() is None)
+
+    # 4. Walk to town from Blood Moor (area 2) with 0 TP scrolls without failing portal or stranding
+    state = {"area": 2, "travels": [], "portals": 0, "town_runs": 0, "stranded": []}
+    qr2 = QuestRunner.__new__(QuestRunner)
+    qr2._interrupted = lambda: False
+    qr2._clock = lambda: 0.0
+    qr2.secure_area = lambda *a, **kw: None
+    qr2.use_open_portal = lambda: True
+
+    def _travel(target):
+        state["travels"].append(target)
+        state["area"] = target
+        return types.SimpleNamespace(moved=True)
+
+    qr2.mem_nav = types.SimpleNamespace(
+        area=lambda: state["area"],
+        in_town=lambda: state["area"] == 1,
+        travel=_travel,
+    )
+    fake_inv = types.SimpleNamespace(charges=lambda *a: 0)
+    qr2.mem_town = types.SimpleNamespace(
+        inv=lambda: fake_inv,
+        portal_to_town=lambda: state.__setitem__("portals", state["portals"] + 1) or False,
+        run=lambda: state.__setitem__("town_runs", state["town_runs"] + 1) or types.SimpleNamespace(done=["walked"], failed=[]),
+    )
+    qr2.on_stranded = lambda msg: state["stranded"].append(msg)
+    ok_walk = qr2.town_trip("low mana")
+    check("town_trip walks back to Rogue Encampment from Blood Moor when carrying 0 TP scrolls",
+          ok_walk and state["travels"] == [1] and state["town_runs"] == 1
+          and state["portals"] == 0 and not state["stranded"],
+          state)
+
+
+def test_play_button_template_matches_shifted_position():
+    import cv2
+    from bot.vision import TemplateStore
+
+    fb_clicks = []
+    ok_fb = execute_navigation(
+        steps=build_navigation_steps(offline=False, difficulty="normal", normal_completed=False),
+        find_template=lambda name: None,
+        click_func=lambda x, y: fb_clicks.append((x, y)),
+        grab_func=lambda: "frame",
+        should_stop=lambda: False,
+        screen_size=(1920, 1080),
+        timeout_per_step=0.1,
+    )
+    check("online Play step falls back to (800, 970) when ui/play template is absent",
+          ok_fb and fb_clicks == [(800, 970)],
+          (ok_fb, fb_clicks))
+
+    off_shot = os.path.join("dist", "templates", "Rejoin resources", "Screenshot 2026-11-16 133249.png")
+    on_shot = os.path.join("dist", "templates", "Rejoin resources", "Screenshot 2026-11-16 133303.png")
+    if os.path.isfile(off_shot) and os.path.isfile(on_shot):
+        for tdir in ("templates", os.path.join("dist", "templates")):
+            store = TemplateStore(tdir)
+            for label, path, exp_x, exp_y in (
+                ("centered", off_shot, 960, 967),
+                ("shifted-left", on_shot, 800, 967),
+            ):
+                im = cv2.imread(path)
+                clicks = []
+                frame_box = [None]
+
+                def _grab():
+                    frame_box[0] = im
+                    return im
+
+                ok = execute_navigation(
+                    steps=build_navigation_steps(
+                        offline=True, char_name="Sparky",
+                        difficulty="normal", normal_completed=False),
+                    find_template=lambda n: store.find(frame_box[0], n) if frame_box[0] is not None else None,
+                    click_func=lambda x, y: clicks.append((x, y)),
+                    grab_func=_grab,
+                    should_stop=lambda: False,
+                    screen_size=(1920, 1080),
+                    timeout_per_step=0.1,
+                )
+                check(f"{tdir} ui/play tracks {label} Play button near ({exp_x},{exp_y})",
+                      ok and len(clicks) == 1
+                      and abs(clicks[0][0] - exp_x) <= 3
+                      and abs(clicks[0][1] - exp_y) <= 3,
+                      (ok, clicks))
+
+
+def test_nav_border_no_ping_pong():
+    import numpy as np
+    from bot.memory.d2r_map import LocalMap, RoomRect
+    from bot.memory.d2r_nav import MemNavigator, NavResult
+
+    walk = np.ones((40, 80), dtype=bool)
+    level = np.empty((40, 80), dtype=np.int16)
+    level[:, :40] = 2   # Blood Moor
+    level[:, 40:] = 3   # Cold Plains
+    bm_rooms = [
+        RoomRect(1, 2, 28, 0, 12, 40),
+        RoomRect(2, 2, 0, 0, 8, 40),
+    ]
+    lm = LocalMap(x0=0, y0=0, walk=walk, level=level, rooms=bm_rooms)
+
+    # 1. goto_level(2) from Cold Plains steps deep into Blood Moor instead of stopping on the seam
+    pos = [42.5, 20.5]
+    area_box = [3]
+    hostiles_box = [[]]
+    r = types.SimpleNamespace(
+        player=lambda: types.SimpleNamespace(x=pos[0], y=pos[1], stats={}),
+        hostiles=lambda max_dist=90.0: hostiles_box[0],
+        warps=lambda: [],
+        units=lambda *a, **k: [],
+        objects=lambda: [],
+        has_skill=lambda *a: False,
+        world_to_screen=lambda wx, wy, px, py: (960, 540),
+        screen_w=1920,
+        screen_h=1080,
+    )
+    m = types.SimpleNamespace(
+        game_key=lambda: 1,
+        area=lambda: area_box[0],
+        local_map=lambda: lm,
+        levels=lambda: {},
+        level_addr=lambda: 0x100,
+        level_rooms=lambda addr: bm_rooms if addr == 0x100 else [],
+        last_error="",
+    )
+    nav = MemNavigator(BotConfig(), r, types.SimpleNamespace(), maps=m, sleep=lambda s: None)
+    follow_goals = []
+    nav._follow = lambda mp, pl, wk, ds, goal, why: (
+        follow_goals.append((goal, why)), NavResult("moved", True, detail=why)
+    )[1]
+    res_cross = nav.goto_level(2)
+    check("goto_level crosses deep past border (>=10 steps inside Blood Moor)",
+          res_cross.moved and len(follow_goals) == 1 and follow_goals[0][0][0] <= 32,
+          (res_cross, follow_goals))
+
+    # 2. explore_step in Blood Moor ignores hostiles standing across border in Cold Plains
+    pos[0], pos[1] = 35.5, 20.5
+    area_box[0] = 2
+    nav2 = MemNavigator(BotConfig(), r, types.SimpleNamespace(), maps=m, sleep=lambda s: None)
+    nav2.target_area = 2
+    nav2.wp_done = {2}
+    hostiles_box[0] = [types.SimpleNamespace(cls=10, x=50.5, y=20.5)]
+    mt_goals = []
+    nav2.move_toward = lambda goal, why="": (
+        mt_goals.append((goal, why)), NavResult("moved", True, detail=why)
+    )[1]
+    res_exp = nav2.explore_step()
+    check("explore_step ignores Cold Plains monster across border while farming Blood Moor",
+          res_exp.moved and len(mt_goals) == 1
+          and mt_goals[0][0][0] < 40.0 and "monster" not in mt_goals[0][1],
+          (res_exp, mt_goals))
+
+    # 3. move_toward keeps internal target_area path inside Blood Moor instead of cutting into Cold Plains
+    walk2 = np.ones((40, 80), dtype=bool)
+    walk2[18:23, 29:40] = False  # barrier right next to seam: shortest unconstrained path cuts into x>=40
+    lm2 = LocalMap(x0=0, y0=0, walk=walk2, level=level, rooms=bm_rooms)
+    pos[0], pos[1] = 33.5, 16.5
+    m2 = types.SimpleNamespace(
+        game_key=lambda: 1,
+        area=lambda: 2,
+        local_map=lambda: lm2,
+        levels=lambda: {},
+        level_addr=lambda: 0x100,
+        level_rooms=lambda addr: bm_rooms if addr == 0x100 else [],
+        last_error="",
+    )
+    nav3 = MemNavigator(BotConfig(), r, types.SimpleNamespace(), maps=m2, sleep=lambda s: None)
+    nav3._area = 2
+    nav3.target_area = 2
+    nav3._go = lambda mp, pl, wp, why: NavResult("moved", True, detail=why, target=wp)
+    res_stay = nav3.move_toward((33.5, 24.5), why="stay_in_bm")
+    path_levels = {int(lm2.level[lm2.cell(wx, wy)[1], lm2.cell(wx, wy)[0]])
+                   for wx, wy in nav3.last_path}
+    check("move_toward inside target_area does not shortcut across border into Cold Plains",
+          res_stay.moved and bool(nav3.last_path) and path_levels == {2},
+          (res_stay, path_levels, len(nav3.last_path)))
+
+
+def test_responsiveness_transit_combat_kiting_and_skill_cache():
+    import numpy as np
+    from bot.combat import EngageState, SorceressCombat
+    from bot.input_controller import InputController
+    import bot.input_controller as ic_mod
+    from bot.memory.d2r_map import LocalMap
+    from bot.memory.d2r_nav import MemNavigator
+    from bot.quest_runner import QuestRunner
+    from bot.routes import Kind, Step
+
+    # 1. MemNavigator._wait_arrival aborts early on melee hostile without stuck++;
+    #    _go jiggles after 2 terrain-blocked steps (was 3).
+    walk = np.ones((20, 20), dtype=bool)
+    level = np.full((20, 20), 2, dtype=np.int16)
+    lm = LocalMap(x0=0, y0=0, walk=walk, level=level, rooms=[])
+    px_box = [5.5, 5.5]
+    host_box = [[types.SimpleNamespace(cls=19, x=7.0, y=5.5)]]
+    sleeps = []
+    clicks = []
+    r_nav = types.SimpleNamespace(
+        player=lambda: types.SimpleNamespace(x=px_box[0], y=px_box[1], stats={}),
+        hostiles=lambda max_dist=6.5: host_box[0],
+        warps=lambda: [],
+        objects=lambda: [],
+        has_skill=lambda *a: False,
+        world_to_screen=lambda wx, wy, px, py: (
+            960 + int((wx - px) * 20), 540 + int((wy - py) * 10)),
+        screen_w=1920,
+        screen_h=1080,
+    )
+    inp_nav = types.SimpleNamespace(
+        click=lambda x, y, button="left": clicks.append((x, y)),
+        cast_at=lambda k, x, y: None,
+        invalidate_active_skill=lambda: None,
+    )
+    m_nav = types.SimpleNamespace(
+        game_key=lambda: 1, area=lambda: 2, local_map=lambda: lm,
+        levels=lambda: {}, level_addr=lambda: None, level_rooms=lambda a: [],
+    )
+    nav = MemNavigator(BotConfig(), r_nav, inp_nav, maps=m_nav,
+                       sleep=lambda s: sleeps.append(s))
+    nav._area = 2
+    jiggles = []
+    nav._jiggle = lambda m, p: jiggles.append((p.x, p.y))
+    # Simulate moving >= STUCK_MOVE while hostile closes in
+    orig_player = r_nav.player
+    calls = [0]
+
+    def _moving_player():
+        calls[0] += 1
+        if calls[0] >= 3:
+            return types.SimpleNamespace(x=7.0, y=5.5, stats={})
+        return types.SimpleNamespace(x=5.5, y=5.5, stats={})
+
+    r_nav.player = _moving_player
+    res_thr = nav._go(lm, types.SimpleNamespace(x=5.5, y=5.5),
+                      (14.5, 5.5), "explore")
+    check("_wait_arrival breaks promptly when hostile closes after step start",
+          res_thr.moved and len(sleeps) <= 4 and nav.stuck == 0,
+          (res_thr, len(sleeps), nav.stuck))
+
+    # Terrain block with no hostiles triggers _jiggle on 2nd blocked click
+    r_nav.player = orig_player
+    host_box[0] = []
+    nav._go(lm, types.SimpleNamespace(x=5.5, y=5.5), (14.5, 5.5), "explore")
+    check("1st terrain-blocked click increments stuck to 1 without jiggle",
+          nav.stuck == 1 and len(jiggles) == 0, (nav.stuck, jiggles))
+    nav._go(lm, types.SimpleNamespace(x=5.5, y=5.5), (14.5, 5.5), "explore")
+    check("2nd terrain-blocked click triggers _jiggle immediately",
+          nav.stuck == 0 and len(jiggles) == 1, (nav.stuck, jiggles))
+
+    # 2. QuestRunner._explore_memory clears attackers near warp entrance and
+    #    does not bail after 1 kite without casting or stall on loot.sweep().
+    sweeps = [0]
+    q = QuestRunner.__new__(QuestRunner)
+    q.cfg = BotConfig()
+    q.input = types.SimpleNamespace(yield_if_priority=lambda: False)
+    q.should_stop = lambda: False
+    q.mem_nav = types.SimpleNamespace(
+        area=lambda: 2, in_town=lambda: False, target_area=8,
+        objective_kind="quest", objective_quest="den_of_evil", stuck=0,
+        near_warp_entrance=lambda: True,
+        explore_step=lambda: types.SimpleNamespace(
+            moved=False, status="cleared", detail="done"),
+    )
+    q.mem_objects = None
+    q.check_readiness = lambda **kw: None
+    q.mem_loot = types.SimpleNamespace(
+        sweep=lambda: (sweeps.__setitem__(0, sweeps[0] + 1), 1)[1])
+    q.mem_town = types.SimpleNamespace(
+        inv=lambda: types.SimpleNamespace(
+            gold=0, gold_stash=0, potions=lambda b: {"hp": 1, "mp": 0}))
+    q.stats = types.SimpleNamespace(items_picked=0)
+    q.boss_check = None
+    q.quest_hook = None
+    q._open_objects = lambda **kw: None
+    t_box = [[types.SimpleNamespace(distance_px=280.0)]]
+    engage = EngageState()
+
+    def _tick():
+        # Tick 1 simulates a walk-kite (casts stays 0); tick 2 casts and leaves
+        # a monster at 260px; tick 3 finishes clearing it -> sweeps runs once cleared.
+        if _tick.calls == 0:
+            _tick.calls += 1
+            t_box[0] = [types.SimpleNamespace(distance_px=310.0)]
+            return True
+        engage.casts += 1
+        _tick.calls += 1
+        t_box[0] = [types.SimpleNamespace(distance_px=260.0)] if _tick.calls == 2 else []
+        return _tick.calls < 3
+
+    _tick.calls = 0
+    q.combat = types.SimpleNamespace(
+        engage=engage,
+        scan_threats=lambda: list(t_box[0]),
+        begin_engagement=lambda: setattr(engage, "casts", 0),
+        tick=_tick,
+    )
+    t_now = [0.0]
+
+    def _qclock():
+        t_now[0] += 0.2
+        return t_now[0]
+
+    q._clock = _qclock
+    q._explore_memory(Step(Kind.EXPLORE, "wander", timeout_sec=5.0))
+    check("transit combat near warp keeps fighting past kite until cast and sweeps once clear",
+          _tick.calls == 3 and engage.casts == 2 and sweeps[0] == 1,
+          (_tick.calls, engage.casts, sweeps[0]))
+
+    # If combat aborts/times out with a monster still at 260px (<= close_r+140),
+    # transit loot.sweep() must NOT run and stall.
+    sweeps[0] = 0
+    t_box[0] = [types.SimpleNamespace(distance_px=260.0)]
+    engage.abandoned = False
+    q.combat.tick = lambda: (setattr(engage, "abandoned", True), True)[1]
+    q._explore_memory(Step(Kind.EXPLORE, "wander", timeout_sec=5.0))
+    check("transit loot.sweep() skipped while threats remain within close_r+140",
+          sweeps[0] == 0, sweeps[0])
+
+    # 3. Non-teleport SorceressCombat caps consecutive walk-kites to 1
+    ev_c = []
+    cfg_c = BotConfig()
+    cfg_c.dry_run = False
+    cfg_c.apply_resolution(1920, 1080)
+    cfg_c.combat.danger_kite_radius_px = 220.0
+    inp_c = types.SimpleNamespace(
+        click=lambda x, y, button="left": ev_c.append(("left", x, y)),
+        cast_at=lambda k, x, y: ev_c.append((k, x, y)),
+        cast_self=lambda k: None,
+        yield_if_priority=lambda: False,
+    )
+    cmb = SorceressCombat(cfg_c, inp_c, capture=None, targeting=None)
+    cmb.skill_known = lambda s: s == "fire_bolt"
+    cmb.in_town = lambda: False
+    cmb.mana_now = lambda: 50
+    cmb.player_world = lambda: (100.0, 100.0)
+    tgt_c = types.SimpleNamespace(
+        x=1040, y=530, hostile=True, confidence=1.0,
+        unit_id=1, distance_px=100.0, world=(103.0, 100.0),
+    )
+    cmb.targeting = types.SimpleNamespace(
+        scan=lambda: [tgt_c], confidence_floor=1.0,
+        describe_quality=lambda: "mem",
+    )
+    cmb.begin_engagement()
+    orig_csleep = sys.modules["bot.combat"].time.sleep
+    sys.modules["bot.combat"].time.sleep = lambda s: None
+    try:
+        cmb.tick()
+        cmb.tick()
+    finally:
+        sys.modules["bot.combat"].time.sleep = orig_csleep
+    check("walking build does 1 walk-kite then casts f1 on tick 2",
+          ev_c[0][0] == "left" and ev_c[1][0] == cfg_c.keys.primary_aoe,
+          ev_c)
+
+    # 4. InputController skips redundant skill hotkey taps, survives potions,
+    #    and invalidates on weapon swap / release_all.
+    class _FakeDI:
+        def __init__(self):
+            self.events = []
+
+        def press(self, k):
+            self.events.append(("press", k))
+
+        def keyDown(self, k):
+            pass
+
+        def keyUp(self, k):
+            pass
+
+        def moveTo(self, x, y):
+            self.events.append(("move", x, y))
+
+        def click(self, button="left"):
+            self.events.append(("click", button))
+
+        def mouseUp(self, **k):
+            pass
+
+    old_di, old_has, old_phys = (
+        ic_mod.pydirectinput, ic_mod._HAS_INPUT, ic_mod.physically_down)
+    fdi = _FakeDI()
+    ic_mod.pydirectinput = fdi
+    ic_mod._HAS_INPUT = True
+    ic_mod.physically_down = lambda m: False
+    try:
+        cfg_ic = BotConfig()
+        cfg_ic.dry_run = False
+        ctrl = InputController(cfg_ic)
+        ctrl.cast_at("f1", 500, 400, settle=0)
+        ctrl.cast_at("f1", 520, 410, settle=0)
+        ctrl.press_key("1")   # potion must NOT invalidate active skill
+        ctrl.cast_at("f1", 530, 420, settle=0)
+        ctrl.press_key("w")   # weapon swap MUST invalidate active skill
+        ctrl.cast_at("f1", 540, 430, settle=0)
+        ctrl.release_all()
+        ctrl.cast_at("f1", 550, 440, settle=0)
+        ctrl.cast_at("f2", 560, 450, settle=0)
+    finally:
+        ic_mod.pydirectinput = old_di
+        ic_mod._HAS_INPUT = old_has
+        ic_mod.physically_down = old_phys
+    presses = [e[1] for e in fdi.events if e[0] == "press"]
+    rclicks = [e for e in fdi.events if e == ("click", "right")]
+    check("cast_at caches active skill across casts/potions and invalidates on swap/release",
+          presses == ["f1", "1", "w", "f1", "f1", "f2"] and len(rclicks) == 6,
+          (presses, len(rclicks)))
+
+
+def test_quest_tracking_empty_log_recursion_setup_override_and_waypoints():
+    import tempfile
+    from bot.fsm import BotEngine
+    from bot.memory.d2r_quests import QuestLog
+    from bot.planner import CharProgress, Progression
+
+    tmp = tempfile.mkdtemp()
+    orig_cwd = os.getcwd()
+    try:
+        os.chdir(tmp)
+        qwords_box = [[0] * 48]
+        wp_box = [{1}]
+        d2r_mock = types.SimpleNamespace(
+            player=lambda: types.SimpleNamespace(stats={12: 6}),
+            merc=lambda: None,
+            units=lambda *a, **k: [],
+        )
+        eng = BotEngine.__new__(BotEngine)
+        eng.cfg = BotConfig()
+        eng._progression = Progression()
+        eng._progress_managed = True
+        eng._progress_path = "progress_Sparky.json"
+        CharProgress(
+            difficulty=0,
+            waypoints={"normal": [1, 3]},
+            merc={"cls": 271},
+        ).save("progress_Sparky.json")
+        eng._char_progress = None
+        eng._merc_cache = None
+        eng._last_objective = None
+        eng._cain_in_town = lambda: False
+        eng._quest_reader = types.SimpleNamespace(
+            r=d2r_mock,
+            quest_log=lambda d: QuestLog(qwords_box[0]),
+            waypoints=lambda d: wp_box[0],
+        )
+        eng.d2r = d2r_mock
+        eng.boss_watch = None
+        eng.learner = None
+        eng.character = types.SimpleNamespace(
+            name="Sparky", level=6, quest_points=1)
+        eng.mem_nav = types.SimpleNamespace(
+            area=lambda: 8, in_town=lambda: False, cleared=set(),
+            target_area=None, objective_kind="", objective_quest="",
+            waypoint_hook=None, act_travel=None,
+        )
+
+        # 1. Empty memory quest log returns None and does NOT wipe merc / sync_for_character
+        check("_mem_quest_log rejects all-zero quest log",
+              eng._mem_quest_log(0) is None, eng._mem_quest_log(0))
+        cp = eng._progress()
+        check("_progress keeps merc and infers den_of_evil + blood_raven on empty quest log",
+              cp.merc.get("cls") == 271 and cp.is_claimed("den_of_evil")
+              and cp.is_claimed("blood_raven"),
+              (cp.merc, cp.done, cp.claimed))
+
+        # 2. Clearing Den (area 8) with empty quest log discards nav.cleared and does NOT recurse
+        CharProgress(difficulty=0, waypoints={"normal": [1, 3]}).save(
+            "progress_Sparky.json")
+        eng._char_progress = None
+        eng.character = types.SimpleNamespace(
+            name="Sparky", level=6, quest_points=0)
+        eng.mem_nav.cleared = {8}
+        obj = eng._plan_objective()
+        check("_plan_objective discards cleared quest area and advances to claim without loop",
+              obj is not None and obj.kind == "claim"
+              and obj.quest == "den_of_evil" and 8 not in eng.mem_nav.cleared,
+              (obj, eng.mem_nav.cleared))
+
+        # 3. Setup-tab override persists even when a populated QuestLog says not done
+        non_empty = [0] * 48
+        non_empty[4] = 0x1001   # cain done, den_of_evil (word 1) still 0
+        qwords_box[0] = non_empty
+        eng.set_quest_done("den_of_evil", True)
+        cp2 = eng._progress()
+        rows = {k: done for k, _a, _t, done, _c, _f in eng.quest_list()}
+        check("set_quest_done survives _progress and quest_list under populated QuestLog",
+              cp2.is_done("den_of_evil") and rows.get("den_of_evil") is True,
+              (cp2.done, rows.get("den_of_evil")))
+
+        # 4. Waypoints preserve saved {1, 3} against {1}, then merge + persist {1, 3, 4}
+        wp_box[0] = {1}
+        check("_wp_known keeps saved {1, 3} when memory sees only rogue camp {1}",
+              eng._wp_known() == {1, 3}, eng._wp_known())
+        wp_box[0] = {1, 4}
+        merged = eng._wp_known()
+        check("_wp_known merges and persists {1, 3, 4}",
+              merged == {1, 3, 4} and eng._progress().known_waypoints() == {1, 3, 4},
+              (merged, eng._progress().known_waypoints()))
+    finally:
+        os.chdir(orig_cwd)
 
 
 if __name__ == "__main__":

@@ -228,6 +228,42 @@ class QuestRunner:
             logger.debug("waypoint to town failed: %s", exc)
             return False
 
+    def _try_walk_to_town(self, why: str) -> bool:
+        """If in a wilderness area directly adjacent to town with 0 TP
+        scrolls, walk back into town instead of failing on a missing portal."""
+        nav = getattr(self, "mem_nav", None)
+        if nav is None or not callable(getattr(nav, "travel", None)):
+            return False
+        try:
+            if nav.in_town():
+                return True
+            from .memory.d2r_map import act_of
+            from .memory.d2r_nav import WALK_LINKS
+            here = nav.area()
+            town_lvl = {1: 1, 2: 40, 3: 75, 4: 103, 5: 109}.get(act_of(here))
+            if town_lvl is None or town_lvl not in WALK_LINKS.get(here, ()):
+                return False
+            logger.info("TOWN TRIP: 0 TP scrolls and adjacent to town -- "
+                        "walking back to town (%s)", why)
+            deadline = self._clock() + 15.0
+            blocked = 0
+            for _ in range(25):
+                if self._interrupted() or self._clock() >= deadline:
+                    break
+                if nav.in_town():
+                    return True
+                res = nav.travel(town_lvl)
+                if getattr(res, "moved", False):
+                    blocked = 0
+                else:
+                    blocked += 1
+                    if blocked >= 6:
+                        break
+            return bool(nav.in_town())
+        except Exception as exc:
+            logger.debug("walk to town failed: %s", exc)
+            return False
+
     def town_trip(self, why: str, force: bool = False,
                   in_town=None, stay: bool = False) -> bool:
         """Return to town (preferring a nearby Waypoint within X distance,
@@ -260,7 +296,19 @@ class QuestRunner:
         via_wp = self._try_waypoint_to_town(why)
         if self._interrupted():
             return False
-        if not via_wp and not town.portal_to_town():
+        via_walk = False
+        if not via_wp:
+            try:
+                inv_tp = town.inv()
+                tp_left = (inv_tp.charges("tbk", "tsc")
+                           if inv_tp is not None else -1)
+            except Exception:
+                tp_left = -1
+            if tp_left == 0:
+                via_walk = self._try_walk_to_town(why)
+                if self._interrupted():
+                    return False
+        if not via_wp and not via_walk and not town.portal_to_town():
             logger.warning("TOWN TRIP: could not open a portal (%s)", why)
             self._portal_fail_streak = int(
                 getattr(self, "_portal_fail_streak", 0)) + 1
@@ -268,7 +316,7 @@ class QuestRunner:
             if (callable(on_stranded)
                     and self._portal_fail_streak >= 3
                     and any(k in (why or "").lower()
-                            for k in ("mana", "healing", "potion"))):
+                            for k in ("mana", "healing", "potion", "before "))):
                 try:
                     inv = town.inv()
                     tp_left = inv.charges("tbk", "tsc") if inv is not None else -1
@@ -301,6 +349,10 @@ class QuestRunner:
             if callable(hook) and hook(nav.area(), self.portal_from):
                 self.secure_area("back from town")
                 return True
+        if via_walk:
+            logger.info("TOWN TRIP: walked back to town; the route will "
+                        "walk out of town")
+            return True
         # walk to the portal first (14:57:46: clicking it from where the
         # trip ended failed 3 times; walking there worked a moment later)
         if not self.use_open_portal():
@@ -510,6 +562,24 @@ class QuestRunner:
             self.town_trip("mercenary is dead")
             return r
         if r.go_town and (r.urgent or not threats_present):
+            # If only non-urgent low mana triggered town and we have 0 TP
+            # scrolls and aren't adjacent to town, avoid futile portal failures
+            # / stranded chicken while mana regenerates naturally.
+            if (not r.urgent and r.reasons
+                    and all("mana" in rs.lower() for rs in r.reasons)
+                    and inv.charges("tbk", "tsc") == 0):
+                try:
+                    from .memory.d2r_map import act_of
+                    from .memory.d2r_nav import WALK_LINKS
+                    here = nav.area()
+                    town_lvl = {1: 1, 2: 40, 3: 75, 4: 103, 5: 109}.get(
+                        act_of(here))
+                    adj_town = (town_lvl is not None
+                                and town_lvl in WALK_LINKS.get(here, ()))
+                except Exception:
+                    adj_town = False
+                if not adj_town:
+                    return r
             # If the only reason to go to town is missing potions, don't
             # ping-pong through waypoints/portals when we can't afford even
             # a minor potion and have nothing to sell.
@@ -547,6 +617,9 @@ class QuestRunner:
         from .readiness import assess, BOSS_AREAS
         area = nav.area()
         if area not in BOSS_AREAS:
+            return None
+        tgt = getattr(nav, "target_area", None)
+        if tgt is not None and tgt != area:
             return None
         inv = town.inv()
         if inv is None:
@@ -614,6 +687,10 @@ class QuestRunner:
                 if why:
                     logger.warning("Skipping this area: not ready for its "
                                    "boss (%s)", why)
+                    if self._clock is time.monotonic:
+                        end_wait = self._clock() + 2.0
+                        while self._clock() < end_wait and not self._interrupted():
+                            time.sleep(0.2)
                     return StepResult(step, Outcome.SKIPPED,
                                       f"boss area, not ready: {why}")
             boss_check = getattr(self, "boss_check", None)
@@ -649,46 +726,77 @@ class QuestRunner:
                 close_r = float(self.cfg.combat.danger_kite_radius_px)
                 if skip_clear:
                     # Objective remains top priority, but clear close threats
-                    # in our path so we don't kite blindly into more packs.
+                    # in our path (and around warp entrances) so we don't kite
+                    # endlessly or click an entrance under melee attack.
                     nav_stuck = int(getattr(nav, "stuck", 0) or 0)
                     is_blocked = (blocked >= 2 or nav_stuck >= 2)
+                    nw_fn = getattr(nav, "near_warp_entrance", None)
+                    try:
+                        near_warp = bool(nw_fn()) if callable(nw_fn) else False
+                    except Exception:
+                        near_warp = False
+                    engage_r = max(close_r, 340.0) if near_warp else close_r
                     has_close = any(
-                        getattr(t, "distance_px", 0.0) <= close_r
+                        getattr(t, "distance_px", 0.0) <= engage_r
                         for t in threats)
                     if has_close or is_blocked:
                         if hasattr(self.combat, "begin_engagement"):
                             self.combat.begin_engagement()
-                        clear_end = self._clock() + 6.0
-                        for _ in range(12):
+                        engage_obj = getattr(self.combat, "engage", None)
+                        has_cast_counter = hasattr(engage_obj, "casts")
+                        clear_end = self._clock() + (8.0 if near_warp else 6.0)
+                        post_threats = threats
+                        safe_r = (max(close_r + 120.0, 360.0)
+                                  if near_warp else (close_r + 120.0))
+                        for _ in range(14):
                             if self._interrupted() or self._clock() >= clear_end:
                                 break
                             if not self.combat.tick():
+                                post_threats = []
                                 break
-                            cur = self.combat.scan_threats()
-                            if not cur or all(
-                                    getattr(t, "distance_px", 0.0) > close_r + 60.0
-                                    for t in cur):
+                            post_threats = self.combat.scan_threats()
+                            if not post_threats:
+                                break
+                            engage_obj = getattr(self.combat, "engage", None)
+                            abandoned = bool(
+                                getattr(engage_obj, "abandoned", False))
+                            casts_done = int(
+                                getattr(engage_obj, "casts", 0) or 0)
+                            if abandoned or (
+                                (not has_cast_counter or casts_done > 0)
+                                and all(getattr(t, "distance_px", 0.0) > safe_r
+                                        for t in post_threats)
+                            ):
                                 break
                         if is_blocked:
                             blocked = 0
                         # When gold is low or belt is missing potions, quickly
-                        # scoop up nearby gold/potions dropped by the pack we
-                        # just cleared along our path.
-                        loot = getattr(self, "mem_loot", None)
-                        town = getattr(self, "mem_town", None)
-                        if loot is not None and town is not None:
-                            try:
-                                inv_l = town.inv()
-                                if inv_l is not None:
-                                    tg = int(inv_l.gold or 0) + int(
-                                        getattr(inv_l, "gold_stash", 0) or 0)
-                                    bp = inv_l.potions("belt")
-                                    if tg < 2500 or bp.get("hp", 0) < 3 \
-                                            or bp.get("mp", 0) < 3:
-                                        picked = loot.sweep()
-                                        self.stats.items_picked += picked
-                            except Exception:
-                                pass
+                        # scoop up drops only when enemies aren't still on top of us.
+                        casts_after = int(
+                            getattr(getattr(self.combat, "engage", None),
+                                    "casts", 0) or 0)
+                        threats_clear = not any(
+                            getattr(t, "distance_px", 0.0) <= close_r + 140.0
+                            for t in post_threats)
+                        if threats_clear and (
+                            not has_cast_counter or not post_threats
+                            or casts_after > 0
+                        ):
+                            loot = getattr(self, "mem_loot", None)
+                            town = getattr(self, "mem_town", None)
+                            if loot is not None and town is not None:
+                                try:
+                                    inv_l = town.inv()
+                                    if inv_l is not None:
+                                        tg = int(inv_l.gold or 0) + int(
+                                            getattr(inv_l, "gold_stash", 0) or 0)
+                                        bp = inv_l.potions("belt")
+                                        if tg < 2500 or bp.get("hp", 0) < 3 \
+                                                or bp.get("mp", 0) < 3:
+                                            picked = loot.sweep()
+                                            self.stats.items_picked += picked
+                                except Exception:
+                                    pass
                 else:
                     self._quest_near()
                     return StepResult(step, Outcome.OK,

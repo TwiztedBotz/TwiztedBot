@@ -80,6 +80,9 @@ def foreground_title() -> Optional[str]:
 
 
 class InputController:
+    _SKILL_CACHE_TTL_SEC = 8.0
+    _POTION_KEYS = frozenset({"1", "2", "3", "4"})
+
     def __init__(self, cfg: BotConfig,
                  on_action: Optional[Callable[[str], None]] = None):
         self.cfg = cfg
@@ -100,6 +103,8 @@ class InputController:
         self._held_lock = threading.Lock()
         self.on_action = on_action
         self.dry_run = cfg.dry_run
+        self._active_skill_key: Optional[str] = None
+        self._active_skill_at: float = 0.0
         # Memory input injector: when set and user_control is on, writes
         # keys/mouse into D2R's own memory instead of OS-level pydirectinput,
         # so the bot and the user can both control the game at once.
@@ -171,8 +176,14 @@ class InputController:
     def user_control(self) -> bool:
         return self._user_control.is_set()
 
+    def invalidate_active_skill(self) -> None:
+        """Forget which right-click skill is cached as active."""
+        self._active_skill_key = None
+        self._active_skill_at = 0.0
+
     def set_user_control(self, enabled: bool) -> bool:
         """Hand mouse and keyboard back to the user while keeping the bot alive."""
+        self.invalidate_active_skill()
         want = bool(enabled)
         release = False
         log_msg = None
@@ -406,6 +417,8 @@ class InputController:
         """
         if self._blocked():
             return
+        if key.lower() not in self._POTION_KEYS:
+            self.invalidate_active_skill()
         if self._use_memory_inject():
             if with_shift:
                 self.injector.press_key("shift")
@@ -516,6 +529,7 @@ class InputController:
 
     def release_all(self) -> None:
         """Drain every held key plus the mouse buttons."""
+        self.invalidate_active_skill()
         # First whatever pydirectinput is holding at the OS level, in every
         # mode: on hand-back this call takes the background branch below,
         # which cannot lift an OS-level key (it stayed down for the user).
@@ -580,25 +594,43 @@ class InputController:
             return
         settle = self.cfg.timing.skill_swap_sec if settle is None else settle
         x, y = self._clamp(x, y)
+        k_norm = skill_key.lower()
+        now = time.monotonic()
+        active_key = getattr(self, "_active_skill_key", None)
+        active_at = float(getattr(self, "_active_skill_at", 0.0) or 0.0)
+        already_active = (
+            active_key == k_norm
+            and (now - active_at) < self._SKILL_CACHE_TTL_SEC
+        )
         if self._use_background_input():
             # Hand-back mode: the cast must go to D2R, not through
             # pydirectinput into whatever window the user is working in.
             self._emit(f"cast {skill_key} -> ({x},{y}) (background)")
             if self.dry_run:
+                self._active_skill_key = k_norm
+                self._active_skill_at = now
                 return
             with self._lock:
-                if not self._bg_tap(skill_key):
-                    return
-                time.sleep(settle)
+                if not already_active:
+                    if not self._bg_tap(skill_key):
+                        return
+                    time.sleep(settle)
+                self._active_skill_key = k_norm
+                self._active_skill_at = time.monotonic()
                 background_input.click(x, y, button="right")
             return
         self._emit(f"cast {skill_key} -> ({x},{y})")
         if self.dry_run or not _HAS_INPUT:
+            self._active_skill_key = k_norm
+            self._active_skill_at = now
             return
         with self._lock:
-            if not self._tap(skill_key):
-                return
-            time.sleep(settle)
+            if not already_active:
+                if not self._tap(skill_key):
+                    return
+                time.sleep(settle)
+            self._active_skill_key = k_norm
+            self._active_skill_at = time.monotonic()
             pydirectinput.moveTo(x, y)
             time.sleep(0.012)
             pydirectinput.click(button="right")
@@ -624,6 +656,7 @@ class InputController:
         FAILS leaves the character in a fight, at low life, unable to drink.
         It is set only once the exit is confirmed.
         """
+        self.invalidate_active_skill()
         self.priority_pending.set()
 
     def clear_emergency(self) -> None:

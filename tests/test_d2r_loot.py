@@ -9,6 +9,7 @@ Memory knows exactly where items are and when one has been picked up.
 import math
 import os
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -109,7 +110,7 @@ class In:
 r = R()
 nav = Nav()
 inp = In(r)
-log = "/tmp/loot_test.jsonl"
+log = os.path.join(tempfile.gettempdir(), "loot_test.jsonl")
 if os.path.exists(log):
     os.remove(log)
 World.items = [gi(10, 103, 101, q=4, stats={31: 10}),        # near, magic
@@ -123,9 +124,11 @@ check("picks the magic armor and the gold, in distance order",
       n == 2 and left == [12, 13], f"picked {n}, left {left}")
 check("walks to the far item instead of clicking it from range",
       nav.moves >= 1)
+with open(log, encoding="utf-8") as _fh:
+    log_text = _fh.read()
 check("white armor skipped and logged for review",
-      '"decision": "skip"' in open(log).read())
-check("pickups logged", open(log).read().count('"picked"') == 2)
+      '"decision": "skip"' in log_text)
+check("pickups logged", log_text.count('"picked"') == 2)
 
 # An item that cannot be picked (full inventory): two tries, then left alone
 World.px, World.py = 100.0, 100.0

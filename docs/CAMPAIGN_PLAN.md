@@ -261,3 +261,38 @@ each buy by rule.
 
 Phases 1 and 4 are the foundations: without reliable menu state and item
 moves, the quest scripts stay fragile however well they are written.
+
+---
+
+## Learning track (requested 2026-11-22: proficiency, no memorized routes)
+
+Goal: the bot gets measurably faster and safer from its own runs. It learns
+from what the character sees right now (egocentric features), never area
+ids plus coordinates, and the proof is held-out areas: train on some
+levels, test on levels it never trained on.
+
+1. **Honest learning data + scoreboard -- DONE 2026-11-22.**
+   - One learning folder for exe and source (`diagnostics.learning_dir`).
+   - `bot/run_ledger.py`: time, real XP (None when unreadable, never the
+     old 1,000 placeholder) and kills credited to the area they happened
+     in, towns excluded.
+   - Combat stance chosen once per fight and scored once (kills = monster
+     ids seen in the fight that are dead in memory; time; life lost).
+   - Gear hook fixed (read `item.info.code`).
+   - `bot/scoreboard.py`: per-session XP/kills/items/deaths/chickens per
+     hour, town share and failure rate, fight length; compared with the
+     previous session; `scoreboard.jsonl` in the learning folder.
+   - Brain version 2: a v1 brain is backed up to `ai_brain.v1.json`; its
+     combat and area stats are dropped, NPC positions/town totals kept.
+   - Takes effect in the exe only after rebuilding (`build.bat`).
+2. Run recorder (situation -> choice -> result per decision) and an
+   after-session improvement report ranking where time was lost.
+3. Exploration value network (which unexplored room next: expected
+   seconds to the objective/exit) -- small numpy MLP, trained between runs.
+4. Shadow mode + champion/challenger: a new model suggests while the
+   current one acts; promoted only when the scoreboard says it is better,
+   rolled back if deaths or time get worse.
+5. Fight-or-skip, combat, town timing and loot networks; imitation of the
+   user's own play (`user_actions.jsonl`) as the starting point.
+Safety rules (chicken, potions, offline only) stay hand-written; a network
+only chooses among safe options.

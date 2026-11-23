@@ -133,7 +133,7 @@ def pick_farm_area(farm_rules: Sequence[FarmRule], difficulty: int,
         if learner is not None:
             cand_rules = [
                 r for r in pool
-                if r.min_level - 2 <= level < r.leave_level + 3
+                if r.min_level <= level < r.leave_level
             ]
             cands = list(dict.fromkeys(r.area for r in cand_rules))
             if len(cands) > 1:

@@ -94,7 +94,6 @@ from .memory.d2r_items import Inventory
 # Areas whose boss the bot must not face unprepared (level numbers).
 BOSS_AREAS = {
     17: "Blood Raven (Burial Grounds)",
-    8: "Corpsefire (Den of Evil)",
     25: "The Countess (Tower Cellar 5)",
     38: "Griswold (Tristram)",
     37: "Andariel (Catacombs 4)",

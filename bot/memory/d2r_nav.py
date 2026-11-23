@@ -113,12 +113,12 @@ WARP_CLASS_SEED = {(20, 11): 6, (20, 12): 21,
                    (23, 8): 22, (23, 9): 24, (24, 8): 23, (24, 9): 25,
                    (25, 8): 24}
 WARP_CLASS_FILE = "warp_classes.json"
+WARP_LIFT_FILE = "warp_lifts.json"
 CONFLICT = -1
 
 
-def load_warp_classes(path: str = WARP_CLASS_FILE) -> Dict[Tuple[int, int],
-                                                           int]:
-    out = dict(WARP_CLASS_SEED)
+def _load_pair_int_map(path: str, label: str) -> Dict[Tuple[int, int], int]:
+    out: Dict[Tuple[int, int], int] = {}
     try:
         import json
         import os
@@ -128,8 +128,20 @@ def load_warp_classes(path: str = WARP_CLASS_FILE) -> Dict[Tuple[int, int],
                     lv, cl = (int(x) for x in k.split(":"))
                     out[(lv, cl)] = int(v)
     except Exception as exc:
-        logger.debug("warp classes not read: %s", exc)
+        logger.debug("%s not read: %s", label, exc)
     return out
+
+
+def load_warp_classes(path: str = WARP_CLASS_FILE) -> Dict[Tuple[int, int],
+                                                           int]:
+    out = dict(WARP_CLASS_SEED)
+    out.update(_load_pair_int_map(path, "warp classes"))
+    return out
+
+
+def load_warp_lifts(path: str = WARP_LIFT_FILE) -> Dict[Tuple[int, int], int]:
+    """Load learned screen-space Y click lifts per (level, tile class)."""
+    return _load_pair_int_map(path, "warp lifts")
 
 
 def route_hop(here: int, target: int) -> Optional[Tuple[int, str]]:
@@ -347,12 +359,15 @@ class MemNavigator:
         self.warp_dest: Dict[Tuple[int, int, int, int], int] = {}
         # (level, tile class) -> destination, kept across games
         self.warp_class = load_warp_classes()
+        self.warp_lift: Dict[Tuple[int, int], int] = load_warp_lifts()
         self._warp_click: Optional[Tuple[int, Tuple[int, int, int, int],
                                          float]] = None
+        self._warp_click_lift: Optional[int] = None
         self._warp_tries: Counter = Counter()
         self._warp_rooms: Dict[Tuple[int, int], list] = {}
         self._border_prog: Dict[int, Tuple[float, int]] = {}
         self._last_pos: Optional[Tuple[float, float]] = None
+        self._last_wait_threat: bool = False
         # set by the planner: the level to level up in
         self.target_area: Optional[int] = None
         self.objective_kind: str = ""
@@ -364,6 +379,8 @@ class MemNavigator:
         self.act_travel = None
         self.wp_known: Optional[Callable[[], Optional[set]]] = None
         self.on_waypoint_active: Optional[Callable[[int], None]] = None
+        # (new area) -> None on every area change (bot/run_ledger.py)
+        self.on_area_change: Optional[Callable[[int], None]] = None
         self.wp_done: Set[int] = set()
         self._wp_announced: Set[int] = set()
         self.wp_coords: Dict[int, Tuple[float, float]] = {}
@@ -392,10 +409,12 @@ class MemNavigator:
         self._warp_rooms.clear()
         self._border_prog.clear()
         self._warp_click = None
+        self._warp_click_lift = None
         self._arrival = None
         self._levels.clear()
         self._area = None
         self._last_pos = None
+        self._last_wait_threat = False
         self.stuck = 0
         self.maps.reset()
 
@@ -417,12 +436,19 @@ class MemNavigator:
         if a is not None and a != self._area:
             logger.info("AREA: %s -> %s", level_name(self._area),
                         level_name(a))
+            inv_fn = getattr(getattr(self, "input", None),
+                             "invalidate_active_skill", None)
+            if callable(inv_fn):
+                inv_fn()
             if self._warp_click is not None and \
                     self._warp_click[0] == self._area and \
                     time.monotonic() - self._warp_click[2] < 15.0:
                 key = self._warp_click[1]
                 self.warp_dest[key] = a
                 self._learn_class(key, a)
+                used_lift = getattr(self, "_warp_click_lift", None)
+                if used_lift is not None:
+                    self._learn_lift(key, used_lift)
                 logger.info("WARP: the entrance at %d,%d in %s leads to %s",
                             key[2], key[3], level_name(self._area),
                             level_name(a))
@@ -443,8 +469,15 @@ class MemNavigator:
                 # Walked across: remember where, for next time (after a
                 # death or a town visit the gate is then found at once).
                 self.exits[(self._area, a)] = self._last_pos
+            self._warp_click_lift = None
             self._area = a
             self.stuck = 0
+            cb = getattr(self, "on_area_change", None)
+            if callable(cb):
+                try:
+                    cb(a)               # RunLedger.enter: credit per area
+                except Exception as exc:
+                    logger.debug("area change hook failed: %s", exc)
         if a is not None:
             p = self.r.player()
             if p is not None:
@@ -512,6 +545,59 @@ class MemNavigator:
             return dest
         dest = self.warp_class.get((here, t.cls))
         return None if dest in (None, CONFLICT) else dest
+
+    def _learn_lift(self, key, lift: int) -> None:
+        """Remember the screen Y lift that entered a (level, tile class)."""
+        ck = (int(key[0]), int(key[1]))
+        wl = self.__dict__.setdefault("warp_lift", {})
+        if wl.get(ck) == int(lift):
+            return
+        wl[ck] = int(lift)
+        try:
+            import json
+            with open(WARP_LIFT_FILE, "w", encoding="utf-8") as f:
+                json.dump({f"{lv}:{cl}": v for (lv, cl), v in wl.items()},
+                          f, indent=1)
+        except Exception as exc:
+            logger.debug("warp lifts not saved: %s", exc)
+
+    def _has_close_hostile(self, max_dist: float = 5.5) -> bool:
+        """True when a live hostile stands within `max_dist` world units."""
+        area_now = getattr(self, "_area", None)
+        if area_now is not None and area_now in TOWNS:
+            return False
+        hostiles_fn = getattr(getattr(self, "r", None), "hostiles", None)
+        if not callable(hostiles_fn):
+            return False
+        try:
+            return bool(hostiles_fn(max_dist=max_dist))
+        except Exception:
+            return False
+
+    def near_warp_entrance(self, max_dist: float = 14.0) -> bool:
+        """True when approaching a warp tile along the current objective."""
+        try:
+            tgt = getattr(self, "target_area", None)
+            here = getattr(self, "_area", None)
+            if here is None:
+                here = self.area()
+            if tgt is None or here is None or here == tgt or \
+                    tgt in getattr(self, "cleared", ()):
+                return False
+            hop = route_hop(here, tgt)
+            if not hop or hop[1] != "warp":
+                return False
+            p = self.r.player()
+            if p is None:
+                return False
+            tiles = self.r.warps()
+            return any(
+                self.tile_dest(here, t) in (None, hop[0])
+                and math.hypot(t.x - p.x, t.y - p.y) <= max_dist
+                for t in tiles
+            )
+        except Exception:
+            return False
 
     def in_town(self) -> bool:
         return self.area() in TOWNS
@@ -650,6 +736,19 @@ class MemNavigator:
             hostile_range = 0.0 if is_scripted else 90.0
             if hostile_range > 0.0:
                 hs = [u for u in self.r.hostiles(max_dist=hostile_range)]
+                if tgt == area:
+                    lm_fn = getattr(self.maps, "local_map", None)
+                    lm = lm_fn() if callable(lm_fn) else None
+                    if lm is not None and getattr(lm, "level", None) is not None:
+                        kept = []
+                        for u in hs:
+                            c = lm.cell(u.x, u.y)
+                            if c is not None:
+                                lvl_at = int(lm.level[c[1], c[0]])
+                                if lvl_at > 0 and lvl_at != area:
+                                    continue
+                            kept.append(u)
+                        hs = kept
                 if hs:
                     u = min(hs, key=lambda m: (m.x - p.x) ** 2 + (m.y - p.y) ** 2)
                     return self.move_toward((u.x, u.y), why=f"monster {u.cls}")
@@ -870,7 +969,7 @@ class MemNavigator:
         return out
 
     WARP_CLICK_RANGE = 6.0
-    WARP_LIFTS = (20, 45, 0, 70, -15, 95)
+    WARP_LIFTS = (45, 20, 70, 0, 95, -15)
 
     def warp_step(self, target: int) -> NavResult:
         """Go into a cave/dungeon/tower/stairs: find the entrance tile,
@@ -923,20 +1022,46 @@ class MemNavigator:
                     return res
                 if d > 14.0:
                     return res
+            intr = getattr(self, "interrupted", None)
+            if callable(intr) and intr():
+                return NavResult("blocked", False, detail="interrupted")
             n = self._warp_tries[key]
-            lift = self.WARP_LIFTS[n % len(self.WARP_LIFTS)]
+            learned_lift = getattr(self, "warp_lift", {}).get((here, t.cls))
+            if learned_lift is not None:
+                lifts = (learned_lift,) + tuple(
+                    v for v in self.WARP_LIFTS if v != learned_lift)
+            else:
+                lifts = self.WARP_LIFTS
+            lift = lifts[n % len(lifts)]
             sx, sy = self.r.world_to_screen(t.x, t.y, p.x, p.y)
             sy -= int(lift * self.r.screen_h / 1080)
             logger.info("WARP: clicking the entrance (tile %d at %.0f,%.0f, "
-                        "%.0f away, try %d) for %s", t.cls, t.x, t.y, d,
-                        n + 1, level_name(target))
+                        "%.0f away, try %d, lift %d) for %s", t.cls, t.x, t.y,
+                        d, n + 1, lift, level_name(target))
             if self.input is not None:
                 self.input.move_to(int(sx), int(sy))
-                self.sleep(0.25)
+                self.sleep(0.08)
                 self.input.click(int(sx), int(sy), button="left")
             self._warp_tries[key] += 1
             self._warp_click = (here, key, time.monotonic())
-            self.sleep(1.2)
+            self._warp_click_lift = lift
+            poll_end = time.monotonic() + 1.0
+            for _ in range(20):
+                self.sleep(0.05)
+                if callable(intr) and intr():
+                    break
+                cur_area = self.area()
+                if cur_area is not None and cur_area != here:
+                    if cur_area == target:
+                        return NavResult("arrived", True,
+                                         detail=level_name(target))
+                    break
+                if self._has_close_hostile(max_dist=5.5):
+                    logger.info("WARP: hostile closed to melee during enter "
+                                "wait -- yielding to combat")
+                    break
+                if time.monotonic() >= poll_end:
+                    break
             return NavResult("moved", True,
                              detail=f"entering {level_name(target)}")
         if rooms:
@@ -984,7 +1109,13 @@ class MemNavigator:
                 walk, dist, inside = m.walk, raw_dist, raw_inside
         if inside.any():
             ys, xs = np.nonzero(inside)
-            i = int(np.argmin(dist[ys, xs]))
+            d_in = dist[ys, xs]
+            min_d = int(d_in.min())
+            deep = np.nonzero(d_in >= min_d + 10)[0]
+            if len(deep):
+                i = int(deep[int(np.argmin(d_in[deep]))])
+            else:
+                i = int(np.argmax(d_in))
             # a few cells past the border, so we actually cross it
             goal = (int(xs[i]), int(ys[i]))
             return self._follow(m, p, walk, dist, goal,
@@ -1076,6 +1207,19 @@ class MemNavigator:
         if start is None:
             return NavResult("no_map", detail="player outside loaded rooms")
         walk = self._walk_grid(m, start)
+        stay = self.target_area
+        if (stay is not None and self._area == stay
+                and getattr(m, "level", None) is not None):
+            gcell = m.cell(*goal)
+            g_in_stay = (gcell is None
+                         or int(m.level[gcell[1], gcell[0]]) == stay)
+            if g_in_stay:
+                stay_walk = walk & (m.level == stay)
+                stay_walk[start[1], start[0]] = True
+                stay_dist = distance_field(stay_walk, start)
+                if ((gcell is not None and stay_dist[gcell[1], gcell[0]] >= 0)
+                        or (gcell is None and int((stay_dist >= 0).sum()) >= 25)):
+                    return self._toward(m, p, stay_walk, stay_dist, goal, why)
         dist = distance_field(walk, start)
         return self._toward(m, p, walk, dist, goal, why)
 
@@ -1312,31 +1456,36 @@ class MemNavigator:
         else:
             sx, sy = self._avoid_portal_click(sx, sy, p, why)
             self.input.click(sx, sy, button="left")
-        moved = self._wait_arrival(p.x, p.y, wp, teleport)
+        moved = self._wait_arrival(p.x, p.y, wp, teleport, why=why)
         level = self._area if self._area is not None else -1
         q = self.r.player()
         if q is not None:
             self._mark(level, q.x, q.y, 1.0)
         if moved < STUCK_MOVE:
+            if getattr(self, "_last_wait_threat", False):
+                return NavResult("blocked", moved=False,
+                                 detail=f"{why} (threat)", target=wp)
             self.stuck += 1
             self._mark(level, wp[0], wp[1], 4.0)
             logger.debug("nav: no progress toward %s (%s) x%d", wp, why,
                          self.stuck)
-            if self.stuck >= 3:
+            if self.stuck >= 2:
                 self.stuck = 0
                 self._jiggle(m, p)
             return NavResult("blocked", moved=False, detail=why, target=wp)
         self.stuck = 0
         return NavResult("moved", moved=True, detail=why, target=wp)
 
-    def _wait_arrival(self, x0: float, y0: float, wp, teleport: bool
-                      ) -> float:
+    def _wait_arrival(self, x0: float, y0: float, wp, teleport: bool,
+                      why: str = "") -> float:
         """Poll the player until it reaches the click point or stops."""
-        deadline = time.monotonic() + (0.6 if teleport else 2.2)
+        started = time.monotonic()
+        deadline = started + (0.6 if teleport else 2.2)
         last = (x0, y0)
-        still_since = time.monotonic()
+        still_since = started
         moved = 0.0
         arrive_dist = 3.0 if teleport else 4.5
+        self._last_wait_threat = False
         self.sleep(0.08)
         while time.monotonic() < deadline and not self.interrupted():
             q = self.r.player()
@@ -1345,10 +1494,16 @@ class MemNavigator:
             moved = math.hypot(q.x - x0, q.y - y0)
             if math.hypot(q.x - wp[0], q.y - wp[1]) < arrive_dist:
                 break
+            if (not teleport and why != "jiggle"
+                    and (moved >= STUCK_MOVE
+                         or (time.monotonic() - started) >= 0.25)
+                    and self._has_close_hostile(max_dist=6.5)):
+                self._last_wait_threat = True
+                break
             if math.hypot(q.x - last[0], q.y - last[1]) > 0.3:
                 last = (q.x, q.y)
                 still_since = time.monotonic()
-            elif time.monotonic() - still_since > 0.18:
+            elif time.monotonic() - still_since > 0.12:
                 break
             self.sleep(0.05)
         return moved

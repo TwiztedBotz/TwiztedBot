@@ -12,6 +12,7 @@ from bot.memory.d2r_nav import MemNavigator, NavResult, route_hop
 import bot.memory.d2r_nav as _N
 import tempfile as _tf
 _N.WARP_CLASS_FILE = os.path.join(_tf.mkdtemp(), "warp_classes.json")
+_N.WARP_LIFT_FILE = os.path.join(_tf.mkdtemp(), "warp_lifts.json")
 
 
 def test_routes_mix_borders_and_warps():
@@ -143,6 +144,85 @@ def test_warp_links():
     from bot.memory.d2r_nav import warp_linked
     assert warp_linked(6, 20) and warp_linked(20, 21)
     assert not warp_linked(1, 2) and not warp_linked(None, 20)
+
+
+def test_warp_lift_learning_and_early_poll():
+    from bot.config import BotConfig
+    assert MemNavigator.WARP_LIFTS[0] == 45
+
+    area_box = [2]
+    hostiles_box = [[]]
+    clicks = []
+    sleeps = []
+
+    class _Maps:
+        def game_key(self):
+            return 1
+
+        def area(self):
+            return area_box[0]
+
+        def levels(self):
+            return {}
+
+        def level_addr(self):
+            return 0x10
+
+        def level_rooms(self, addr):
+            return []
+
+    inp = types.SimpleNamespace(
+        move_to=lambda x, y: None,
+        click=lambda x, y, button="left": (
+            clicks.append((x, y)),
+            area_box.__setitem__(0, 8),
+        ),
+        invalidate_active_skill=lambda: None,
+    )
+    r = types.SimpleNamespace(
+        player=lambda: types.SimpleNamespace(x=617.0, y=616.0),
+        warps=lambda: [tile(13, 620.0, 618.0)] if area_box[0] == 2 else [],
+        hostiles=lambda max_dist=5.5: hostiles_box[0],
+        world_to_screen=lambda wx, wy, px, py: (
+            960 + (wx - px) * 10, 530 + (wy - py) * 10),
+        screen_h=1080,
+    )
+    nav = MemNavigator(BotConfig(), r, inp, maps=_Maps(),
+                       sleep=lambda s: sleeps.append(s))
+    res = nav.warp_step(8)
+    assert res.status == "arrived" and res.moved
+    # 1 hover sleep (0.08) + 1 reactive poll (0.05), not the full 20 polls
+    assert len(sleeps) == 2, sleeps
+    assert nav.warp_lift.get((2, 13)) == 45
+    assert _N.load_warp_lifts(_N.WARP_LIFT_FILE).get((2, 13)) == 45
+
+    # Learned lift takes priority on the next entrance click
+    clicks.clear()
+    sleeps.clear()
+    area_box[0] = 2
+    nav2 = MemNavigator(BotConfig(), r, inp, maps=_Maps(),
+                        sleep=lambda s: sleeps.append(s))
+    nav2.warp_lift[(2, 13)] = 70
+    nav2.warp_step(8)
+    expected_y = int(530 + (618.0 - 616.0) * 10) - 70
+    assert clicks and clicks[0][1] == expected_y, (clicks, expected_y)
+
+    # Melee hostile closes during enter wait -> bails on first poll instead of 1s
+    clicks.clear()
+    sleeps.clear()
+    area_box[0] = 2
+    hostiles_box[0] = [types.SimpleNamespace(cls=19, x=618.0, y=616.0)]
+    inp2 = types.SimpleNamespace(
+        move_to=lambda x, y: None,
+        click=lambda x, y, button="left": clicks.append((x, y)),
+        invalidate_active_skill=lambda: None,
+    )
+    nav3 = MemNavigator(BotConfig(), r, inp2, maps=_Maps(),
+                        sleep=lambda s: sleeps.append(s))
+    res3 = nav3.warp_step(8)
+    assert res3.status == "moved"
+    assert len(sleeps) == 2, sleeps
+
 
 if __name__ == "__main__":
     from tests._selfrun import run

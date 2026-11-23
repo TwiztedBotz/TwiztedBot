@@ -202,6 +202,20 @@ def test_survival_uses_blocking_rejuv_for_mana():
     assert not sm._drink("mana")
     assert sm._drink_blocking_rejuv("mp") and pressed == ["3"]
 
+
+def test_town_drinks_uses_bag_potion_and_low_gold_for_sparky_belt():
+    layout = BeltLayout(("hp", "hp", "mp", "mp"))
+    v = BeltView.of(1, "hp", "hp", "hp", "hp")
+    # 34 gold + 1 mp1 in bag: frees column 3 for bag mp1, keeps column 4 (cannot afford 60g)
+    assert town_drinks(v, layout, {"hp": 2, "mp": 1, "rv": 0}, gold=34) == [2]
+    # 84 gold + 1 mp1 in bag: frees both columns (col 3 <- bag, col 4 <- buy 1 mp1 at 60g)
+    assert town_drinks(v, layout, {"hp": 2, "mp": 1, "rv": 0}, gold=84) == [2, 3]
+    # 84 gold + 0 mp1 in bag: frees only 1 column (affordable at 60g)
+    assert town_drinks(v, layout, {"hp": 2, "mp": 0, "rv": 0}, gold=84) == [2]
+    # 34 gold + 0 mp1 in bag: cannot refill either mana column
+    assert town_drinks(v, layout, {"hp": 2, "mp": 0, "rv": 0}, gold=34) == []
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

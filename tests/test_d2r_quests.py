@@ -172,3 +172,63 @@ def test_progress_follows_the_game():
     # second pass: nothing to change
     assert not cp.apply_quest_log(log.done_quests(), waiting,
                                   set(dq.QUEST_WORD))
+
+
+def test_all_pdata_scans_extra_pool_blocks_and_side_zero():
+    import types
+    from bot.memory.d2r import SLOTS, UNIT_SIZE, U_DATA
+
+    BLK0, BLK1, PD_BLANK, PD_REAL = 0x100000, 0x400000, 0x200000, 0x500000
+    raw0 = bytearray(SLOTS * UNIT_SIZE)
+    raw1 = bytearray(SLOTS * UNIT_SIZE)
+    struct.pack_into("<I", raw0, 0, 0)                      # blank copy in blk0
+    struct.pack_into("<Q", raw0, 0x20, 1)
+    for slot in range(1, SLOTS):
+        struct.pack_into("<I", raw0, slot * UNIT_SIZE, 2)
+    struct.pack_into("<I", raw1, 3 * UNIT_SIZE, 0)          # real copy in blk1, side=0
+    struct.pack_into("<Q", raw1, 3 * UNIT_SIZE + 0x20, 0)
+    for slot in range(SLOTS):
+        if slot != 3:
+            struct.pack_into("<I", raw1, slot * UNIT_SIZE, 2)
+
+    real = struct.pack("<48H", *[NOVA_NORMAL.get(i, 0) for i in range(48)])
+    mem = {
+        BLK0 + U_DATA: struct.pack("<Q", PD_BLANK),
+        BLK1 + 3 * UNIT_SIZE + U_DATA: struct.pack("<Q", PD_REAL),
+    }
+    for pd, quests, wp in ((PD_BLANK, bytes(96), bytes([2, 1, 1, 0, 0, 0, 0])),
+                           (PD_REAL, real, bytes([2, 1, 0x0F, 0, 0, 0, 0]))):
+        mem[pd + dq.PD_QUESTS] = struct.pack("<Q", pd + 0x1000)
+        mem[pd + 0x1000] = struct.pack("<Q", pd + 0x2000)
+        mem[pd + 0x1000 + 8] = struct.pack("<I", 0x300)
+        mem[pd + 0x2000] = quests
+        mem[pd + dq.PD_WAYPOINTS] = struct.pack("<Q", pd + 0x3000)
+        mem[pd + 0x3000] = wp
+        mem[pd] = b"Sparky".ljust(16, b"\0")
+
+    class Src:
+        def pointer(self, a):
+            v = mem.get(a)
+            return struct.unpack("<Q", v)[0] if v and len(v) == 8 else None
+
+        def u32(self, a):
+            v = mem.get(a)
+            return struct.unpack("<I", v)[0] if v and len(v) == 4 else None
+
+        def read_or_none(self, a, n):
+            v = mem.get(a)
+            return v[:n] if v is not None else None
+
+    reader = types.SimpleNamespace(
+        src=Src(),
+        player=lambda: types.SimpleNamespace(addr=BLK0),
+        _pool_blocks=lambda: [(BLK0, bytes(raw0)), (BLK1, bytes(raw1))],
+    )
+    qr = dq.QuestReader(reader)
+    assert qr.quest_log(0).done_quests() == STORY
+    assert qr.waypoints(0) == {1, 3, 4, 5}
+
+
+if __name__ == "__main__":
+    from tests._selfrun import run
+    raise SystemExit(run(globals()))

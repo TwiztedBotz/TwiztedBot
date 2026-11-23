@@ -14,7 +14,7 @@ CROPS = {
         "offline.png": (1725, 32, 1895, 68),           # Highlighted OFFLINE tab (top-right)
         "character_slot.png": (1555, 86, 1895, 162),   # Top character slot (last played)
         "character_select.png": (1558, 868, 1892, 922),# CREATE NEW button (unique to char select)
-        "play.png": (822, 868, 1098, 926),             # Centered Offline PLAY button
+        "play.png": (822, 938, 1098, 996),             # Centered Offline PLAY button
     },
     "Screenshot 2026-11-16 133303.png": {
         "online.png": (1556, 32, 1725, 68),            # Highlighted ONLINE tab (top-right)

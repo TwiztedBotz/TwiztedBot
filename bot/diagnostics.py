@@ -54,6 +54,26 @@ def app_dir() -> str:
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def learning_dir() -> str:
+    """Where the learning data lives (brain, scoreboard): ONE folder for
+    both ways of running the bot.
+
+    The built exe keeps its data next to itself (dist/logs). Running from
+    source used to start a second, empty brain in <repo>/logs -- 2026-11-22:
+    dist/logs/ai_brain.json held 29,739 updates, logs/ai_brain.json none.
+    From source the exe's folder is used when it exists. D2R_DATA_DIR
+    overrides both."""
+    env = os.environ.get("D2R_DATA_DIR", "").strip()
+    if env:
+        return os.path.abspath(env)
+    base = app_dir()
+    if not getattr(sys, "frozen", False):
+        dist_logs = os.path.join(base, "dist", "logs")
+        if os.path.isdir(dist_logs):
+            return dist_logs
+    return os.path.join(base, "logs")
+
+
 def diagnostics_root() -> str:
     return os.path.join(app_dir(), "diagnostics")
 

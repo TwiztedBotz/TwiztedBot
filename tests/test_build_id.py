@@ -103,6 +103,13 @@ def test_warlock_builds():
 def test_custom_and_fresh():
     p = identify(1, 1, char(1, {}))
     assert p.build == "custom" and p.build_name == "no points spent"
+    assert p.attack is None
+    p_staff = identify(1, 1, char(1, {}) + [
+        {"id": 36, "name": "Fire Bolt", "cls": 1, "hard": 0}
+    ])
+    assert p_staff.build == "custom"
+    assert p_staff.build_name == "no points spent"
+    assert p_staff.attack == 36
     p = identify(4, 40, char(4, {126: 20, 139: 10}))       # Bash + Stun
     assert p.build == "custom" and "skill126" in p.build_name
 

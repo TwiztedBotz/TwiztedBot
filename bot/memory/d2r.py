@@ -38,14 +38,17 @@ POOL_RVA = 0x1E15160
 POOL_ELEM_SIZE = 0x28        # u32, must be 0x1C0
 POOL_PER_BLOCK = 0x2C        # u32, must be 1024
 POOL_BLOCK_BASE = 0x58       # ptr to the first block
+POOL_LIST1, POOL_LIST2 = 0x38, 0x48
+TR_NEXT, TR_SIZE, TR_ELEM, TR_BASE = 0x00, 0x18, 0x1C, 0x28
 
 UNIT_SIZE = 0x1C0
 SLOTS = 1024
 U_TYPE, U_CLASS, U_ID, U_MODE = 0x00, 0x04, 0x08, 0x0C
-U_DATA = 0x10                # player: name char[16] at +0
-U_SIDE = 0x20                # identifies logic/display copy
+U_DATA = 0x10                # player: name char[16] at +0; monster: MonsterData*
+U_SIDE = 0x20                # pAct on player/objects; 0 on client-copy monsters/items
 U_PATH = 0x38
 U_STATS = 0x88
+U_ROOM_NEXT = 0x160
 
 U_SKILLS = 0x100             # -> Skills {first +0x00, left +0x08, right +0x10}
 SK_FIRST, SK_LEFT, SK_RIGHT = 0x00, 0x08, 0x10
@@ -62,6 +65,18 @@ SKN_HARD, SKN_QTY = 0x38, 0x40
 STX_NAME, STX_NAME_LEN, STX_CLASS = 0x02, 42, 0x2C
 
 P_XFRAC, P_X, P_YFRAC, P_Y = 0x00, 0x02, 0x04, 0x06
+P_ROOM1, P_UNIT = 0x20, 0x40
+R1_NEAR, R1_NNEAR, R1_ACT, R1_UNIT_FIRST = 0x00, 0x40, 0x48, 0xA8
+
+# MonStatsTxt (MonsterData +0x00 -> MonStatsTxt; guarded by u16 id == cls)
+MST_FLAGS, MST_AI = 0x3C, 0x50
+MST_NPC, MST_INTERACT, MST_IN_TOWN, MST_KILLABLE = 0x0100, 0x0200, 0x0400, 0x8000
+MST_NON_HOSTILE_MASK = MST_NPC | MST_INTERACT | MST_IN_TOWN
+FRIENDLY_MON_CLASSES = frozenset({
+    146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 157, 158, 159,
+    289, 290, 291, 292, 351, 352, 353, 356, 357, 363, 364,
+    417, 418, 419, 420, 421, 422, 423, 424, 425, 426, 427, 428,
+})
 
 SL_OWNER_TYPE, SL_OWNER_ID = 0x08, 0x0C
 SL_BASE, SL_BASE_N = 0x30, 0x38
@@ -165,6 +180,7 @@ class Unit:
     y: float = 0.0
     side: int = 0
     stats: Dict[int, int] = field(default_factory=dict)
+    non_hostile: bool = False
 
     @property
     def alignment(self) -> int:
@@ -178,14 +194,15 @@ class Unit:
 
     @property
     def hostile(self) -> bool:
-        """Monsters with alignment 0. D2 does not store zero-valued stats,
-        so an absent alignment IS 0. Town NPCs and hirelings carry 2.
+        """Monsters with alignment 0 and killable/hostile MonStatsTxt. D2
+        does not store zero-valued stats, so an absent alignment IS 0, while
+        client-copy town NPCs/critters may also omit stat 172 and are excluded
+        by MonStatsTxt flags / known non-hostile class ids.
 
         Fails closed: a monster whose stat list could not be read is NOT
-        hostile. Unreadable stats would otherwise look like alignment 0 and
-        turn Akara into a target."""
+        hostile."""
         return (self.type == UNIT_MONSTER and bool(self.stats)
-                and self.alignment == 0)
+                and self.alignment == 0 and not self.non_hostile)
 
     @property
     def life_pct(self) -> float:
@@ -208,7 +225,9 @@ class D2RReader:
         self._pool_lock = threading.Lock()
         self._pool_cache: Tuple[float, Optional[int], Optional[bytes]] = (
             0.0, None, None)
+        self._blocks_cache: Tuple[float, List[Tuple[int, bytes]]] = (0.0, [])
         self._pool_ttl: Optional[float] = None
+        self._mon_non_hostile_cache: Dict[int, bool] = {}
 
     # ------------------------------------------------------------------
     # Validation
@@ -236,6 +255,41 @@ class D2RReader:
     def block_base(self) -> Optional[int]:
         return self.src.pointer(self.module_base + POOL_RVA + POOL_BLOCK_BASE)
 
+    def block_bases(self) -> List[int]:
+        """All unit pool block bases reachable from the allocator's block
+        trailer lists (+0x38 / +0x48), starting with block_base()."""
+        first = self.block_base()
+        if not first:
+            return []
+        bases = [first]
+        seen = {first}
+        block_bytes = UNIT_SIZE * SLOTS
+        pool = self.module_base + POOL_RVA
+        for list_off in (POOL_LIST1, POOL_LIST2):
+            sentinel = pool + list_off
+            node = self.src.pointer(sentinel)
+            visited = set()
+            while (node and node != sentinel and node not in visited
+                   and len(bases) < 16 and len(visited) < 32):
+                visited.add(node)
+                if node == first + block_bytes:
+                    node = self.src.pointer(node + TR_NEXT)
+                    continue
+                tr = self.src.read_or_none(node, TR_BASE + 8)
+                if tr is None or len(tr) < TR_BASE + 8:
+                    break
+                nxt = struct.unpack_from("<Q", tr, TR_NEXT)[0]
+                sz, elem = struct.unpack_from("<II", tr, TR_SIZE)
+                blk = struct.unpack_from("<Q", tr, TR_BASE)[0]
+                if (sz != block_bytes or elem != UNIT_SIZE
+                        or not blk or blk != node - block_bytes):
+                    break
+                if blk not in seen:
+                    seen.add(blk)
+                    bases.append(blk)
+                node = nxt
+        return bases
+
     def _pool_raw(self) -> Tuple[Optional[int], Optional[bytes]]:
         """Read the unit pool block with a thread lock and short TTL cache
         on live ProcessHandle reads so concurrent threads share one read per frame."""
@@ -261,6 +315,44 @@ class D2RReader:
             else:
                 self._pool_cache = (0.0, None, None)
             return base, raw
+
+    def _pool_blocks(self) -> List[Tuple[int, bytes]]:
+        """Read all blocks of the unit pool with short TTL caching."""
+        lock = getattr(self, "_pool_lock", None)
+        if lock is None:
+            out: List[Tuple[int, bytes]] = []
+            for blk in self.block_bases():
+                raw = self.src.read_or_none(blk, UNIT_SIZE * SLOTS)
+                if raw is not None and len(raw) >= UNIT_SIZE * SLOTS:
+                    out.append((blk, raw))
+            return out
+        ttl = self._pool_ttl
+        if ttl is None:
+            is_live_proc = (getattr(self.src, "pid", None) is not None
+                            and not hasattr(self.src, "mem"))
+            ttl = 0.010 if is_live_proc else 0.0
+        now = time.monotonic()
+        with lock:
+            t0, blocks0 = getattr(self, "_blocks_cache", (0.0, []))
+            if ttl > 0.0 and blocks0 and now - t0 < ttl:
+                return blocks0
+            first = self.block_base()
+            raw0 = (self.src.read_or_none(first, UNIT_SIZE * SLOTS)
+                    if first else None)
+            if not first or raw0 is None or len(raw0) < UNIT_SIZE * SLOTS:
+                self._pool_cache = (0.0, None, None)
+                self._blocks_cache = (0.0, [])
+                return []
+            self._pool_cache = (now, first, raw0)
+            out = [(first, raw0)]
+            for blk in self.block_bases():
+                if blk == first:
+                    continue
+                raw = self.src.read_or_none(blk, UNIT_SIZE * SLOTS)
+                if raw is not None and len(raw) >= UNIT_SIZE * SLOTS:
+                    out.append((blk, raw))
+            self._blocks_cache = (now, out)
+            return out
 
     # ------------------------------------------------------------------
     # Units
@@ -336,6 +428,146 @@ class D2RReader:
             return None
         return float(x), float(y)
 
+    def _room_act(self, room1: int, cache: Dict[int, int]) -> int:
+        if not room1:
+            return 0
+        act = cache.get(room1)
+        if act is None:
+            act = self.src.pointer(room1 + R1_ACT) or 0
+            cache[room1] = act
+        return act
+
+    def _dynamic_pos_and_side(
+        self, unit_addr: int, path: int, side: int,
+        room_act_cache: Dict[int, int],
+    ) -> Tuple[Optional[Tuple[float, float]], int]:
+        """Resolve world coords and pAct side for a moving unit. Live
+        client-copy monsters often leave unit+0x20 == 0, so we validate via
+        DynamicPath +0x40 == unit_addr and Room1 +0x48 (pAct)."""
+        if not path:
+            return None, 0
+        if side:
+            pos = self._position(path)
+            return (pos, side) if pos is not None else (None, 0)
+        raw_p = self.src.read_or_none(path, P_UNIT + 8)
+        if raw_p is None or len(raw_p) < P_UNIT + 8:
+            return None, 0
+        if struct.unpack_from("<Q", raw_p, P_UNIT)[0] != unit_addr:
+            return None, 0
+        room1 = struct.unpack_from("<Q", raw_p, P_ROOM1)[0]
+        act = self._room_act(room1, room_act_cache)
+        if not act:
+            return None, 0
+        xf, x, yf, y = struct.unpack_from("<HHHH", raw_p, 0)
+        return (x + xf / 65536.0, y + yf / 65536.0), act
+
+    def _static_pos_and_side(
+        self, path: int, side: int, room_act_cache: Dict[int, int],
+    ) -> Tuple[Optional[Tuple[float, float]], int]:
+        if not path:
+            return None, 0
+        raw = self.src.read_or_none(path, 0x18)
+        if raw is None or len(raw) < 0x18:
+            return None, 0
+        room1 = struct.unpack_from("<Q", raw, SP_ROOM)[0]
+        if not room1:
+            return None, 0
+        x, y = struct.unpack_from("<II", raw, SP_X)
+        if not (0 < x < 100000 and 0 < y < 100000):
+            return None, 0
+        if not side:
+            side = self._room_act(room1, room_act_cache)
+            if not side:
+                return None, 0
+        return (float(x), float(y)), side
+
+    def _resolve_pos_side(
+        self, unit_addr: int, utype: int, side: int, path: int,
+        room_act_cache: Dict[int, int],
+    ) -> Tuple[Optional[Tuple[float, float]], int]:
+        if utype in STATIC_TYPES:
+            return self._static_pos_and_side(path, side, room_act_cache)
+        return self._dynamic_pos_and_side(unit_addr, path, side, room_act_cache)
+
+    def _mon_non_hostile(self, unit_addr: int, cls: int) -> bool:
+        """True for mercenaries, town NPCs, ambient critters, and summons
+        even when client copies omit Stat 172 (ALIGNMENT)."""
+        if cls in self.MERC_CLASSES or cls in FRIENDLY_MON_CLASSES:
+            return True
+        cached = self._mon_non_hostile_cache.get(cls)
+        if cached is not None:
+            return cached
+        mdata = self.src.pointer(unit_addr + U_DATA)
+        if not mdata:
+            return False
+        mtxt = self.src.pointer(mdata)
+        if not mtxt:
+            return False
+        raw_ms = self.src.read_or_none(mtxt, MST_AI + 2)
+        if (raw_ms is None or len(raw_ms) < MST_AI + 2
+                or struct.unpack_from("<H", raw_ms, 0)[0] != cls):
+            return False
+        fl = struct.unpack_from("<I", raw_ms, MST_FLAGS)[0]
+        ai = struct.unpack_from("<H", raw_ms, MST_AI)[0]
+        res = bool((fl & MST_NON_HOSTILE_MASK) or not (fl & MST_KILLABLE)
+                   or ai == 0)
+        self._mon_non_hostile_cache[cls] = res
+        return res
+
+    def _populate_unit_stats(self, u: Unit) -> None:
+        u.stats = self.stats_of(u.addr)
+        if u.type == UNIT_MONSTER:
+            u.non_hostile = self._mon_non_hostile(u.addr, u.cls)
+
+    def _room_units(
+        self, types, with_stats: bool, seen: set,
+        room_act_cache: Dict[int, int],
+    ) -> List[Unit]:
+        """Supplement pool scan by walking near Room1 -> R1_UNIT_FIRST ->
+        Unit +0x160 so units outside block0 are never missed."""
+        if not self._player_addr:
+            return []
+        p_path = self.src.pointer(self._player_addr + U_PATH)
+        room1 = self.src.pointer(p_path + P_ROOM1) if p_path else None
+        if not room1:
+            return []
+        near_ptr = self.src.pointer(room1 + R1_NEAR)
+        n = self.src.u32(room1 + R1_NNEAR)
+        rooms = [room1]
+        if near_ptr and n and 0 < n <= 64:
+            raw_r = self.src.read_or_none(near_ptr, n * 8)
+            if raw_r and len(raw_r) >= n * 8:
+                rooms = [p for p in struct.unpack(f"<{n}Q", raw_r) if p]
+                if room1 not in rooms:
+                    rooms.append(room1)
+        out: List[Unit] = []
+        visited_units = set()
+        for r1 in rooms:
+            uaddr = self.src.pointer(r1 + R1_UNIT_FIRST)
+            steps = 0
+            while uaddr and uaddr not in visited_units and steps < 256:
+                visited_units.add(uaddr)
+                steps += 1
+                hdr = self.src.read_or_none(uaddr, U_ROOM_NEXT + 8)
+                if hdr is None or len(hdr) < U_ROOM_NEXT + 8:
+                    break
+                nxt = struct.unpack_from("<Q", hdr, U_ROOM_NEXT)[0]
+                t, c, uid, mode = struct.unpack_from("<IIII", hdr, 0)
+                if t in types and (t, uid) not in seen:
+                    raw_side = struct.unpack_from("<Q", hdr, U_SIDE)[0]
+                    path = struct.unpack_from("<Q", hdr, U_PATH)[0]
+                    pos, eff_side = self._resolve_pos_side(
+                        uaddr, t, raw_side, path, room_act_cache)
+                    if pos is not None and eff_side:
+                        u = Unit(uaddr, t, c, uid, mode, x=pos[0], y=pos[1],
+                                 side=eff_side)
+                        if with_stats:
+                            self._populate_unit_stats(u)
+                        seen.add((u.type, u.id))
+                        out.append(u)
+                uaddr = nxt
+        return out
+
     def _parse(self, addr: int, raw: bytes, off: int) -> Unit:
         t, c, uid, mode = struct.unpack_from("<IIII", raw, off)
         side = struct.unpack_from("<Q", raw, off + U_SIDE)[0]
@@ -352,15 +584,13 @@ class D2RReader:
             u = self._player_at(addr)
             if u:
                 return u
-        # Not in slot 0 (e.g. a different allocation order): scan the block.
-        _, raw = self._pool_raw()
-        if raw is None:
-            return None
-        for i in range(SLOTS):
-            if struct.unpack_from("<I", raw, i * UNIT_SIZE)[0] == UNIT_PLAYER:
-                u = self._player_at(base + i * UNIT_SIZE)
-                if u:
-                    return u
+        # Not in slot 0 (e.g. a different allocation order): scan all blocks.
+        for blk_base, raw in self._pool_blocks():
+            for i in range(SLOTS):
+                if struct.unpack_from("<I", raw, i * UNIT_SIZE)[0] == UNIT_PLAYER:
+                    u = self._player_at(blk_base + i * UNIT_SIZE)
+                    if u:
+                        return u
         return None
 
     def _player_at(self, addr: int) -> Optional[Unit]:
@@ -368,13 +598,19 @@ class D2RReader:
         if raw is None or len(raw) < UNIT_SIZE:
             return None
         u = self._parse(addr, raw, 0)
-        if u.type != UNIT_PLAYER or not u.side:
+        if u.type != UNIT_PLAYER:
             return None
+        path = struct.unpack_from("<Q", raw, U_PATH)[0]
+        if u.side:
+            pos = self._position(path) if path else None
+        else:
+            pos, eff_side = self._dynamic_pos_and_side(addr, path, 0, {})
+            if not eff_side:
+                return None
+            u.side = eff_side
         stats = self.stats_of(addr)
         if not u.dead and (LEVEL not in stats or MAXLIFE not in stats):
             return None
-        path = struct.unpack_from("<Q", raw, U_PATH)[0]
-        pos = self._position(path) if path else None
         if not u.dead and (not path or pos is None
                            or (pos[0] == 0.0 and pos[1] == 0.0)):
             return None
@@ -491,42 +727,49 @@ class D2RReader:
 
     def units(self, types=(UNIT_MONSTER,), with_stats: bool = True
               ) -> List[Unit]:
-        """Live units on the player's side of the given types."""
+        """Live units on the player's side (plus other-side / client-copy
+        units validated via DynamicPath/Room1) of the given types."""
         if self._side is None and self.player() is None:
             return []
-        base, raw = self._pool_raw()
-        if not base or raw is None:
+        blocks = self._pool_blocks()
+        if not blocks:
             return []
-        out: List[Unit] = []
-        seen = set()
-        # Both copies of the game, the player's side first. 2026-11-15
-        # 14:42 (new game): every monster -- the camp NPCs, the mercenary,
-        # and in Blood Moor every hostile -- was ONLY on the other side, so
-        # a player-side-only list had no monsters at all: no targets, no
-        # Charsi, no merc. A unit on both sides is taken once (same id).
-        for pass_ in (0, 1):
+        mine_cands: List[Unit] = []
+        other_cands: List[Unit] = []
+        room_act_cache: Dict[int, int] = {}
+        # Scan all blocks once, preserving player-side priority before
+        # other-side copies so units present in both copies pick player side.
+        for blk_base, raw in blocks:
             for i in range(SLOTS):
                 off = i * UNIT_SIZE
                 t = struct.unpack_from("<I", raw, off)[0]
                 if t not in types:
                     continue
-                u = self._parse(base + off, raw, off)
-                if not u.side or (u.type, u.id) in seen:
-                    continue
-                if (u.side == self._side) != (pass_ == 0):
-                    continue
                 path = struct.unpack_from("<Q", raw, off + U_PATH)[0]
                 if not path:
                     continue
-                pos = (self._static_position(path) if t in STATIC_TYPES
-                       else self._position(path))
-                if pos is None:
+                u = self._parse(blk_base + off, raw, off)
+                pos, eff_side = self._resolve_pos_side(
+                    u.addr, t, u.side, path, room_act_cache)
+                if pos is None or not eff_side:
                     continue
                 u.x, u.y = pos
-                if with_stats:
-                    u.stats = self.stats_of(u.addr)
-                seen.add((u.type, u.id))
-                out.append(u)
+                u.side = eff_side
+                if eff_side == self._side:
+                    mine_cands.append(u)
+                else:
+                    other_cands.append(u)
+        out: List[Unit] = []
+        seen = set()
+        for u in mine_cands + other_cands:
+            key = (u.type, u.id)
+            if key in seen:
+                continue
+            seen.add(key)
+            if with_stats:
+                self._populate_unit_stats(u)
+            out.append(u)
+        out.extend(self._room_units(types, with_stats, seen, room_act_cache))
         return out
 
     MERC_CLASSES = frozenset({271, 338, 359, 560, 561})   # act 1/2/3/5 hires
@@ -536,20 +779,29 @@ class D2RReader:
         player's side first). None when there is no merc unit."""
         if self._side is None and self.player() is None:
             return None
-        base, raw = self._pool_raw()
-        if not base or raw is None:
+        blocks = self._pool_blocks()
+        if not blocks:
             return None
         found: List[Unit] = []
-        for i in range(SLOTS):
-            off = i * UNIT_SIZE
-            t, c = struct.unpack_from("<II", raw, off)
-            if t != UNIT_MONSTER or c not in self.MERC_CLASSES:
-                continue
-            u = self._parse(base + off, raw, off)
-            if not u.side:
-                continue
-            u.stats = self.stats_of(u.addr)
-            found.append(u)
+        room_act_cache: Dict[int, int] = {}
+        for blk_base, raw in blocks:
+            for i in range(SLOTS):
+                off = i * UNIT_SIZE
+                t, c = struct.unpack_from("<II", raw, off)
+                if t != UNIT_MONSTER or c not in self.MERC_CLASSES:
+                    continue
+                u = self._parse(blk_base + off, raw, off)
+                if not u.side:
+                    path = struct.unpack_from("<Q", raw, off + U_PATH)[0]
+                    pos, eff_side = self._dynamic_pos_and_side(
+                        u.addr, path, 0, room_act_cache)
+                    if not eff_side:
+                        continue
+                    u.side = eff_side
+                    if pos is not None:
+                        u.x, u.y = pos
+                u.stats = self.stats_of(u.addr)
+                found.append(u)
         if not found:
             return None
         found.sort(key=lambda u: (MAXLIFE not in u.stats,
@@ -558,24 +810,39 @@ class D2RReader:
         return found[0]
 
     def pool_census(self) -> dict:
-        """(type, class) counts in the unit block, split by side -- for the
-        remote `pool` command when a unit seems to be missing."""
+        """(type, class) counts across the unit pool blocks, split by side --
+        for the remote `pool` command when a unit seems to be missing."""
         if self._side is None:
             self.player()
-        base, raw = self._pool_raw()
-        if not base or raw is None:
+        blocks = self._pool_blocks()
+        if not blocks:
             return {}
         mine, other = {}, {}
-        for i in range(SLOTS):
-            off = i * UNIT_SIZE
-            t, c = struct.unpack_from("<II", raw, off)
-            side = struct.unpack_from("<Q", raw, off + U_SIDE)[0]
-            if not side or t > 5:
-                continue
-            key = f"{t}:{c}"
-            d = mine if side == self._side else other
-            d[key] = d.get(key, 0) + 1
-        return {"player_side": mine, "other_side": other}
+        resolved = 0
+        room_act_cache: Dict[int, int] = {}
+        for blk_base, raw in blocks:
+            for i in range(SLOTS):
+                off = i * UNIT_SIZE
+                t, c = struct.unpack_from("<II", raw, off)
+                if t > 5:
+                    continue
+                side = struct.unpack_from("<Q", raw, off + U_SIDE)[0]
+                if not side:
+                    path = struct.unpack_from("<Q", raw, off + U_PATH)[0]
+                    _pos, side = self._resolve_pos_side(
+                        blk_base + off, t, 0, path, room_act_cache)
+                    if not side:
+                        continue
+                    resolved += 1
+                key = f"{t}:{c}"
+                d = mine if side == self._side else other
+                d[key] = d.get(key, 0) + 1
+        return {
+            "player_side": mine,
+            "other_side": other,
+            "blocks": len(blocks),
+            "side_zero_resolved": resolved,
+        }
 
     def hostiles(self, max_dist: float = 60.0) -> List[Unit]:
         p = self.player()

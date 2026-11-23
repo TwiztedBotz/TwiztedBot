@@ -1,12 +1,11 @@
 """D2R main-menu navigation.
 
-Drives the pre-game screens (main menu -> character select -> difficulty ->
-create game) using template matching.  Each step is a template name; the
-navigation engine clicks the centre of the first match.
+Drives the pre-game rejoin sequence from Character Select (Play -> optional
+Difficulty -> online Create Game) using fixed clicks, hotkeys, and template
+matching.
 
 The flow depends on:
   * offline / online  (cfg.memory_offline_confirmed)
-  * character name    (logs/character.json, or cfg.auto_new_game_character)
   * difficulty        (CharProgress.difficulty: 0=normal, 1=nightmare, 2=hell)
 """
 
@@ -187,60 +186,17 @@ def build_navigation_steps(
     """
     steps = []
 
-    # 0. Title screen: click through "PRESS ANY KEY TO BEGIN" if present
-    #    (skip if Play button is already visible). Uses T_TITLE_SCREEN rather
-    #    than T_MAIN_MENU so we never accidentally click Credits on the sidebar.
-    steps.append(NavStep(
-        template=T_TITLE_SCREEN,
-        description="Main menu",
-        wait_after=0.5,
-        optional=True,
-        fallback_x=960,
-        fallback_y=540,
-    ))
-
-    # 1. Main menu: select Offline or Online
-    if offline:
-        steps.append(NavStep(
-            template=T_OFFLINE,
-            description="Select Offline",
-            wait_after=0.8,
-            optional=True,
-            fallback_x=1790,
-            fallback_y=50,
-        ))
-    else:
-        steps.append(NavStep(
-            template=T_ONLINE,
-            description="Select Online",
-            wait_after=0.8,
-            optional=True,
-            fallback_x=1625,
-            fallback_y=50,
-        ))
-
-    # 2. Character select: click the top character slot directly
-    #    (do NOT click ui/character_select, which sits on the Create New area).
-    steps.append(NavStep(
-        template=T_CHARACTER_SLOT,
-        description="Select character (top slot)",
-        wait_after=0.5,
-        optional=True,
-        fixed_x=1725,   # center of the top slot at 1920x1080
-        fixed_y=124,
-    ))
-
-    # 3. Play button (fixed coordinates at 1920x1080: center x=960 Offline,
-    #    x=875 Online, y=970 dead-center on the PLAY button).
+    # 1. Play button: match ui/play wherever D2R draws it (centered x=960
+    #    or left-of-Lobby x=800 at 1920x1080), falling back to default coords.
     steps.append(NavStep(
         template=T_PLAY,
         description="Play",
         wait_after=1.2,
-        fixed_x=960 if offline else 875,
-        fixed_y=970,
+        fallback_x=960 if offline else 800,
+        fallback_y=970,
     ))
 
-    # 4. Difficulty select (shown when normal is completed or diff != normal)
+    # 2. Difficulty select (shown when normal is completed or diff != normal)
     if normal_completed or difficulty != "normal":
         diff_template = DIFFICULTY_TEMPLATES.get(difficulty)
         diff_y = DIFFICULTY_FALLBACK_Y.get(difficulty, 456)
@@ -255,13 +211,14 @@ def build_navigation_steps(
                 hotkey=DIFFICULTY_HOTKEYS.get(difficulty) if offline else None,
             ))
 
-    # 5. Create game (online lobby only; offline enters directly after Play)
-    steps.append(NavStep(
-        template=T_CREATE_GAME,
-        description="Create Game",
-        wait_after=0.0,   # caller waits for player in memory
-        optional=True,
-    ))
+    # 3. Create game (online lobby only; offline enters directly after Play)
+    if not offline:
+        steps.append(NavStep(
+            template=T_CREATE_GAME,
+            description="Create Game",
+            wait_after=0.0,   # caller waits for player in memory
+            optional=True,
+        ))
 
     return steps
 
@@ -428,6 +385,14 @@ def execute_navigation(
                 break
 
             if step.fallback_x is not None and step.fallback_y is not None:
+                if is_diff_step and (
+                    (in_game_check is not None and in_game_check())
+                    or is_loading_screen(frame)
+                ):
+                    logger.info("MENU NAV %d/%d: %s (skipped -- loading/in game)",
+                                i, len(steps), step.description)
+                    matched = True
+                    break
                 fx = int(round(step.fallback_x * k))
                 fy = int(round(step.fallback_y * k))
                 logger.info("MENU NAV %d/%d: %s (fallback click at %d,%d)",

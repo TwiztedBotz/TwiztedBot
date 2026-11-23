@@ -498,6 +498,131 @@ check("identified: level 7 Fire Bolt sorceress, 1 quest point",
       and prof.quest_points == 1 and "Teleport" in prof.movement,
       "; ".join(prof.summary()))
 
+# ----------------------------------------------------------------------
+# Live client-copy units (U_SIDE == 0) + MonStatsTxt + multi-block + Room1
+# ----------------------------------------------------------------------
+g6 = FakeGame()
+room1 = g6.alloc(0xC0)
+g6.put("<Q", room1 + d2r.R1_ACT, SIDE)
+p6 = g6.unit(0, 0, 1, 1, 5, 5334, 5810, SIDE, PLAYER_STATS)
+g6.put("<Q", g6.u64(p6 + d2r.U_PATH) + d2r.P_ROOM1, room1)
+
+
+def attach_monstats(game, uaddr, cls, flags, ai):
+    ms = game.alloc(0x80)
+    game.put("<H", ms, cls)
+    game.put("<I", ms + d2r.MST_FLAGS, flags)
+    game.put("<H", ms + d2r.MST_AI, ai)
+    md = game.alloc(0x40)
+    game.put("<Q", md, ms)
+    game.put("<Q", uaddr + d2r.U_DATA, md)
+
+
+def client_monster(game, slot, cls, uid, x, y, stats, flags=0x12018001, ai=0x13,
+                   back_ok=True, with_room=True):
+    u = game.unit(slot, d2r.UNIT_MONSTER, cls, uid, 1, x, y, 0, stats)
+    upath = game.u64(u + d2r.U_PATH)
+    game.put("<Q", upath + d2r.P_ROOM1, room1 if with_room else 0)
+    game.put("<Q", upath + d2r.P_UNIT, u if back_ok else 0)
+    attach_monstats(game, u, cls, flags, ai)
+    return u
+
+
+# Quill Rat (hostile, client-side side==0)
+client_monster(g6, 10, 63, 501, 5342, 5814, FALLEN, flags=0x12018001, ai=0x13)
+# Chicken (ambient critter in town, side==0, NO stat 172!)
+client_monster(g6, 11, 149, 502, 5330, 5805, {6: fp(128), 7: fp(128), 67: 75},
+               flags=0x82010402, ai=0x0)
+# Act 2 town NPC (not in FRIENDLY_MON_CLASSES, NO stat 172, side==0!)
+client_monster(g6, 12, 178, 503, 5336, 5808, {6: fp(128), 7: fp(128), 67: 75},
+               flags=0x83010703, ai=0x4)
+# Stale slot with side==0 and P_UNIT==0
+client_monster(g6, 13, 19, 504, 5340, 5812, FALLEN, back_ok=False)
+# Mercenary with side==0 and P_ROOM1/P_UNIT valid
+client_monster(g6, 14, 271, 505, 5335, 5811, {6: fp(50), 7: fp(50)},
+               flags=0x02018001, ai=0x4)
+
+r6 = D2RReader(g6, MB)
+hs6 = r6.hostiles()
+check("side==0 live hostile Quill Rat is detected; Chicken, Act2 NPC, stale, merc excluded",
+      [(u.cls, u.id) for u in hs6] == [(63, 501)],
+      str([(u.cls, u.id, u.hostile) for u in r6.units()]))
+tg6 = D2RTargets(cfg, r6).scan()
+check("D2RTargets scans the live side==0 Quill Rat",
+      len(tg6) == 1 and tg6[0].unit_id == 501 and tg6[0].type_id == 63,
+      str(tg6))
+m6 = r6.merc()
+check("merc() finds side==0 live mercenary via DynamicPath",
+      m6 is not None and m6.cls == 271 and m6.id == 505, str(m6))
+
+# Room1 unit-list supplement (hostile Zombie chained off Room1 +0xA8 -> +0x160)
+zaddr = g6.alloc(d2r.UNIT_SIZE)
+g6.put("<IIII", zaddr, d2r.UNIT_MONSTER, 5, 701, 1)
+zpath = g6.alloc(0x50)
+g6.put("<HHHH", zpath, 0x8000, 5345, 0x8000, 5815)
+g6.put("<Q", zpath + d2r.P_ROOM1, room1)
+g6.put("<Q", zpath + d2r.P_UNIT, zaddr)
+g6.put("<Q", zaddr + d2r.U_PATH, zpath)
+zsl = g6.alloc(0x100)
+g6.put("<Q", zaddr + d2r.U_STATS, zsl)
+g6.put("<II", zsl + d2r.SL_OWNER_TYPE, d2r.UNIT_MONSTER, 701)
+g6.put("<Q", zsl + d2r.SL_OWNER, zaddr)
+zarr = g6.alloc(32)
+for i, (sid, val) in enumerate(sorted(FALLEN.items())):
+    g6.put("<HHi", zarr + i * 8, 0, sid, val)
+g6.put("<Q", zsl + d2r.SL_FULL, zarr)
+g6.put("<I", zsl + d2r.SL_FULL_N, len(FALLEN))
+attach_monstats(g6, zaddr, 5, 0x02418803, 0x9)
+near_arr = g6.alloc(16)
+g6.put("<Q", near_arr, room1)
+g6.put("<Q", room1 + d2r.R1_NEAR, near_arr)
+g6.put("<I", room1 + d2r.R1_NNEAR, 1)
+g6.put("<Q", room1 + d2r.R1_UNIT_FIRST, zaddr)
+hs6_room = r6.hostiles()
+check("Room1 supplement detects hostile Zombie chained via R1_UNIT_FIRST",
+      sorted(u.id for u in hs6_room) == [501, 701],
+      str([u.id for u in hs6_room]))
+
+# Multi-block pool allocator (POOL_LIST1 -> block0 trailer -> block2 trailer)
+gm = FakeGame()
+BLOCK_BYTES = d2r.UNIT_SIZE * d2r.SLOTS
+BLOCK2 = 0x239B2200000
+gm.mem[BLOCK] = bytearray(BLOCK_BYTES + 0x40)
+gm.mem[BLOCK2] = bytearray(BLOCK_BYTES + 0x40)
+gm.put("<I", MB + d2r.POOL_RVA + d2r.POOL_ELEM_SIZE, d2r.UNIT_SIZE)
+gm.put("<I", MB + d2r.POOL_RVA + d2r.POOL_PER_BLOCK, d2r.SLOTS)
+gm.put("<Q", MB + d2r.POOL_RVA + d2r.POOL_BLOCK_BASE, BLOCK)
+sentinel1 = MB + d2r.POOL_RVA + d2r.POOL_LIST1
+tr0 = BLOCK + BLOCK_BYTES
+tr2 = BLOCK2 + BLOCK_BYTES
+gm.put("<Q", sentinel1, tr0)
+gm.put("<Q", tr0 + d2r.TR_NEXT, tr2)
+gm.put("<II", tr0 + d2r.TR_SIZE, BLOCK_BYTES, d2r.UNIT_SIZE)
+gm.put("<Q", tr0 + d2r.TR_BASE, BLOCK)
+gm.put("<Q", tr2 + d2r.TR_NEXT, sentinel1)
+gm.put("<II", tr2 + d2r.TR_SIZE, BLOCK_BYTES, d2r.UNIT_SIZE)
+gm.put("<Q", tr2 + d2r.TR_BASE, BLOCK2)
+gm.unit(0, 0, 1, 1, 5, 5400, 4050, SIDE, PLAYER_STATS)
+# Write a hostile Fallen into BLOCK2 slot 10
+f2 = BLOCK2 + 10 * d2r.UNIT_SIZE
+gm.put("<IIII", f2, d2r.UNIT_MONSTER, 19, 601, 2)
+gm.put("<Q", f2 + d2r.U_SIDE, SIDE)
+f2_path = gm.alloc(0x50)
+gm.put("<HHHH", f2_path, 0x8000, 5405, 0x8000, 4052)
+gm.put("<Q", f2 + d2r.U_PATH, f2_path)
+f2_sl = gm.alloc(0x100)
+gm.put("<Q", f2 + d2r.U_STATS, f2_sl)
+gm.put("<Q", f2_sl + d2r.SL_OWNER, f2)
+f2_arr = gm.alloc(32)
+for i, (sid, val) in enumerate(sorted(FALLEN.items())):
+    gm.put("<HHi", f2_arr + i * 8, 0, sid, val)
+gm.put("<Q", f2_sl + d2r.SL_FULL, f2_arr)
+gm.put("<I", f2_sl + d2r.SL_FULL_N, len(FALLEN))
+rm = D2RReader(gm, MB)
+check("multi-block allocator finds hostile Fallen in block2",
+      [u.id for u in rm.hostiles()] == [601],
+      str([u.id for u in rm.hostiles()]))
+
 print()
 print("ALL PASS" if not FAILS else f"{len(FAILS)} FAILED")
 sys.exit(1 if FAILS else 0)

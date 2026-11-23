@@ -2404,6 +2404,23 @@ class MemTown:
                     self._shop_open_vendor(scroll_npc, npc, rep)
                     self.close_panels()
 
+        # Re-check stray belt columns now that loot sales may have raised gold.
+        if not self.interrupted() and self._in_town() is not False:
+            inv, plan, need = self.plan("town")
+            if need is not None and need.drink:
+                if self.drink_strays(need.drink, rep):
+                    inv, plan, need = self.plan("town")
+                    if (scroll_npc == potion_npc and need is not None
+                            and ((need.hp and self._gold() >= self.MIN_VENDOR_GOLD["hp1"])
+                                 or (need.mp and self._gold() >= self.MIN_VENDOR_GOLD["mp1"]))):
+                        npc2 = self.open_trade(potion_npc)
+                        if npc2 is not None:
+                            if need.hp and self._gold() >= self.MIN_VENDOR_GOLD["hp1"]:
+                                self.buy(npc2, POTION_CODES["hp"], need.hp, rep)
+                            if need.mp and self._gold() >= self.MIN_VENDOR_GOLD["mp1"]:
+                                self.buy(npc2, POTION_CODES["mp"], need.mp, rep)
+                            self.close_panels()
+
         if potion_npc != scroll_npc and not self.interrupted():
             if self._in_town() is False:
                 return rep
@@ -2541,7 +2558,13 @@ class MemTown:
                         ("drop", getattr(initial_plan, "drop", [])),
                     ):
                         for d in decs:
-                            code = getattr(getattr(d, "item", None), "code", "")
+                            # the code is on item.info (OwnedItem has no
+                            # .code): reading item.code left the gear
+                            # learner empty after 649 pickups (2026-11-22)
+                            it = getattr(d, "item", None)
+                            code = (getattr(it, "code", "")
+                                    or getattr(getattr(it, "info", None),
+                                               "code", ""))
                             if code:
                                 self.learner.record_gear_outcome(
                                     code, outcome_name)

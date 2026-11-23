@@ -156,35 +156,40 @@ class QuestReader:
         Single player keeps two copies of the player (logic and display).
         Only one carries the real quest and waypoint records; the other's
         are blank -- and which copy D2RReader.player() returns varies from
-        game to game (2026-11-22: NovaSorc read 13 quests / 39 waypoints
-        from one copy and 0 / 1 from the other in the same game). So every
-        copy is read and the records are OR-ed: progress only ever adds
-        bits, and a blank copy adds nothing."""
+        game to game, may live in a secondary allocator block, or may have
+        unit+0x20 == 0 on the client side. Scan all pool blocks and merge
+        records for every Player unit matching our player's name."""
         out: List[int] = []
         first = self._pdata()
         if first:
             out.append(first)
+        blocks_fn = getattr(self.r, "_pool_blocks", None)
         pool = getattr(self.r, "_pool_raw", None)
-        if not callable(pool):
-            return out
         try:
             from .d2r import SLOTS, UNIT_PLAYER, UNIT_SIZE
             name = self.r.src.read_or_none(first, 16) if first else None
-            base, raw = pool()
+            if callable(blocks_fn):
+                blocks = blocks_fn()
+            elif callable(pool):
+                base, raw = pool()
+                blocks = [(base, raw)] if base and raw is not None else []
+            else:
+                return out
         except Exception:
             return out
-        if not base or raw is None or name is None:
+        if not name:
             return out
-        for i in range(SLOTS):
-            off = i * UNIT_SIZE
-            if struct.unpack_from("<I", raw, off)[0] != UNIT_PLAYER:
+        for base, raw in blocks:
+            if not base or raw is None or len(raw) < SLOTS * UNIT_SIZE:
                 continue
-            if not struct.unpack_from("<Q", raw, off + 0x20)[0]:   # no side
-                continue
-            pd = self.r.src.pointer(base + off + U_DATA)
-            if pd and pd not in out \
-                    and self.r.src.read_or_none(pd, 16) == name:
-                out.append(pd)
+            for i in range(SLOTS):
+                off = i * UNIT_SIZE
+                if struct.unpack_from("<I", raw, off)[0] != UNIT_PLAYER:
+                    continue
+                pd = self.r.src.pointer(base + off + U_DATA)
+                if pd and pd not in out \
+                        and self.r.src.read_or_none(pd, 16) == name:
+                    out.append(pd)
         return out
 
     def _quest_bytes(self, pd: int, difficulty: int) -> Optional[bytes]:

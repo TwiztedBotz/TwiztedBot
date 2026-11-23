@@ -55,6 +55,25 @@ class BuffState:
 
 
 @dataclass
+class Fight:
+    """One fight, start to finish, for whole-fight learning (rl_learner
+    version 2): the stance is chosen once and the result -- monsters that
+    really died, seconds, life lost -- is credited to it once."""
+    t0: float
+    hp_prev: float
+    life_lost: float = 0.0
+    ids: Set[int] = None                 # monster unit ids fought
+    first_count: Optional[int] = None    # monsters seen at the first tick
+    last_count: int = 0
+    stance: Optional[str] = None
+    features: object = None
+
+    def __post_init__(self):
+        if self.ids is None:
+            self.ids = set()
+
+
+@dataclass
 class EngageState:
     started: float = 0.0
     using_secondary: bool = False
@@ -87,6 +106,12 @@ class SorceressCombat:
         self._rl_prev_hp: float = 100.0
         self._rl_stance: Optional[str] = None
         self._rl_features = None
+        # Whole-fight learning. kill_counter(ids) -> how many of those
+        # monster unit ids are dead now (set by the engine from memory);
+        # on_fight_end(summary dict) feeds the run ledger.
+        self._fight: Optional[Fight] = None
+        self.kill_counter: Optional[Callable[[Set[int]], int]] = None
+        self.on_fight_end: Optional[Callable[[dict], None]] = None
 
         c = cfg.combat
         self.buffs: Dict[str, BuffState] = {
@@ -287,14 +312,80 @@ class SorceressCombat:
         fn = getattr(self.input, "active_clock", None)
         return float(fn()) if callable(fn) else time.monotonic()
 
+    def _hp_now(self, default: float = 100.0) -> float:
+        try:
+            v = float(self.hp_pct_now()) if callable(self.hp_pct_now) \
+                else default
+        except Exception:
+            v = default
+        return v if v >= 0 else default
+
     def begin_engagement(self) -> None:
+        # a fight the caller walked away from (deadline, low life, a
+        # portal) still counts: score it before starting the next one
+        self.end_fight("left")
         self.engage = EngageState(started=self._clock())
         self._rl_prev_monsters = None
-        self._rl_prev_hp = (float(self.hp_pct_now())
-                            if callable(self.hp_pct_now) else 100.0)
+        self._rl_prev_hp = self._hp_now()
         self._rl_stance = None
         self._rl_features = None
         self._warned_no_melee = False
+        self._fight = Fight(t0=self._clock(), hp_prev=self._rl_prev_hp)
+
+    def _fight_tick(self, total_monsters: int) -> None:
+        f = self._fight
+        if f is None:
+            return
+        hp = self._hp_now(f.hp_prev)
+        if hp < f.hp_prev:
+            f.life_lost += f.hp_prev - hp
+        f.hp_prev = hp
+        if f.first_count is None:
+            f.first_count = total_monsters
+        f.last_count = total_monsters
+        for t in getattr(self, "_targets", None) or ():
+            uid = getattr(t, "unit_id", None)
+            if uid is not None:
+                f.ids.add(int(uid))
+
+    def end_fight(self, outcome: str) -> Optional[dict]:
+        """Close the open fight and score it. outcome: cleared | abandoned |
+        left | chicken. Returns the summary, or None when no fight was
+        open or it never met a monster."""
+        f, self._fight = self._fight, None
+        if f is None or f.first_count is None:
+            return None
+        hp = self._hp_now(f.hp_prev)
+        if hp < f.hp_prev:
+            f.life_lost += f.hp_prev - hp
+        kills = None
+        if self.kill_counter is not None and f.ids:
+            try:
+                kills = int(self.kill_counter(set(f.ids)))
+            except Exception:
+                kills = None
+        if kills is None:
+            # no memory: fall back to the drop in visible monsters
+            kills = (f.first_count if outcome == "cleared"
+                     else max(0, f.first_count - f.last_count))
+        summary = {"seconds": max(0.0, self._clock() - f.t0),
+                   "kills": kills, "life_lost_pct": f.life_lost,
+                   "outcome": outcome, "stance": f.stance,
+                   "seen": len(f.ids) or f.first_count}
+        if self.learner is not None:
+            try:
+                summary["reward"] = self.learner.end_fight(
+                    f.stance, f.features, seconds=summary["seconds"],
+                    kills=kills, life_lost_pct=f.life_lost, outcome=outcome)
+            except Exception as exc:
+                logger.debug("fight scoring failed: %s", exc)
+        cb = self.on_fight_end
+        if callable(cb):
+            try:
+                cb(summary)
+            except Exception:
+                pass
+        return summary
 
     def _rl_observe_outcome(self, cur_monsters: int, *,
                             cleared: bool = False,
@@ -519,7 +610,7 @@ class SorceressCombat:
             logger.info("Threat at %.0fpx -> walk-kiting to (%d,%d)",
                         cluster.distance_px, ex, ey)
             self.input.click(ex, ey, button="left")
-            time.sleep(0.28)
+            time.sleep(0.18)
 
     def tick(self) -> bool:
         """One combat tick.  True = still engaged, False = area clear."""
@@ -530,7 +621,7 @@ class SorceressCombat:
             self.engage.clear_ticks += 1
             still = self.engage.clear_ticks < self.cfg.combat.clear_confirm_ticks
             if not still:
-                self._rl_observe_outcome(0, cleared=True)
+                self.end_fight("cleared")
             return still
 
         # A weak backend has to clear a higher bar before the bot commits.
@@ -572,8 +663,8 @@ class SorceressCombat:
             logger.warning("Engagement timeout (%.0fs) -- abandoning pack",
                            elapsed)
             self.engage.abandoned = True
-            self._rl_observe_outcome(sum(c.count for c in clusters),
-                                     abandoned=True)
+            self._fight_tick(sum(c.count for c in clusters))
+            self.end_fight("abandoned")
             return False
 
         nearest = clusters[0]
@@ -627,44 +718,48 @@ class SorceressCombat:
             time.sleep(0.35)
             return True
 
-        # Online RL stance selection & incremental reward update
+        # Whole-fight learning: the stance is chosen at the fight's first
+        # tick and held to its end, where end_fight() scores it once.
         total_monsters = sum(c.count for c in clusters)
-        self._rl_observe_outcome(total_monsters)
+        if self._fight is None:
+            self._fight = Fight(t0=self._clock(), hp_prev=self._hp_now())
+        self._fight_tick(total_monsters)
         kite_scale = 1.0
         support_boost = False
         if self.learner is not None:
             from .rl_learner import build_combat_features, STANCE_PARAMS
-            cur_hp = (float(self.hp_pct_now())
-                      if callable(self.hp_pct_now) else 100.0)
-            if callable(self.mana_pct_now):
-                cur_mp = float(self.mana_pct_now())
-                if cur_mp < 0:
-                    cur_mp = 100.0
-            else:
-                cur_mp = float(mana) if mana is not None else 100.0
-            feats = build_combat_features(
-                hp_pct=cur_hp,
-                mp_pct=min(100.0, max(0.0, cur_mp)),
-                monster_count=total_monsters,
-                closest_dist_px=nearest.distance_px,
-                combat_kind=kind,
-            )
-            stance = self.learner.select_combat_stance(feats)
-            params = STANCE_PARAMS.get(stance, STANCE_PARAMS["balanced"])
+            f = self._fight
+            if f.stance is None:
+                cur_hp = self._hp_now()
+                if callable(self.mana_pct_now):
+                    cur_mp = float(self.mana_pct_now())
+                    if cur_mp < 0:
+                        cur_mp = 100.0
+                else:
+                    cur_mp = float(mana) if mana is not None else 100.0
+                f.features = build_combat_features(
+                    hp_pct=cur_hp,
+                    mp_pct=min(100.0, max(0.0, cur_mp)),
+                    monster_count=total_monsters,
+                    closest_dist_px=nearest.distance_px,
+                    combat_kind=kind,
+                )
+                f.stance = self.learner.start_fight(f.features)
+            params = STANCE_PARAMS.get(f.stance, STANCE_PARAMS["balanced"])
             kite_scale = params["kite_scale"]
             support_boost = params["support_boost"] > 0.5
-            self._rl_stance = stance
-            self._rl_features = feats
-            self._rl_prev_monsters = total_monsters
-            self._rl_prev_hp = cur_hp
+            self._rl_stance = f.stance
+            self._rl_features = f.features
 
         # 1. Kite if anything is inside the danger radius (except melee/nova),
-        #    capped at 2 consecutive kites so cornered threats still get hit.
+        #    capped at 2 consecutive kites with Teleport (1 when walking) so
+        #    low-level casters shoot back instead of kiting endlessly.
         kite_r = self.cfg.combat.danger_kite_radius_px * kite_scale
         if kind == "nova":
             kite_r *= 0.45
+        max_consec_kites = 2 if self._knows("teleport") else 1
         if (kind != "melee" and nearest.distance_px < kite_r
-                and self.engage.consecutive_kites < 2):
+                and self.engage.consecutive_kites < max_consec_kites):
             self._kite_from(nearest)
             return True
 

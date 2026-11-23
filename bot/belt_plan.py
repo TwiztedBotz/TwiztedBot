@@ -188,19 +188,44 @@ def town_drinks(view: BeltView, layout: BeltLayout, bag: Dict[str, int],
     Only bottom strays can be drunk: a stray above a right potion waits
     until the fight uses the one under it. A rejuv column's strays are
     drunk only when a rejuvenation potion in the bag can take the slot.
-    Healing and mana are cheap (minor potions 25-60 gold) and are only
-    drunk when there is gold to buy the right kind back."""
+    Healing and mana strays are drunk when the column already holds its own
+    kind above them, a replacement sits in the bag, or gold covers buying
+    a replacement."""
     out: List[int] = []
+    bag_rem: Dict[str, int] = dict(bag or {})
+    gold_rem = max(0, int(gold or 0))
+    prices = {"hp": 30, "mp": 60}
     for c in range(4):
         meant = layout.kinds[c]
-        if meant == "rv" and bag.get("rv", 0) == 0:
+        if meant in ("hp", "mp") and not view.cols[c]:
+            used = min(view.rows, bag_rem.get(meant, 0))
+            bag_rem[meant] = bag_rem.get(meant, 0) - used
+    for c in range(4):
+        meant = layout.kinds[c]
+        if meant == "rv":
+            if bag_rem.get("rv", 0) <= 0:
+                continue
+            for k in view.cols[c]:
+                if k == meant or k in ("x", "rv"):
+                    break
+                out.append(c)
             continue
-        if meant in ("hp", "mp") and gold < 200:
-            continue
+        strays: List[str] = []
         for k in view.cols[c]:
             if k == meant or k in ("x", "rv"):
                 break
-            out.append(c)
+            strays.append(k)
+        if not strays:
+            continue
+        rest = view.cols[c][len(strays):]
+        if any(k == meant for k in rest):
+            out.extend([c] * len(strays))
+        elif bag_rem.get(meant, 0) > 0:
+            bag_rem[meant] -= 1
+            out.extend([c] * len(strays))
+        elif gold_rem >= prices.get(meant, 60):
+            gold_rem -= prices.get(meant, 60)
+            out.extend([c] * len(strays))
     return out
 
 

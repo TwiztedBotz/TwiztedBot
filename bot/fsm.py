@@ -128,8 +128,24 @@ class BotEngine:
 
         from .rl_learner import AdaptiveBotLearner
         self.learner = AdaptiveBotLearner()
+        # Learning step 1: a proficiency scoreboard, and a ledger that
+        # credits time, XP and kills to the area they happened in.
+        from .diagnostics import learning_dir
+        from .run_ledger import RunLedger
+        from .scoreboard import Scoreboard
+        self.scoreboard = Scoreboard(learning_dir())
+        self.learner.scoreboard = self.scoreboard
+        self.ledger = RunLedger(
+            xp_fn=self._xp_now,
+            items_fn=lambda: int(getattr(getattr(self, "runner", None)
+                                         and self.runner.stats,
+                                         "items_picked", 0) or 0))
+        self.ledger.on_segment = self.scoreboard.segment
+        logger.info("Learning data: %s", learning_dir())
         self.combat = SorceressCombat(self.cfg, self.input, self.capture,
                                       self.targeting, learner=self.learner)
+        self.combat.on_fight_end = (
+            lambda s: self.ledger.add_kills(int(s.get("kills") or 0)))
         self.combat.hp_pct_now = lambda: float(
             getattr(self.state_data, "hp_pct", 100.0))
         self.combat.mana_pct_now = lambda: float(
@@ -222,6 +238,11 @@ class BotEngine:
             self.mem_nav = MemNavigator(self.cfg, reader, self.input,
                                         interrupted=self._should_stop)
             self.runner.mem_nav = self.mem_nav
+            # learning step 1: per-area ledger and real kills from memory
+            ledger = getattr(self, "ledger", None)
+            if ledger is not None:
+                self.mem_nav.on_area_change = ledger.enter
+            self.combat.kill_counter = self._dead_count
             # who to shoot first, line of sight, repositioning
             from .memory.d2r_tactics import Tactics
             from .memory.d2r_targets import D2RTargets as _D2T
@@ -1297,8 +1318,74 @@ class BotEngine:
         toggler = getattr(inp, "toggle_user_control", None)
         return bool(toggler()) if callable(toggler) else False
 
+    def _xp_now(self):
+        """The character's experience (stat 13) from memory, or None."""
+        reader = getattr(self, "d2r", None)
+        if reader is None:
+            return None
+        try:
+            p = reader.player()
+            return int(p.stats.get(13, 0) or 0) if p is not None else None
+        except Exception:
+            return None
+
+    def _dead_count(self, ids) -> int:
+        """How many of these monster unit ids are dead right now."""
+        reader = getattr(self, "d2r", None)
+        if reader is None or not ids:
+            return 0
+        from .memory.d2r import UNIT_MONSTER
+        dead = {u.id for u in reader.units((UNIT_MONSTER,), with_stats=False)
+                if u.id in ids and u.dead}
+        return len(dead)
+
+    def _credit_areas(self) -> None:
+        """End of a run: tell the area learner what each area really gave
+        (RunLedger segments) -- not the area the run ended in, and never
+        a made-up amount of experience."""
+        learner = getattr(self, "learner", None)
+        ledger = getattr(self, "ledger", None)
+        if learner is None or ledger is None:
+            return
+        sd = getattr(self, "state_data", None)
+        if bool(getattr(sd, "chickened", False)):
+            # close the area it happened in now, so the chicken countdown
+            # does not credit it a second time
+            ledger.mark_chicken(died=bool(getattr(sd, "dead", False)))
+            ledger.enter(None)
+        diff = str(getattr(self.cfg, "difficulty", "normal"))
+        from .run_ledger import RunLedger
+        for seg in RunLedger.by_area(ledger.take()):
+            try:
+                r = learner.record_area_outcome(
+                    seg.area, diff, elapsed_sec=seg.seconds,
+                    xp_gained=seg.xp, items_picked=seg.items,
+                    chickened=seg.chickened, kills=seg.kills)
+                logger.info("LEARN: %s %.0fs xp=%s kills=%d items=%d%s -> "
+                            "%+.2f", seg.area, seg.seconds,
+                            "?" if seg.xp is None else seg.xp, seg.kills,
+                            seg.items, " CHICKEN" if seg.chickened else "", r)
+            except Exception as exc:
+                logger.debug("area credit failed: %s", exc)
+
+    def _finish_learning_session(self) -> None:
+        """Close the open area and fight, log the scoreboard, save it."""
+        try:
+            if getattr(self, "combat", None) is not None:
+                self.combat.end_fight("left")
+            if getattr(self, "ledger", None) is not None:
+                self.ledger.enter(None)
+            sb = getattr(self, "scoreboard", None)
+            if sb is not None:
+                for line in sb.report():
+                    logger.info("SCOREBOARD: %s", line)
+                sb.finish()
+        except Exception as exc:
+            logger.debug("scoreboard finish failed: %s", exc)
+
     def stop(self) -> None:
         self.stop_ai_api()
+        self._finish_learning_session()
         if getattr(self, "learner", None) is not None:
             self.learner.save()
         self._stop_flag.set()
@@ -1567,7 +1654,7 @@ class BotEngine:
         "nihlathak": ("anya", "talk"),
     }
 
-    def _plan_objective(self):
+    def _plan_objective(self, _depth: int = 0):
         """Pick the next objective (planner.py) and point navigation at it."""
         nav = getattr(self, "mem_nav", None)
         if nav is None or getattr(self, "d2r", None) is None:
@@ -1576,7 +1663,8 @@ class BotEngine:
             from .planner import Progression, next_objective
             if getattr(self, "_progression", None) is None:
                 self._progression = Progression.load("progression.json")
-            self._progress()
+            if _depth == 0:
+                self._progress()
             p = self.d2r.player()
             level = int(p.stats.get(12, 1)) if p else self.cfg.character_level
             obj = next_objective(level, self._progression,
@@ -1606,23 +1694,34 @@ class BotEngine:
             if obj.kind == "quest" and obj.quest in SCRIPTS:
                 scripted = self._scripted_objective(obj, nav)
                 if scripted == "done":
-                    return self._plan_objective()
+                    if _depth < 5:
+                        return self._plan_objective(_depth + 1)
+                    logger.warning("planner recursion limit reached on %s "
+                                   "-- continuing", obj.quest)
                 return scripted
             # a quest boss seen dead: done
             if obj.kind in ("quest", "boss") and obj.quest \
                     and self._boss_check(obj):
-                return self._plan_objective()
-            # a quest whose area has been swept: done (quest flags are not
-            # read from memory yet -- the reward check confirms it later)
+                if _depth < 5:
+                    return self._plan_objective(_depth + 1)
+                logger.warning("planner recursion limit reached on %s "
+                               "-- continuing", obj.quest)
+            # a quest whose area has been swept: done (the reward check
+            # confirms it later; discard `obj.area` from cleared so an empty
+            # or un-updated quest log never loops back into this branch).
             if obj.kind in ("quest", "boss") and obj.area in nav.cleared \
                     and obj.quest:
                 if self._boss_missing(obj, nav):
                     return obj
+                nav.cleared.discard(obj.area)
                 logger.info("QUEST: %s -- %s cleared, going for the "
                             "reward", obj.quest, obj.area)
                 self._char_progress.mark_done(obj.quest)
                 self._char_progress.save(self._progress_path)
-                return self._plan_objective()
+                if _depth < 5:
+                    return self._plan_objective(_depth + 1)
+                logger.warning("planner recursion limit reached on %s "
+                               "-- continuing", obj.quest)
             self._same_act(obj, nav)
             if (obj.kind == "farm" and not getattr(self.cfg, "farm_area", 0)
                     and getattr(self, "learner", None) is not None
@@ -2442,6 +2541,7 @@ class BotEngine:
         cp = self._progress()
         cp.set_done(quest, done)
         cp.save(self._progress_path)
+        self.__dict__.setdefault("_manual_quests", {})[cp.key(quest)] = bool(done)
         logger.info("QUEST: %s marked %s on the Setup tab", quest_title(quest),
                     "done" if done else "NOT done")
         self._last_objective = None
@@ -2783,9 +2883,19 @@ class BotEngine:
             if char.level < 8 and not cp.is_done("blood_raven") and cp.merc:
                 cached = getattr(self, "_merc_cache", None)
                 st_m = cached[1] if cached else None
-                if st_m is None or not st_m.present:
+                if st_m is not None and not st_m.present:
                     cp.merc = {}
                     dirty = True
+            if not cp.merc and getattr(self, "d2r", None) is not None:
+                merc_fn = getattr(self.d2r, "merc", None)
+                if callable(merc_fn):
+                    try:
+                        u_merc = merc_fn()
+                    except Exception:
+                        u_merc = None
+                    if u_merc is not None and getattr(u_merc, "cls", 0):
+                        cp.merc = {"cls": int(u_merc.cls)}
+                        dirty = True
             if getattr(self, "_progression", None) is None:
                 self._progression = Progression.load("progression.json")
             here_act = None
@@ -2798,13 +2908,16 @@ class BotEngine:
                 pass
             keep_q = getattr(self.cfg, "quest_choice", None)
             log = self._mem_quest_log(diff)
-            if log is not None:
+            if log is not None and not log.empty():
                 # The game's own quest log: no guessing from skill points,
-                # level or who stands in town.
+                # level or who stands in town (while respecting manual Setup
+                # tab overrides).
                 from .memory.d2r_quests import QUEST_WORD
+                manual = getattr(self, "_manual_quests", None) or {}
+                known = {q for q in QUEST_WORD if cp.key(q) not in manual}
                 waiting = {q for q in QUEST_WORD if log.reward_waiting(q)}
-                if cp.apply_quest_log(log.done_quests(), waiting,
-                                      set(QUEST_WORD)):
+                if known and cp.apply_quest_log(log.done_quests(), waiting,
+                                                known):
                     dirty = True
             elif cp.sync_for_character(
                     self._progression, char.level,
@@ -2834,12 +2947,16 @@ class BotEngine:
         if qr is None:
             return None
         try:
-            return qr.quest_log(difficulty)
+            log = qr.quest_log(difficulty)
+            if log is None or log.empty():
+                return None
+            return log
         except Exception as exc:
             logger.debug("quest log read failed: %s", exc)
             return None
 
     def _wp_known(self):
+        saved = self._progress().known_waypoints()
         qr = self._mem_quests()
         if qr is not None:
             try:
@@ -2847,8 +2964,14 @@ class BotEngine:
             except Exception:
                 levels = None
             if levels is not None:
-                return levels
-        return self._progress().known_waypoints()
+                if len(levels) > 1 or saved is None:
+                    merged = set(levels) | (
+                        set(saved) if saved is not None else set())
+                    if len(levels) > 1 and merged != saved:
+                        self._wp_remember(merged)
+                    return merged
+                return saved
+        return saved
 
     def _wp_remember(self, levels) -> None:
         cp = self._progress()
@@ -2939,25 +3062,16 @@ class BotEngine:
         self.session.runs_started += 1
         start_idx = int(getattr(self, "_resume_step_index", 0) or 0)
         self._resume_step_index = 0
-        run_t0 = time.monotonic()
-        items_before = int(getattr(getattr(self, "stats", None),
-                                   "items_picked", 0) or 0)
-        exp_before = 0
-        reader = getattr(self, "d2r", None)
-        if reader is not None:
-            try:
-                p0 = reader.player()
-                if p0 is not None:
-                    exp_before = int(p0.stats.get(13, 0) or 0)
-            except Exception:
-                exp_before = 0
         run_nav = getattr(self, "mem_nav", None)
         try:
             # Same guard as pause()/resume(): a lost game handle or a
             # navigator without area() must not kill the route state.
+            # The ledger (learning) must have the starting area open.
             run_area = (run_nav.area() if run_nav is not None else 0) or 0
+            if run_area and getattr(self, "ledger", None) is not None:
+                self.ledger.enter(run_area)
         except Exception:
-            run_area = 0
+            pass
         finished = False
 
         if stage.farm_loop:
@@ -3008,34 +3122,7 @@ class BotEngine:
                 self.pause()
                 return
 
-        learner = getattr(self, "learner", None)
-        try:
-            final_area = ((run_nav.area() if run_nav is not None else 0)
-                          or run_area or 0)
-        except Exception:
-            final_area = run_area or 0
-        if learner is not None and final_area:
-            items_now = int(getattr(getattr(self, "stats", None),
-                                    "items_picked", 0) or 0)
-            chickened = bool(getattr(getattr(self, "state_data", None),
-                                     "chickened", False))
-            exp_after = 0
-            if reader is not None and exp_before > 0:
-                try:
-                    p1 = reader.player()
-                    if p1 is not None:
-                        exp_after = int(p1.stats.get(13, 0) or 0)
-                except Exception:
-                    exp_after = 0
-            real_xp = max(0, exp_after - exp_before) if exp_before > 0 else 0
-            learner.record_area_outcome(
-                int(final_area),
-                str(getattr(self.cfg, "difficulty", "normal")),
-                elapsed_sec=time.monotonic() - run_t0,
-                xp_gained=(real_xp if real_xp > 0 else (1000 if finished else 0)),
-                items_picked=max(0, items_now - items_before),
-                chickened=chickened,
-            )
+        self._credit_areas()
 
         if getattr(self, "state_data", None) is not None \
                 and self.state_data.chickened:
@@ -3089,8 +3176,15 @@ class BotEngine:
                 self.autodiagnose("death" if is_dead else "chicken")
                 if not is_dead:
                     self.session.deaths_avoided += 1
-                if getattr(self, "learner", None) is not None:
-                    self.learner.record_combat_outcome(-3.0, episode_done=True)
+                # the fight it happened in (if any) takes the penalty; the
+                # area and the scoreboard record it either way
+                if getattr(self, "combat", None) is not None:
+                    self.combat.end_fight("chicken")
+                if getattr(self, "ledger", None) is not None:
+                    self.ledger.mark_chicken(died=is_dead)
+                    self.ledger.enter(None)
+                if getattr(self, "scoreboard", None) is not None:
+                    self.scoreboard.chicken(died=is_dead)
             self._chicken_deadline = now + self.cfg.chicken_countdown_sec
             self._chicken_cancelled = False
             self._chicken_auto_game = bool(getattr(self.cfg, "auto_new_game", False))
@@ -3223,11 +3317,11 @@ class BotEngine:
             return None
 
     def _attempt_new_game(self) -> bool:
-        """Select the character and create a new game from the main menu.
+        """Click Play and select difficulty (if unlocked) to rejoin from character select.
 
         Uses the menu navigation layout (bot/menu_nav.py) which drives
-        screen templates captured in the Calibration tab. Returns True when
-        the game was created and the bot is in a game.
+        Play and difficulty selection. Returns True when the game was
+        created and the bot is in a game.
         """
         from .vision import TemplateStore
         from .menu_nav import (
@@ -3333,6 +3427,12 @@ class BotEngine:
         )
         _press_key = getattr(self.input, "press_key", None)
 
+        load_deadline = time.monotonic() + 5.0
+        while time.monotonic() < load_deadline and not _nav_should_stop():
+            if not is_loading_screen(_grab()):
+                break
+            time.sleep(0.25)
+
         ok = execute_navigation(
             steps=steps,
             find_template=_find,
@@ -3369,8 +3469,9 @@ class BotEngine:
                     if _in_game():
                         logger.info("CHICKEN: back in game after auto new game")
                         return True
-                    if not play_retried and _find(T_PLAY) is not None:
-                        px, py = int(round(960 * k)), int(round(970 * k))
+                    play_m = _find(T_PLAY) if not play_retried else None
+                    if play_m is not None:
+                        px, py = play_m.x, play_m.y
                         logger.info("CHICKEN: Play button still visible after "
                                     "%.1fs -- re-clicking Play (%d,%d)",
                                     elapsed, px, py)
