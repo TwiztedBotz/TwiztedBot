@@ -20,7 +20,7 @@ lands; "done when" is the check that closes a phase.
 | Quest executor (`fsm._quest_step`, `quests.py`) | Handles one pattern: go to area, click object, pick up item, talk to NPC. |
 | Act 1 | Close. Cain quest fully scripted. Bosses by area sweep. |
 | Act travel between towns | **Missing** in the memory path. Only the old template routes have it. |
-| Horadric Cube | **Missing.** Blocks the Horadric Staff and Khalim's Will. |
+| Horadric Cube | Phase 4 built 2026-11-23 (cube at the stash, staff + Will recipes, gems, runes, wield-use-restore); **not yet run live**. |
 | Level graph (`d2r_nav.py` WALK/WARP_LINKS) | Phase 2 filled the gaps (tombs, Act 3 dungeons, Act 5); three links to check live. |
 | Act 4 / 5 boss setup | **Missing:** Chaos Sanctuary seals, Baal's throne waves. |
 | NPC menus, panels, waypoint menu | Screen pixels; menu lines chosen by position, not by meaning. |
@@ -139,8 +139,8 @@ true tomb without visiting the others.
   may be stairs), Ancients' Way -> Arreat Summit (kept as a warp),
   Crystalline Passage -> Glacial Trail (warp), and the true tomb.
 - LEFT for Phase 4/5: Duriel's Lair entrance is an object, not an entrance
-  tile, so the router's warp step may not take it. `khalims_will_stage`
-  still goes straight to the orb after the heart (flail + cube missing).
+  tile, so the router's warp step may not take it. (`khalims_will_stage`
+  now has the flail and cube steps: Phase 4.)
 
 ---
 
@@ -195,6 +195,40 @@ has not been to the next act.
 Amulet → Horadric Staff in the cube, and the weapon swap round-trips with
 nothing left on the cursor.
 
+**Status 2026-11-23 (built, tests pass, not run live):**
+- **The cube is in the stash.** This D2R version shows a 3×4 cube section
+  and a Transmute button on the stash's Gems / Materials / Runes tabs, but
+  only while the cube is in the bag (user's screenshots). Measured at
+  1920×1080: grid x0 250, y0 456, 57 px cells; Transmute (335, 750).
+  Editable as `cube.grid` / `cube.transmute`.
+- `bot/cube_recipes.py` plans what to cube: Horadric Staff (msf + vip),
+  Khalim's Will (qey + qbr + qhr + qf1), 3 gems → next grade (top grade
+  and "keep N" are settings), 3 runes → next up to Thul (off by default:
+  low runes go into runewords). Only bag and cube items are used: gems in
+  the stacking tabs are not item units.
+- The cube may live in the stash (user: "The cube can in fact be
+  stashed"); it only has to be in the bag while cubing. A stashed cube is
+  Ctrl-clicked into the bag, used, and put back on its tab afterwards.
+- `bot/memory/d2r_cube.py` (`MemCube`) does it, checking every move from
+  memory: a stashed cube is borrowed as above, other cube
+  contents come out first, inputs are dropped on the cube icon (or a free
+  cube cell), Transmute, the result is put on a free bag cell. Cube items
+  read page 3 (stash = page 4 in the logs). Screenshots are saved on the
+  first use and on any failed click.
+- In town, `MemTown.cube_work` runs before the stash step, so gems are
+  cubed before they go into the stacking tab.
+- Quest stages: kind `"cube"` (a town errand, like a talk) for the staff
+  and the Will; the old "talk to Drognan" for the staff was wrong. The
+  council stage clears Travincal and picks up Khalim's Flail. The orb
+  stage has `wield="qf2"`: Shift-click the Will into hand, click the orb,
+  put the old weapon back (`wield` / `rewield`).
+- The Horadric Cube is its own Act 2 quest (`horadric_cube`, level 15),
+  done first in Act 2.
+- OPEN: live run of each recipe; whether a click on the cube icon in the
+  bag puts an item in while the stash is open (falls back to a cube
+  cell); taking gems out of the stacking tabs for cubing; the Orifice
+  (step 4) is Phase 5.
+
 **D2_Agent pickit (added 2026-11-22, ground loot only):**
 - `bot/pickit_d2agent.py` reads D2_Agent's Pickup.json and
   AdvancedItemSettings.json. `tools/import_d2agent_pickit.py` copies a
@@ -242,6 +276,32 @@ memory** (Phase 1), not a guess.
 
 **Done when:** each quest completes live from a save at its start, and the
 planner moves on because the game's own flag changed.
+
+**Status 2026-11-23 — the end of Act 2 (built, tests pass, not run live):**
+- **Palace:** `arcane_sanctuary` now talks to Drognan, then Jerhyn, before
+  the journal; both talks are skipped once the character is in the palace
+  (levels 50-54, 74).
+- **Orifice:** `horadric_staff` goes on after the cube: stage `orifice`,
+  object 152 in the true tomb, `insert="hst"`. While the true tomb is
+  unknown the stage targets Duriel's Lair, so the router searches the
+  tombs; `QuestFacts.true_tomb` then points it at the right one.
+  `d2r_cube.place_in_object` clicks the Orifice until its panel opens,
+  picks the staff up and tries a few points in the middle of the left
+  panel for its slot (not measured: a screenshot is saved when the panel
+  opens). Done when the staff is gone from the bag and cursor and is not
+  on the ground (if it fell, it is picked up again).
+- **Lair entrance:** `d2r_nav.OBJECT_ENTRANCES = {73: {100}}`:
+  `warp_step` walks to object 100 in the true tomb and enters it like a
+  portal; while it is not loaded, the normal tile search goes on.
+- **After Duriel:** Tyrael in the lair (`tyrael_lair`, monster class 251)
+  is talked to once, best effort; the quest is collected from Jerhyn
+  (`duriel` claim), which Meshif needs before he sails east.
+- Object classes 152 and 100 are the ones kolbot's Duriel script uses;
+  class 251 sits between the Summoner (250) and Asheara (252). All three
+  are marked TODO verify live.
+- NEXT in Phase 5: Hellforge (Soulstone from Cain, Hephasto, wield the
+  hammer: `wield` exists now), Anya (Malah's potion), the Chaos Sanctuary
+  seals, Baal's waves.
 
 ---
 

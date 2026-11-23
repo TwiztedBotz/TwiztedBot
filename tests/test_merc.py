@@ -23,11 +23,13 @@ def test_merc_life_from_its_unit():
     r = R()
     t = D2RTelemetry(r)
     assert read(t) == -1.0                       # no merc: screen fallback
-    r.u = Unit(0, 1, 271, 7, 1, stats={6: 120 << 8, 7: 200 << 8})
-    assert read(t) == 60.0
-    r.u = Unit(0, 1, 271, 7, 1, stats={6: 50 << 8})   # no max stat
-    # Against the highest MAX life seen (200, from the reading above) -- the
-    # merc's real maximum -- not the highest current life (120 -> 41.7%).
+    # current life is out of 128 (bot/merc.py LIFE_SCALE), max in points:
+    # 2026-11-23 a full Desert Guard with 225 life read 128 / 225 = 56.9%
+    r.u = Unit(0, 1, 271, 7, 1, stats={6: 128 << 8, 7: 225 << 8})
+    assert read(t) == 100.0
+    r.u = Unit(0, 1, 271, 7, 1, stats={6: 96 << 8, 7: 225 << 8})
+    assert read(t) == 75.0
+    r.u = Unit(0, 1, 271, 7, 1, stats={6: 32 << 8})    # no max stat
     assert read(t) == 25.0
     r.u = Unit(0, 1, 271, 7, 12, stats={})
     assert read(t) == 0.0                        # dead

@@ -67,6 +67,9 @@ NPCS = {
     "greiz": {"cls": 198, "sells": set()},
     "jerhyn": {"cls": 201, "sells": set()},
     "meshif": {"cls": 210, "sells": set()},
+    # Tyrael in Duriel's Lair (monstats tyrael1: between the Summoner, 250,
+    # and Asheara, 252 -- TODO verify live). Not a town NPC.
+    "tyrael_lair": {"cls": 251, "sells": set()},
     # Act 3 (Kurast Docks)
     "ormus": {"cls": 255, "sells": {"hp", "mp", "tsc", "isc", "tbk", "ibk"}},
     "hratli": {"cls": 253, "repair": True, "sells": {"belt"}},
@@ -2241,9 +2244,30 @@ class MemTown:
         if callable(ensure):
             ensure(int(960 * self.k), int(470 * self.k))
 
+    def cube_work(self, rep: TownReport) -> int:
+        """Transmute what bot/cube_recipes.py finds (Cube settings).
+        Returns how many recipes worked."""
+        from ..cube_recipes import CubeSettings, plan
+        inv = self.inv()
+        if inv is None:
+            return 0
+        s = CubeSettings.of(self.cfg)
+        if not plan(inv.items, s):
+            return 0
+        from .d2r_cube import MemCube, run_recipes
+        cube = getattr(self, "_cube", None)
+        if cube is None:
+            cube = self._cube = MemCube(self, self.cfg)
+        try:
+            return run_recipes(cube, s, rep)
+        except Exception as exc:
+            logger.error("TOWN: cube failed: %s", exc)
+            self._clear_cursor()
+            return 0
+
     def run(self) -> TownReport:
         """In town: sell loot first, identify/equip, restock within gold,
-        repair, merc (if affordable), shop, stash, drop."""
+        repair, merc (if affordable), shop, cube, stash, drop."""
         t0 = time.monotonic()
         self._shopped_this_trip = set()
         rep = TownReport()
@@ -2524,6 +2548,13 @@ class MemTown:
             self.shop(rep)
         except Exception as exc:
             logger.error("TOWN: shopping failed: %s", exc)
+
+        # 6. the Horadric Cube: gem upgrades (and a quest recipe that is
+        #    ready) before the stash puts gems into its stacking tab, where
+        #    they are no longer items the bot can pick up
+        if self.interrupted() or self._in_town() is False:
+            return rep
+        self.cube_work(rep)
 
         # 6. stash keepers
         if self.interrupted() or self._in_town() is False:

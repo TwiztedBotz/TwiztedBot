@@ -102,16 +102,42 @@ def _fp(v: Optional[int]) -> int:
     return v >> 8 if v > 5000 else v
 
 
+# The client keeps the merc's CURRENT life as a fraction out of 128 (the
+# server only sends it a percentage), while MAX life is real points:
+#   2026-11-15 17:36  level 7 Rogue, full health: life 128 / max 81
+#   2026-11-23 09:30  level 14 Desert Guard just resurrected: 128 / 195
+#   2026-11-23 later  full merc shown as 56.9% = 128 / 225
+# (user, 2026-11-23: "merc health is displaying low when it is actually
+# full"). Dividing one by the other read a full merc as half dead once its
+# max life passed 128.
+LIFE_SCALE = 128
+
+
+def life_pct(cur: Optional[int], mx: Optional[int] = None
+             ) -> Optional[float]:
+    """The merc's life in %, from its life stat (out of LIFE_SCALE) --
+    max life only when the life stat is above the scale (real points)."""
+    if cur is None:
+        return None
+    cur = _fp(cur)
+    if cur <= 0:
+        return 0.0
+    if cur <= LIFE_SCALE:
+        return round(100.0 * cur / LIFE_SCALE, 1)
+    mx = _fp(mx)
+    return round(min(100.0, 100.0 * cur / mx), 1) if mx else 100.0
+
+
 def status_from(unit, items: Iterable) -> MercStatus:
     """MercStatus from the merc Unit (stats read) and its items."""
     if unit is None:
         return MercStatus()
     st = unit.stats or {}
     life, mx = _fp(st.get(S_LIFE)), _fp(st.get(S_MAXLIFE))
-    if mx and life > mx:
-        # 17:36 live: a level 7 Rogue read life 128 / max 81 at full
-        # health (the panel showed 72/72 at level 6): show it as full
-        life = mx
+    pct = life_pct(st.get(S_LIFE), st.get(S_MAXLIFE))
+    if mx and pct is not None:
+        # life in points of the real max (see LIFE_SCALE)
+        life = int(round(mx * pct / 100.0))
     from .valuables import display_name
     gear = {}
     for it in items:

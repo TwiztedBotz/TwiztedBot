@@ -10,6 +10,14 @@ kept in progress_<name>.json) -- and returns the stage to work on. The FSM
                  `portal` object that appears afterwards is taken to
                  `portal_to`
   kind "talk"    go to town and talk to `npc`
+  kind "cube"    in town: transmute `recipe` (bot/cube_recipes.py) in the
+                 Horadric Cube; `item` is what it makes
+  `wield`        an object stage that needs this item in hand (Khalim's
+                 Will on the Compelling Orb): it is wielded first and the
+                 old weapon put back after
+  `insert`       an object stage that takes an item (the Horadric Staff
+                 into the Orifice): the object's panel is opened and the
+                 item put in its slot
 
 The game keeps its own quest flags too, but the copy found in PlayerData
 (+0x40/+0x48/+0x50, three 96-byte bit buffers) was all zeros on both player
@@ -63,6 +71,10 @@ class Stage:
     seek: str = ""                  # "center": head for the level's middle
                                     # until the object is in memory
     note: str = ""
+    recipe: str = ""                # kind "cube": cube_recipes Recipe.name
+    wield: str = ""                 # item code to hold for the object
+    insert: str = ""                # item code to put into the object
+                                    # (the staff into the Orifice)
 
 
 @dataclass
@@ -70,6 +82,9 @@ class QuestFacts:
     area: Optional[int]
     codes: Set[str] = field(default_factory=set)   # item codes carried
     steps: Set[str] = field(default_factory=set)   # steps done (saved)
+    # Tal Rasha's tomb that leads to Duriel this game (d2r_nav.true_tomb),
+    # None until memory has shown it
+    true_tomb: Optional[int] = None
 
 
 def cain_stage(f: QuestFacts) -> Optional[Stage]:
@@ -127,11 +142,19 @@ def tools_stage(f: QuestFacts) -> Optional[Stage]:
 TOWN_ACT2 = 40
 HALLS_OF_DEAD_3, CLAW_VIPER_2, MAGGOT_LAIR_3 = 60, 61, 64
 ARCANE_SANCTUARY, CANYON_MAGI = 74, 46
+# Harem 1-2, Palace Cellar 1-3, Arcane Sanctuary
+PALACE_LEVELS = frozenset({50, 51, 52, 53, 54, 74})
 
 OBJ_CUBE_CHEST = 354
 OBJ_STAFF_CHEST = 356
 OBJ_SUN_ALTAR = 149
 OBJ_JOURNAL = 357
+# Tal Rasha's tomb: the Orifice the staff goes into, and the way into
+# Duriel's Lair it opens (objects.txt 152 and 100; the classes kolbot's
+# Duriel script uses -- TODO verify live)
+OBJ_ORIFICE = 152
+OBJ_LAIR_ENTRANCE = 100
+DURIELS_LAIR = 73
 
 ITEM_CUBE = "box"
 ITEM_STAFF_OF_KINGS = "msf"
@@ -139,30 +162,67 @@ ITEM_VIPER_AMULET = "vip"
 ITEM_HORADRIC_STAFF = "hst"
 
 
-def horadric_staff_stage(f: QuestFacts) -> Optional[Stage]:
-    """Act 2: Horadric Cube + Staff of Kings + Viper Amulet -> Drognan."""
-    if "reward" in f.steps or ITEM_HORADRIC_STAFF in f.codes:
+def _cube_stage() -> Stage:
+    return Stage("cube", HALLS_OF_DEAD_3, "object", (OBJ_CUBE_CHEST,),
+                 loot=True, item=ITEM_CUBE,
+                 note="the Horadric Cube in Halls of the Dead 3")
+
+
+def horadric_cube_stage(f: QuestFacts) -> Optional[Stage]:
+    """Act 2: the Horadric Cube, as soon as the character is in Act 2.
+    User, 2026-11-23: "we didnt capture the cube quest in the halls of the
+    dead for normal difficulty" -- it was only a step of the Horadric
+    Staff (level 20), so the bot farmed past a level-13 area without it.
+    Khalim's Will (Act 3) needs the cube too. Items carry over between
+    difficulties, so a character that has it is done at once."""
+    if "cube" in f.steps or f.codes & {ITEM_CUBE, ITEM_HORADRIC_STAFF}:
         return None
-    if ITEM_STAFF_OF_KINGS in f.codes and ITEM_VIPER_AMULET in f.codes:
-        return Stage("reward", TOWN_ACT2, "talk", npc="drognan",
-                     note="talk to Drognan with Staff & Amulet")
+    return _cube_stage()
+
+
+def horadric_staff_stage(f: QuestFacts) -> Optional[Stage]:
+    """Act 2: Staff of Kings + Viper Amulet, transmuted in the Horadric
+    Cube -> the Horadric Staff. (The old script talked to Drognan for it:
+    the staff is made in the cube, Drognan only points to the palace.)
+    Then the staff goes into the Orifice in the true tomb, which opens the
+    way into Duriel's Lair."""
+    if "reward" in f.steps or "orifice" in f.steps:
+        return None
+    if ITEM_HORADRIC_STAFF in f.codes:
+        # while the true tomb is unknown, head for the lair: the router
+        # searches the tombs one at a time and memory names the true one
+        return Stage("orifice", f.true_tomb or DURIELS_LAIR, "object",
+                     (OBJ_ORIFICE,), insert=ITEM_HORADRIC_STAFF,
+                     note="the Horadric Staff into the Orifice in the "
+                          "true tomb")
     if ITEM_CUBE not in f.codes and "cube" not in f.steps:
-        return Stage("cube", HALLS_OF_DEAD_3, "object", (OBJ_CUBE_CHEST,),
-                     loot=True, item=ITEM_CUBE,
-                     note="the Horadric Cube in Halls of the Dead 3")
+        return _cube_stage()     # normally done earlier: horadric_cube
     if ITEM_STAFF_OF_KINGS not in f.codes:
         return Stage("staff", MAGGOT_LAIR_3, "object", (OBJ_STAFF_CHEST,),
                      loot=True, item=ITEM_STAFF_OF_KINGS,
                      note="the Staff of Kings in Maggot Lair 3")
-    return Stage("amulet", CLAW_VIPER_2, "object", (OBJ_SUN_ALTAR,),
-                 loot=True, item=ITEM_VIPER_AMULET, seek="center",
-                 note="the Viper Amulet in Claw Viper Temple 2")
+    if ITEM_VIPER_AMULET not in f.codes:
+        return Stage("amulet", CLAW_VIPER_2, "object", (OBJ_SUN_ALTAR,),
+                     loot=True, item=ITEM_VIPER_AMULET, seek="center",
+                     note="the Viper Amulet in Claw Viper Temple 2")
+    return Stage("combine", TOWN_ACT2, "cube", item=ITEM_HORADRIC_STAFF,
+                 recipe="Horadric Staff",
+                 note="Staff of Kings + Viper Amulet in the cube")
 
 
 def arcane_sanctuary_stage(f: QuestFacts) -> Optional[Stage]:
-    """Act 2: find Horazon's Journal in Arcane Sanctuary and take the portal."""
+    """Act 2: Drognan, then Jerhyn (the palace guards step aside), then
+    Horazon's Journal in the Arcane Sanctuary and its portal to the Canyon.
+    The two talks are skipped once the character is inside the palace."""
     if "reward" in f.steps or f.area == CANYON_MAGI:
         return None
+    inside = f.area in PALACE_LEVELS
+    if not inside and "drognan" not in f.steps:
+        return Stage("drognan", TOWN_ACT2, "talk", npc="drognan",
+                     note="Drognan points to the palace")
+    if not inside and "jerhyn" not in f.steps:
+        return Stage("jerhyn", TOWN_ACT2, "talk", npc="jerhyn",
+                     note="Jerhyn opens the palace")
     return Stage("journal", ARCANE_SANCTUARY, "object", (OBJ_JOURNAL,),
                  portal=OBJ_RED_PORTAL, portal_to=CANYON_MAGI,
                  note="Horazon's Journal in the Arcane Sanctuary")
@@ -217,8 +277,15 @@ def lam_esen_stage(f: QuestFacts) -> Optional[Stage]:
 
 
 def khalims_will_stage(f: QuestFacts) -> Optional[Stage]:
-    if "reward" in f.steps or ITEM_KHALIM_WILL in f.codes:
+    """Act 3: eye, brain, heart and flail, transmuted into Khalim's Will,
+    wielded to smash the Compelling Orb (then the old weapon goes back).
+    The game's quest log (word 18) says when it is really done."""
+    if "reward" in f.steps or "orb" in f.steps:
         return None
+    if ITEM_KHALIM_WILL in f.codes:
+        return Stage("orb", TRAVINCAL, "object", (OBJ_COMPELLING_ORB,),
+                     seek="center", wield=ITEM_KHALIM_WILL,
+                     note="smash the Compelling Orb with Khalim's Will")
     if ITEM_KHALIM_EYE not in f.codes:
         return Stage("eye", SPIDER_CAVERN, "object", (OBJ_KHALIM_EYE_CHEST,),
                      loot=True, item=ITEM_KHALIM_EYE,
@@ -232,15 +299,30 @@ def khalims_will_stage(f: QuestFacts) -> Optional[Stage]:
         return Stage("heart", SEWERS_A3_2, "object", (OBJ_KHALIM_HEART_CHEST,),
                      loot=True, item=ITEM_KHALIM_HEART,
                      note="Khalim's Heart in Kurast Sewers 2")
-    return Stage("orb", TRAVINCAL, "object", (OBJ_COMPELLING_ORB,),
-                 seek="center", note="the Compelling Orb in Travincal")
+    if ITEM_KHALIM_FLAIL not in f.codes:
+        return _flail_stage()
+    if ITEM_CUBE not in f.codes:
+        return _cube_stage()     # back to Act 2: the Will is made in it
+    return Stage("will", TOWN_ACT3, "cube", item=ITEM_KHALIM_WILL,
+                 recipe="Khalim's Will",
+                 note="eye + brain + heart + flail in the cube")
+
+
+def _flail_stage() -> Stage:
+    # no object: the level is cleared (the High Council) and the flail
+    # they drop is picked up (_quest_pick looks for `item` on the ground)
+    return Stage("flail", TRAVINCAL, "object", (), loot=True,
+                 item=ITEM_KHALIM_FLAIL, seek="center",
+                 note="kill the High Council in Travincal for Khalim's Flail")
 
 
 def blackened_temple_stage(f: QuestFacts) -> Optional[Stage]:
-    if "reward" in f.steps:
+    """Act 3: kill the High Council in Travincal. Their flail is the last
+    part of Khalim's Will, so the quest is over here once it is carried
+    (the game's quest log, word 21, also marks it)."""
+    if "reward" in f.steps or f.codes & {ITEM_KHALIM_FLAIL, ITEM_KHALIM_WILL}:
         return None
-    return Stage("orb", TRAVINCAL, "object", (OBJ_COMPELLING_ORB,),
-                 seek="center", note="the Council & Compelling Orb in Travincal")
+    return _flail_stage()
 
 
 def hellforge_stage(f: QuestFacts) -> Optional[Stage]:
@@ -270,6 +352,7 @@ def ancients_stage(f: QuestFacts) -> Optional[Stage]:
 SCRIPTS: Dict[str, Callable[[QuestFacts], Optional[Stage]]] = {
     "cain": cain_stage,
     "tools_of_the_trade": tools_stage,
+    "horadric_cube": horadric_cube_stage,
     "horadric_staff": horadric_staff_stage,
     "arcane_sanctuary": arcane_sanctuary_stage,
     "gidbinn": gidbinn_stage,

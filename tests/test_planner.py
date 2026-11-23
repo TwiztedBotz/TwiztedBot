@@ -53,6 +53,10 @@ check("level 13: not yet Andariel, level in Catacombs 3", o.kind == "farm"
 
 cp.mark_done("andariel")
 o = next_objective(18, prog, cp)
+check("Act 2 unlocked: the Horadric Cube first", o.quest == "horadric_cube",
+      o.describe())
+cp.mark_claimed("horadric_cube")
+o = next_objective(18, prog, cp)
 check("Act 2 unlocked, level 18: Radament", o.quest == "radament",
       o.describe())
 

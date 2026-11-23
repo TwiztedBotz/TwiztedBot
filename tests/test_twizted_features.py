@@ -508,7 +508,8 @@ def test_act2_quests_enabled_and_scripted():
           (s1 and s1.name == "cube" and s1.area == 60
            and s2 and s2.name == "staff" and s2.area == 64
            and s3 and s3.name == "amulet" and s3.area == 61
-           and s4 and s4.kind == "talk" and s4.npc == "drognan"
+           # the staff is made in the cube, not by talking to Drognan
+           and s4 and s4.kind == "cube" and s4.item == "hst"
            and s5 and s5.name == "journal" and s5.portal_to == 46),
           (s1, s2, s3, s4, s5))
 

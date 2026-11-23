@@ -1200,6 +1200,23 @@ class BotGUI(tk.Tk):
                        "Leave empty for the bot's own rules. Save settings "
                        "to apply.").pack(anchor="w")
         self._entry(d2a, "pickit.d2agent_profile", "Profile", width=24)
+        cube = ttk.LabelFrame(tab, text="HORADRIC CUBE")
+        cube.pack(fill="x", pady=(0, PAD))
+        ttk.Label(cube, wraplength=1100, justify="left",
+                  style="PageMuted.TLabel",
+                  text="Cubed at the stash (Gems tab cube section), in town "
+                       "before stashing. A stashed cube is taken into the "
+                       "bag for it and put back after. "
+                       "Quest recipes: Horadric Staff, Khalim's Will. Gems: "
+                       "3 -> next grade, up to the top grade (chipped, "
+                       "flawed, normal, flawless, perfect). Runes: 3 -> "
+                       "next, up to rune number 2-10 (Eld..Thul); 0 = "
+                       "never. Save settings to apply.").pack(anchor="w")
+        self._entry(cube, "cube.quest_recipes", "Quest recipes", width=8)
+        self._entry(cube, "cube.upgrade_gems", "Upgrade gems", width=8)
+        self._entry(cube, "cube.gem_top_grade", "Top gem grade", width=12)
+        self._entry(cube, "cube.gem_keep", "Keep of each gem", width=8)
+        self._entry(cube, "cube.rune_top", "Top rune number", width=8)
         ttk.Label(tab, wraplength=1100, justify="left", style="PageMuted.TLabel",
                   text="Screen-reading pickit (used when memory reading is "
                        "off). One rule per line; fields are [quality] "

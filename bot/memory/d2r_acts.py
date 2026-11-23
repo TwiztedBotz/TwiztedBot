@@ -125,15 +125,75 @@ class ActTravel:
             res = self._portal_step(t, dest)
             if res is not None:
                 return res
-            if res is None and self.nav.area() != dest:
+            if self.nav.area() == t.at:
                 return None              # not loaded yet: keep exploring
-        if not self.town.wait_until(lambda: self.nav.area() == dest,
-                                    15.0, 0.25):
+        if not self.arrive(dest):
             return NavResult("blocked", detail=f"did not arrive in "
                                                f"{level_name(dest)}")
         logger.info("ACT: arrived in %s (act %d)", level_name(dest), a + 1)
         self.activate_town_waypoint(dest)
         return NavResult("moved", True, detail=f"act {a + 1}")
+
+    # ---- the act cinematic ----------------------------------------------
+    # Leaving an act plays a cinematic that is skipped by HOLDING a key, not
+    # tapping it. Space first: in game it only closes panels, so holding it
+    # when no cinematic plays (or over a loaded town) is harmless. Esc only
+    # after two Space holds did not get us there; if that opened the ESC
+    # menu, it is closed again on arrival.
+    SKIP_KEYS = ("space", "space", "esc")
+    SKIP_START = 1.5         # seconds before the first hold
+    SKIP_HOLD = 3.0          # seconds the key is held each time
+    ARRIVE_SEC = 300.0       # an unskipped cinematic runs a few minutes
+
+    def _hold(self, key: str) -> None:
+        inp = self.town.input
+        inp.hold_key(key)
+        try:
+            getattr(self.town, "sleep", time.sleep)(self.SKIP_HOLD)
+        finally:
+            inp.release_key(key)
+
+    def arrive(self, dest: int) -> bool:
+        """Wait for `dest` (the new act's town), holding a key to skip the
+        act cinematic. One hold always happens, since the town can read as
+        loaded while the cinematic still plays over it."""
+        arrived = lambda: self.nav.area() == dest     # noqa: E731
+        if getattr(self.town, "input", None) is None:
+            return self.town.wait_until(arrived, 15.0, 0.25)
+        interrupted = getattr(self.town, "interrupted", lambda: False)
+        tries = int(self.ARRIVE_SEC / (self.SKIP_HOLD + 3.0)) + 1
+        used_esc = False
+        # let the cinematic start: a key already down when it begins may
+        # not count as a press
+        getattr(self.town, "sleep", time.sleep)(self.SKIP_START)
+        for i in range(tries):
+            if interrupted():
+                return False
+            # space, space, esc, then space and esc in turn
+            key = (self.SKIP_KEYS[i] if i < len(self.SKIP_KEYS)
+                   else ("space", "esc")[i % 2])
+            if i == 0:
+                logger.info("ACT: holding %s to skip the act cinematic", key)
+            elif key == "esc" and not used_esc:
+                logger.info("ACT: still not in %s -- holding esc",
+                            level_name(dest))
+            used_esc |= key == "esc"
+            self._hold(key)
+            if self.town.wait_until(arrived, 3.0, 0.25):
+                break
+        else:
+            return False
+        if used_esc:
+            self._close_esc_menu()
+        return True
+
+    def _close_esc_menu(self) -> None:
+        try:
+            if self.town.panels().get("esc_menu"):
+                logger.info("ACT: closing the ESC menu the skip opened")
+                self.town.input.press_key("esc")
+        except Exception:
+            pass
 
     PORTAL_REACH = 12.0
 
@@ -161,7 +221,9 @@ class ActTravel:
         if p is not None and ((o.x - p.x) ** 2 + (o.y - p.y) ** 2) \
                 > self.PORTAL_REACH ** 2:
             return self.nav.move_toward((o.x, o.y), why="to the act portal")
-        if self.objects.enter(o, lambda: self.nav.area() == dest):
+        # left Durance of Hate 3: the act cinematic may hide the new town
+        # for a while (area unreadable), so arrive() waits for it
+        if self.objects.enter(o, lambda: self.nav.area() != t.at):
             return None
         return NavResult("blocked", detail="the act portal did not take us")
 

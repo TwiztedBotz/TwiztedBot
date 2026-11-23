@@ -30,7 +30,8 @@ different and act 5 has some prerequisites like 1-3." The order and the
 prerequisites (Quest.requires) follow the usual way through the game:
   Act 1  Den of Evil, Sisters' Burial Grounds (Blood Raven), The Search for
          Cain, The Forgotten Tower (Countess), Tools of the Trade, Andariel.
-  Act 2  Radament, the Horadric Staff (cube, scroll, shaft, and the amulet
+  Act 2  The Horadric Cube (Halls of the Dead 3, first: it is
+         needed for the staff and Khalim's Will), Radament, the Horadric Staff (cube, scroll, shaft, and the amulet
          from the Tainted Sun quest), the Arcane Sanctuary and the Summoner
          -- all needed to open Tal Rasha's tomb -- then Duriel.
   Act 3  Golden Bird (a drop), Blade of the Old Religion (Gidbinn), Lam
@@ -182,6 +183,13 @@ DEFAULT_QUESTS = [
     Quest("andariel", 1, 37, {"normal": 15, "nightmare": 50, "hell": 75},
           "Act 2", boss=True),
     # ---- Act 2 ------------------------------------------------------
+    # The cube first: Halls of the Dead are level 12-13 monsters, and the
+    # Horadric Staff and Khalim's Will are both made in it. Not main: a
+    # character found past Act 2 is not assumed to have it -- the script
+    # sees whether it is carried or stashed.
+    Quest("horadric_cube", 2, 60, {"normal": 15, "nightmare": 47,
+                                   "hell": 80},
+          "the Horadric Cube (staff, Khalim's Will, recipes)"),
     Quest("radament", 2, 49, {"normal": 18, "nightmare": 48, "hell": 91},
           "1 skill point (book)"),
     Quest("tainted_sun", 2, 61, {"normal": 19, "nightmare": 50, "hell": 80},
@@ -189,7 +197,7 @@ DEFAULT_QUESTS = [
     Quest("horadric_staff", 2, 64, {"normal": 20, "nightmare": 51,
                                     "hell": 80},
           "Horadric Staff: opens Tal Rasha's tomb", main=True,
-          requires=["tainted_sun"]),
+          requires=["horadric_cube", "tainted_sun"]),
     Quest("arcane_sanctuary", 2, 74, {"normal": 21, "nightmare": 52,
                                       "hell": 80},
           "way to the Summoner", main=True,
@@ -197,8 +205,10 @@ DEFAULT_QUESTS = [
     Quest("summoner", 2, 74, {"normal": 21, "nightmare": 52, "hell": 80},
           "way to Tal Rasha's tomb", main=True,
           requires=["arcane_sanctuary"]),
+    # after Duriel, Jerhyn: Meshif only sails east once he has been told
     Quest("duriel", 2, 73, {"normal": 22, "nightmare": 54, "hell": 78},
-          "Act 3", boss=True, requires=["horadric_staff", "summoner"]),
+          "Act 3", boss=True, npc="jerhyn", claim="talk",
+          requires=["horadric_staff", "summoner"]),
     # ---- Act 3 ------------------------------------------------------
     Quest("golden_bird", 3, 76, {"normal": 23, "nightmare": 55, "hell": 91},
           "potion of life (+20 life)", npc="cain", claim="talk"),
@@ -252,6 +262,7 @@ QUEST_TITLES = {
     "countess": "The Forgotten Tower (Countess)",
     "tools_of_the_trade": "Tools of the Trade",
     "andariel": "Sisters to the Slaughter (Andariel)",
+    "horadric_cube": "The Horadric Cube (Halls of the Dead)",
     "radament": "Radament's Lair",
     "tainted_sun": "The Tainted Sun",
     "horadric_staff": "The Horadric Staff",

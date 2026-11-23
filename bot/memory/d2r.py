@@ -1117,17 +1117,10 @@ class D2RTelemetry:
             if u.dead or (cur is not None and cur <= 0):
                 val = 0.0
             elif cur is not None:
-                seen = getattr(self, "_merc_max", {})
-                if mx and mx > 0:
-                    seen[u.id] = max(seen.get(u.id, 0), mx, cur)
-                    self._merc_max = seen
-                    val = round(min(100.0, 100.0 * cur / mx), 1)
-                else:
-                    top = 128 if 0 < cur <= 128 else max(
-                        seen.get(u.id, 0), cur)
-                    seen[u.id] = max(seen.get(u.id, 0), cur)
-                    self._merc_max = seen
-                    val = round(min(100.0, 100.0 * cur / top), 1) if top else -1.0
+                # current life is out of 128, not points (merc.LIFE_SCALE)
+                from ..merc import life_pct
+                pct = life_pct(cur, mx)
+                val = pct if pct is not None else -1.0
         self._merc_val = val
         return val
 

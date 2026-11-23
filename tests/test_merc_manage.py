@@ -63,11 +63,14 @@ def test_upgrades_pick_the_best_per_slot():
 
 
 def test_status_from_unit():
+    # life is out of 128 in memory (bot/merc.py LIFE_SCALE): a full level 6
+    # Rogue with 72 life reads 128 / 72, shown as 72/72
     unit = SimpleNamespace(cls=271, dead=False, stats={
-        6: 72, 7: 72, 12: 6, 0: 38, 2: 51, 31: 51, 39: 6, 41: 6, 43: 6,
+        6: 128, 7: 72, 12: 6, 0: 38, 2: 51, 31: 51, 39: 6, 41: 6, 43: 6,
         45: 6})
     st = M.status_from(unit, [item("lbw", 7, mode=1, body=4)])
     assert st.kind == "Rogue" and st.level == 6 and st.life_pct == 100
+    assert (st.life, st.maxlife) == (72, 72)
     assert st.resists == (6, 6, 6, 6)
     assert "right_hand" in st.gear
     assert "Rogue level 6" in st.summary()

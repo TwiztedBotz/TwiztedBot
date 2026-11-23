@@ -340,6 +340,29 @@ class TownConfig:
 
 
 @dataclass
+class CubeConfig:
+    """The Horadric Cube (bot/cube_recipes.py, bot/memory/d2r_cube.py)."""
+    # Horadric Staff and Khalim's Will: the campaign needs both
+    quest_recipes: bool = True
+    # 3 gems -> 1 of the next grade, in town before the stash trip
+    upgrade_gems: bool = True
+    gem_top_grade: str = "perfect"   # chipped/flawed/normal/flawless/perfect
+    gem_keep: int = 0                # leave this many of each gem alone
+    gem_kinds: List[str] = field(default_factory=lambda: [
+        "amethyst", "topaz", "sapphire", "emerald", "ruby", "diamond",
+        "skull"])
+    # 3 runes -> the next, up to this rune number (2..10 = Eld..Thul);
+    # 0 = never. Off by default: low runes go into runewords.
+    rune_top: int = 0
+    # The cube section of the stash's Gems/Materials/Runes tabs at
+    # 1920x1080 (scaled for other sizes), measured on the user's
+    # screenshots 2026-11-23: x0, y0, cell w, cell h; Transmute button
+    grid: List[float] = field(default_factory=lambda: [250.0, 456.0,
+                                                       57.0, 57.0])
+    transmute: List[float] = field(default_factory=lambda: [335.0, 750.0])
+
+
+@dataclass
 class PickitConfig:
     # A D2_Agent pickit imported with tools/import_d2agent_pickit.py (a name
     # under pickit/d2agent/, e.g. "STRICT"). Empty: the bot's own rules.
@@ -514,6 +537,7 @@ class BotConfig:
     pickit: PickitConfig = field(default_factory=PickitConfig)
     yolo: YoloConfig = field(default_factory=YoloConfig)
     town: TownConfig = field(default_factory=TownConfig)
+    cube: CubeConfig = field(default_factory=CubeConfig)
 
     # ---- Runtime options ----
     dry_run: bool = True   # log intended actions, send NO input.  Default ON.
@@ -682,7 +706,7 @@ _DATACLASS_REGISTRY = {
     "BeltConfig": BeltConfig, "SurvivalConfig": SurvivalConfig,
     "CombatConfig": CombatConfig, "NavConfig": NavConfig,
     "PickitConfig": PickitConfig, "YoloConfig": YoloConfig,
-    "TownConfig": TownConfig,
+    "TownConfig": TownConfig, "CubeConfig": CubeConfig,
 }
 
 

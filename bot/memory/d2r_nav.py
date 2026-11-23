@@ -131,6 +131,12 @@ WALK_EXTRA = {32: [33], 33: [32]}          # Inner Cloister -> Cathedral
 # the Cairn Stones open after Cain's scroll, Anya's portal after Anya.
 PORTAL_LINKS = {4: [38], 38: [4], 109: [121], 121: [109]}
 
+# Warps whose way in is an object, not an entrance tile: target level ->
+# object classes. Duriel's Lair opens in the true tomb once the Horadric
+# Staff is in the Orifice (object 100, the class kolbot's Duriel script
+# takes -- TODO verify live). warp_step clicks it like a portal.
+OBJECT_ENTRANCES = {73: frozenset({100})}
+
 # Links whose way back is not the same way: the Summoner's portal only goes
 # to the Canyon; the true tomb -> Duriel's Lair link is added per game.
 ONE_WAY = {(74, 46)}
@@ -510,6 +516,8 @@ class MemNavigator:
         self.waypoint_hook: Optional[Callable] = None
         # d2r_acts.ActTravel: first trip into a new act (Warriv, Meshif ...)
         self.act_travel = None
+        # d2r_objects.MemObjects (find, enter): entrances that are objects
+        self.objects = None
         self.wp_known: Optional[Callable[[], Optional[set]]] = None
         self.on_waypoint_active: Optional[Callable[[int], None]] = None
         # (new area) -> None on every area change (bot/run_ledger.py)
@@ -1145,6 +1153,34 @@ class MemNavigator:
     WARP_CLICK_RANGE = 6.0
     WARP_LIFTS = (45, 20, 70, 0, 95, -15)
 
+    OBJECT_ENTRANCE_REACH = 10.0
+
+    def _object_entrance(self, target: int, p) -> Optional[NavResult]:
+        """An entrance that is an object (OBJECT_ENTRANCES): walk to it and
+        click it. None when there is none, or it is not loaded yet (the
+        tile search then sweeps the level, which loads it)."""
+        classes = OBJECT_ENTRANCES.get(target)
+        objs = getattr(self, "objects", None)
+        if not classes or objs is None:
+            return None
+        try:
+            found = objs.find(classes)
+        except Exception as exc:
+            logger.debug("object entrance scan failed: %s", exc)
+            return None
+        if not found:
+            return None
+        o = min(found, key=lambda o: math.hypot(o.x - p.x, o.y - p.y))
+        if math.hypot(o.x - p.x, o.y - p.y) > self.OBJECT_ENTRANCE_REACH:
+            return self.move_toward((o.x, o.y), why=f"to the "
+                                    f"{level_name(target)} entrance")
+        logger.info("WARP: taking the %s entrance (object %d)",
+                    level_name(target), o.cls)
+        if objs.enter(o, lambda: self.area() == target):
+            return NavResult("arrived", True, detail=level_name(target))
+        return NavResult("blocked", False, detail=f"the {level_name(target)}"
+                         " entrance did not take us")
+
     def warp_step(self, target: int) -> NavResult:
         """Go into a cave/dungeon/tower/stairs: find the entrance tile,
         walk to it, click it. The area change is seen by area() (and the
@@ -1155,6 +1191,9 @@ class MemNavigator:
         p = self.r.player()
         if p is None or here is None:
             return NavResult("no_map", detail="no player")
+        res = self._object_entrance(target, p)
+        if res is not None:
+            return res
         rooms = self.warp_rooms(target)
 
         def near_rooms(t) -> bool:

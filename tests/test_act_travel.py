@@ -140,3 +140,84 @@ def test_durance_portal_far_then_near():
     res = t.step(102, 105)
     assert objs.entered and nav.area() == 103 and res.status == "moved"
     assert 103 in town.known
+
+
+# ---- the act cinematic: skipped by holding a key --------------------------
+
+class Keys:
+    def __init__(self, town, arrive_after, dest):
+        self.town, self.left, self.dest = town, arrive_after, dest
+        self.held, self.down, self.taps = [], set(), []
+
+    def hold_key(self, key):
+        self.held.append(key)
+        self.down.add(key)
+
+    def release_key(self, key):
+        assert key in self.down               # every hold is released
+        self.down.discard(key)
+        self.left -= 1
+        if self.left <= 0:                    # the cinematic is skipped
+            self.town.nav._area = self.dest
+            if key == "esc":
+                self.town.esc_open = True     # held past the movie
+
+    def press_key(self, key):
+        self.taps.append(key)
+        if key == "esc":
+            self.town.esc_open = False
+
+
+class SkipTown(Town):
+    esc_open = False
+
+    def sleep(self, s):
+        pass
+
+    def panels(self):
+        return {"esc_menu": self.esc_open}
+
+
+def test_act_cinematic_is_skipped_by_holding_space():
+    nav = Nav(1)
+    town = SkipTown(nav)                      # Warriv answers, no arrival yet
+    town.input = Keys(town, arrive_after=1, dest=40)
+    res = travel(nav, town).step(1, 49)
+    assert res.status == "moved" and nav.area() == 40
+    assert town.input.held == ["space"] and not town.input.down
+    assert town.input.taps == []
+
+
+def test_esc_only_after_space_failed_and_its_menu_is_closed():
+    nav = Nav(1)
+    town = SkipTown(nav)
+    town.input = Keys(town, arrive_after=3, dest=40)
+    res = travel(nav, town).step(1, 49)
+    assert res.status == "moved"
+    assert town.input.held == ["space", "space", "esc"]
+    assert town.input.taps == ["esc"] and not town.esc_open
+
+
+def test_cinematic_that_never_ends_reports_blocked():
+    nav = Nav(1)
+    town = SkipTown(nav)
+    town.input = Keys(town, arrive_after=10 ** 6, dest=40)
+    res = travel(nav, town).step(1, 49)
+    assert res.status == "blocked" and not town.input.down
+    assert set(town.input.held) == {"space", "esc"}
+
+
+def test_durance_portal_then_cinematic_hides_the_area():
+    nav = Nav(102)
+
+    class Blank(Objects):
+        def enter(self, o, arrived, wait=6.0):
+            self.entered = True
+            self.nav._area = None             # cinematic: no level readable
+            return arrived()
+
+    objs = Blank((3.0, 0.0), nav)
+    town = SkipTown(nav)
+    town.input = Keys(town, arrive_after=2, dest=103)
+    res = travel(nav, town, objects=objs).step(102, 105)
+    assert objs.entered and res.status == "moved" and nav.area() == 103

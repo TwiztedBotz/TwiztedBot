@@ -337,6 +337,8 @@ class BotEngine:
                     _ROI0(0, 0, self.cfg.screen_width,
                           self.cfg.screen_height)))
             self.runner.mem_objects = self.mem_objects
+            # entrances that are objects (Duriel's Lair, d2r_nav)
+            self.mem_nav.objects = self.mem_objects
             self.mem_nav.wp_known = self._wp_known
             self.mem_nav.on_waypoint_active = self._wp_add
             self.mem_objects.on_waypoint_activated = self._wp_add
@@ -359,6 +361,8 @@ class BotEngine:
                     profile=BuildProfile(keep=rules),
                     interrupted=self._should_stop)
                 self.mem_town.learner = getattr(self, "learner", None)
+                from .memory.d2r_cube import MemCube
+                self.mem_cube = MemCube(self.mem_town, self.cfg)
                 logger.info("Keep rules: classes you play %s (edit "
                             "keep_rules.json)", rules.my_classes)
                 self.runner.mem_town = self.mem_town
@@ -1636,8 +1640,9 @@ class BotEngine:
         "den_of_evil", "claim:den_of_evil", "blood_raven", "claim:blood_raven",
         "cain", "claim:cain", "countess", "tools_of_the_trade", "andariel",
         # Act 2
-        "radament", "claim:radament", "horadric_staff", "tainted_sun",
-        "arcane_sanctuary", "summoner", "duriel",
+        "horadric_cube", "radament", "claim:radament", "horadric_staff",
+        "tainted_sun",
+        "arcane_sanctuary", "summoner", "duriel", "claim:duriel",
         # Act 3
         "golden_bird", "claim:golden_bird", "gidbinn", "claim:gidbinn",
         "khalims_will", "lam_esen", "claim:lam_esen",
@@ -1656,6 +1661,8 @@ class BotEngine:
         "blood_raven": ("kashya", "talk"),
         "cain": ("akara", "talk"),
         "radament": ("atma", "skill_point"),
+        # after Duriel: Jerhyn, then Meshif sails east (d2r_acts.py)
+        "duriel": ("jerhyn", "talk"),
         "golden_bird": ("cain", "talk"),
         "gidbinn": ("ormus", "talk"),
         "lam_esen": ("alkor", "talk"),
@@ -1843,7 +1850,13 @@ class BotEngine:
             except Exception as exc:
                 logger.debug("quest facts: inventory not read: %s", exc)
             self._quest_inv = (now, codes)
-        return QuestFacts(area, codes, self._progress().quest_steps(quest))
+        try:
+            from .memory.d2r_nav import true_tomb
+            tomb = true_tomb()
+        except Exception:
+            tomb = None
+        return QuestFacts(area, codes, self._progress().quest_steps(quest),
+                          true_tomb=tomb)
 
     def _quest_stage(self, quest: str):
         from .quests import stage_for
@@ -1860,9 +1873,11 @@ class BotEngine:
             cp.save(self._progress_path)
             logger.info("QUEST: %s finished", obj.quest)
             return "done"
-        if stage.kind == "talk":
+        if stage.kind in ("talk", "cube"):
+            how = (f"talk to {stage.npc}" if stage.kind == "talk"
+                   else "Horadric Cube, at the stash")
             out = Objective("claim", None, f"{obj.quest}: {stage.note} "
-                            f"(talk to {stage.npc})", obj.quest)
+                            f"({how})", obj.quest)
             out.stage = stage
             nav.target_area = None
             nav.objective_kind = out.kind
@@ -1921,15 +1936,15 @@ class BotEngine:
         if stage is None:
             self._plan_objective()
             return False
-        if stage.kind == "talk":
+        if stage.kind in ("talk", "cube"):
             if nav.in_town():
-                self._quest_talk(obj.quest, stage)
+                self._quest_errand(obj.quest, stage)
                 self._plan_objective()
                 return True
             logger.info("QUEST: %s -- %s", obj.quest, stage.note)
             self.runner.town_trip(f"quest {obj.quest}: {stage.note}",
                                   force=True, stay=True,
-                                  in_town=lambda: self._quest_talk(
+                                  in_town=lambda: self._quest_errand(
                                       obj.quest, stage))
             self._plan_objective()
             return True
@@ -1977,7 +1992,28 @@ class BotEngine:
             if not getattr(res, "moved", False):
                 tries[1][o.id] = tries[1].get(o.id, 0) + 1
             return True
+        if stage.insert:
+            return self._quest_insert(obj.quest, stage, o, tries)
+        old_weapon = None
+        if stage.wield:
+            # Khalim's Will for the Compelling Orb: in hand first
+            from .memory.d2r_cube import wield
+            held, old_weapon = wield(self.mem_town, stage.wield)
+            if not held:
+                tries[1][o.id] = tries[1].get(o.id, 0) + 1
+                logger.warning("QUEST: %s -- could not take %s in hand "
+                               "(%d/%d)", obj.quest, stage.wield,
+                               tries[1][o.id], self.QUEST_OBJECT_TRIES)
+                return True
         ok = objs.operate(o)
+        if stage.wield:
+            from .memory.d2r_cube import rewield
+            rewield(self.mem_town, old_weapon)
+            self._quest_inv = None
+            if ok:
+                cp = self._char_progress
+                cp.mark_step(obj.quest, stage.name)
+                cp.save(self._progress_path)
         if not ok:
             tries[1][o.id] = tries[1].get(o.id, 0) + 1
             logger.warning("QUEST: %s -- clicking object %d did nothing "
@@ -2305,6 +2341,78 @@ class BotEngine:
                            quest, stage.portal_to)
         return True
 
+    def _quest_insert(self, quest, stage, o, tries) -> bool:
+        """Put stage.insert into object `o` (the Horadric Staff into the
+        Orifice) and record the step once the item is gone."""
+        from .memory.d2r_cube import place_in_object
+        loot = getattr(self, "mem_loot", None)
+
+        def on_ground(item_id) -> bool:
+            # a click outside the slot panel would drop it: take it back
+            if loot is None:
+                return False
+            try:
+                for g in loot.ground_items():
+                    if g.id == item_id:
+                        loot.pick_one(g, reason=f"quest item for {quest}")
+                        return True
+            except Exception as exc:
+                logger.debug("ground check failed: %s", exc)
+            return False
+        ok = place_in_object(self.mem_town, self.mem_objects, o,
+                             stage.insert, on_ground=on_ground)
+        self._quest_inv = None
+        cp = self._char_progress
+        if ok:
+            cp.mark_step(quest, stage.name)
+            cp.save(self._progress_path)
+            logger.info("QUEST: %s -- %s", quest, stage.note)
+            self._plan_objective()
+        else:
+            tries[1][o.id] = tries[1].get(o.id, 0) + 1
+            logger.warning("QUEST: %s -- %s failed (%d/%d)", quest,
+                           stage.note, tries[1][o.id],
+                           self.QUEST_OBJECT_TRIES)
+        return True
+
+    def _quest_errand(self, quest: str, stage=None) -> bool:
+        """In town: the stage's talk or cube transmute."""
+        stage = stage or self._quest_stage(quest)
+        if stage is not None and stage.kind == "cube":
+            return self._quest_cube(quest, stage)
+        return self._quest_talk(quest, stage)
+
+    def _quest_cube(self, quest: str, stage) -> bool:
+        """In town: transmute the stage's recipe at the stash's cube
+        section, and record the step once the item exists."""
+        from .cube_recipes import CubeSettings
+        from .memory.d2r_cube import run_recipes
+        cube = getattr(self, "mem_cube", None)
+        cp = self._char_progress
+        made = False
+        if cube is not None:
+            s = CubeSettings.of(self.cfg)
+            s.quest_recipes = True           # the campaign needs these
+            try:
+                run_recipes(cube, s, names={stage.recipe})
+            except Exception as exc:
+                logger.error("QUEST: %s -- cube failed: %s", quest, exc)
+            self._quest_inv = None
+            made = stage.item in self._quest_facts(quest).codes
+        if made:
+            cp.mark_step(quest, stage.name)
+            logger.info("QUEST: %s -- %s made in the cube", quest,
+                        stage.item)
+        else:
+            cp.failed[cp.key(quest)] = cp.failed.get(cp.key(quest), 0) + 1
+            logger.warning("QUEST: %s -- %s not made (%s); counting a "
+                           "failure (%d/3)", quest, stage.item,
+                           "no cube reader" if cube is None
+                           else "see the CUBE lines",
+                           cp.failed[cp.key(quest)])
+        cp.save(self._progress_path)
+        return made
+
     def _quest_talk(self, quest: str, stage=None) -> bool:
         """In town: talk to the stage's NPC and record what it did."""
         from .quests import talk_result
@@ -2369,7 +2477,33 @@ class BotEngine:
             cp.save(self._progress_path)
             logger.info("QUEST: %s done -- %s is dead", obj.quest,
                         QUEST_BOSSES[obj.quest].name)
+        if obj.quest in self.AFTER_BOSS_TALK \
+                and area == QUEST_BOSSES[obj.quest].area:
+            self._after_boss_talk(obj.quest, nav)
         return True
+
+    # who to talk to where the boss died, once per game: Tyrael in
+    # Duriel's Lair (best effort -- the quest reward is Jerhyn's)
+    AFTER_BOSS_TALK = {"duriel": "tyrael_lair"}
+
+    def _after_boss_talk(self, quest, nav) -> None:
+        game = getattr(nav, "_game", None)
+        done = getattr(self, "_after_boss_talked", set())
+        self._after_boss_talked = done
+        if (game, quest) in done:
+            return
+        done.add((game, quest))
+        town = getattr(self, "mem_town", None)
+        if town is None:
+            return
+        npc = self.AFTER_BOSS_TALK[quest]
+        try:
+            ok = town.talk(npc)
+        except Exception as exc:
+            ok = False
+            logger.debug("after-boss talk failed: %s", exc)
+        logger.info("QUEST: %s -- talked to %s: %s", quest, npc,
+                    "yes" if ok else "not found (going on)")
 
     def _boss_missing(self, obj, nav) -> bool:
         """The boss's level is swept but the boss was not seen dead: sweep
@@ -3034,7 +3168,7 @@ class BotEngine:
         town = getattr(self, "mem_town", None)
         from .quests import SCRIPTS
         if obj.quest in SCRIPTS:
-            return self._quest_talk(obj.quest, getattr(obj, "stage", None))
+            return self._quest_errand(obj.quest, getattr(obj, "stage", None))
         npc, check = self.QUEST_CLAIMS.get(obj.quest, (None, None))
         if town is None or npc is None or self.d2r is None:
             return False
