@@ -385,6 +385,7 @@ class BotEngine:
                     lambda: self.mem_town.prof
                     if getattr(self, "mem_town", None) else None)
                 self.mem_loot.mode_fn = self._pickit_mode
+                self.mem_loot.external_fn = self._d2agent_pickit
                 try:
                     from .diagnostics import app_dir
                     from .pickit_rules import ensure_pickit_files
@@ -624,7 +625,7 @@ class BotEngine:
             return False
         try:
             from .memory.process import attach_to_game
-            handle = attach_to_game(require_offline=True)
+            handle = attach_to_game(require_offline=False)
         except Exception as exc:
             logger.warning("Not attaching to the game: %s", exc)
             return False
@@ -1416,6 +1417,17 @@ class BotEngine:
                     or (pf is not None and pf.is_set())
                     or (st is not None and st.chickened)
                     or priority)
+
+    def _d2agent_pickit(self):
+        """The user's D2_Agent pickit (pickit.d2agent_profile), or None for
+        the bot's own rules. Reloaded when the files change."""
+        name = str(getattr(getattr(self.cfg, "pickit", None),
+                           "d2agent_profile", "") or "").strip()
+        if not name:
+            return None
+        from .diagnostics import app_dir
+        from .pickit_d2agent import load_profile
+        return load_profile(name, app_dir())
 
     def _pickit_mode(self) -> str:
         if str(getattr(self.cfg, "priority", "auto")).lower() == "farming":

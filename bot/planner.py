@@ -33,9 +33,10 @@ prerequisites (Quest.requires) follow the usual way through the game:
   Act 2  Radament, the Horadric Staff (cube, scroll, shaft, and the amulet
          from the Tainted Sun quest), the Arcane Sanctuary and the Summoner
          -- all needed to open Tal Rasha's tomb -- then Duriel.
-  Act 3  Golden Bird (a drop), Blade of the Old Religion (Gidbinn), Khalim's
-         Will (eye, brain, heart, flail), Lam Esen's Tome, the Blackened
-         Temple (council), Mephisto -- Khalim's Will opens the Durance.
+  Act 3  Golden Bird (a drop), Blade of the Old Religion (Gidbinn), Lam
+         Esen's Tome, the Blackened Temple (the council, who drop Khalim's
+         Flail), Khalim's Will (eye, brain, heart, flail), Mephisto --
+         Khalim's Will opens the Durance.
   Act 4  Izual and the Hellforge are optional; Diablo opens Act 5.
   Act 5  Shenk, the barbarians, Anya, then Nihlathak (needs Anya), the
          Ancients (minimum level 20/40/60), Baal (needs the Ancients).
@@ -191,7 +192,8 @@ DEFAULT_QUESTS = [
           requires=["tainted_sun"]),
     Quest("arcane_sanctuary", 2, 74, {"normal": 21, "nightmare": 52,
                                       "hell": 80},
-          "way to the Summoner", main=True),
+          "way to the Summoner", main=True,
+          requires=["tainted_sun"]),       # the palace opens after it
     Quest("summoner", 2, 74, {"normal": 21, "nightmare": 52, "hell": 80},
           "way to Tal Rasha's tomb", main=True,
           requires=["arcane_sanctuary"]),
@@ -202,15 +204,18 @@ DEFAULT_QUESTS = [
           "potion of life (+20 life)", npc="cain", claim="talk"),
     Quest("gidbinn", 3, 78, {"normal": 23, "nightmare": 55, "hell": 91},
           "a ring from Asheara", npc="ormus", claim="talk"),
-    Quest("khalims_will", 3, 85, {"normal": 24, "nightmare": 55,
-                                  "hell": 80},
-          "Khalim's Will: breaks the Compelling Orb", main=True),
     Quest("lam_esen", 3, 94, {"normal": 24, "nightmare": 55, "hell": 91},
           "5 stat points", npc="alkor", claim="talk"),
+    # The council first: Khalim's Flail, the fourth part of the Will, drops
+    # from them. It used to be the other way round (the temple needed the
+    # Will), a deadlock -- neither could ever be done.
     Quest("blackened_temple", 3, 83, {"normal": 25, "nightmare": 56,
                                       "hell": 80},
-          "the council: way to the Durance", main=True,
-          requires=["khalims_will"]),
+          "the council (drops Khalim's Flail)", main=True),
+    Quest("khalims_will", 3, 85, {"normal": 25, "nightmare": 56,
+                                  "hell": 80},
+          "Khalim's Will: breaks the Compelling Orb", main=True,
+          requires=["blackened_temple"]),
     Quest("mephisto", 3, 102, {"normal": 25, "nightmare": 56, "hell": 80},
           "Act 4", boss=True, requires=["khalims_will",
                                         "blackened_temple"]),

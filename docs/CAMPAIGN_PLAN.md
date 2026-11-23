@@ -16,12 +16,12 @@ lands; "done when" is the check that closes a phase.
 
 | Area | State |
 |---|---|
-| Quest order and prerequisites (`planner.py`) | Good. All 27 quests with levels per difficulty. One deadlock (below). |
+| Quest order and prerequisites (`planner.py`) | Good. All 27 quests with levels per difficulty. Deadlock fixed in Phase 2. |
 | Quest executor (`fsm._quest_step`, `quests.py`) | Handles one pattern: go to area, click object, pick up item, talk to NPC. |
 | Act 1 | Close. Cain quest fully scripted. Bosses by area sweep. |
 | Act travel between towns | **Missing** in the memory path. Only the old template routes have it. |
 | Horadric Cube | **Missing.** Blocks the Horadric Staff and Khalim's Will. |
-| Level graph (`d2r_nav.py` WALK/WARP_LINKS) | Gaps: Tal Rasha's tombs, Frozen Tundra → Ancients' Way, Nihlathak's Temple. |
+| Level graph (`d2r_nav.py` WALK/WARP_LINKS) | Phase 2 filled the gaps (tombs, Act 3 dungeons, Act 5); three links to check live. |
 | Act 4 / 5 boss setup | **Missing:** Chaos Sanctuary seals, Baal's throne waves. |
 | NPC menus, panels, waypoint menu | Screen pixels; menu lines chosen by position, not by meaning. |
 | Quest completion | Tracked by hand in `progress_<name>.json`, partly guessed. |
@@ -115,6 +115,33 @@ finished quest. Replay tests for each reader from recorded dumps.
 **Done when:** both tests pass; a live walk from Lut Gholein reaches the
 true tomb without visiting the others.
 
+**Status 2026-11-22 (code and tests done; not yet checked in the game):**
+- DONE: Tal Rasha's tombs. The Canyon links to all seven tombs (66-72);
+  Duriel's Lair is linked only from the true tomb, and the old
+  Canyon <-> Lair and Canyon -> Arcane Sanctuary links are gone.
+- DONE: true tomb from memory (`find_true_tomb` in `d2r_nav.py`). The game
+  lists the rooms across an entrance as neighbours, so the lair shows up
+  next to the true tomb's rooms only. It's checked every 2 s in the Canyon
+  and the tombs. If it isn't visible from the Canyon, the bot enters one
+  tomb, reads it, and leaves if the lair isn't linked: no sweeping.
+- DONE: Act 3 dungeons fixed (Flayer Dungeon 88-89-91, Swampy Pit
+  86-87-90, Kurast Sewers 92-93 from the Bazaar and Upper Kurast, the six
+  temples 94-99). Act 5: Arreat Plateau -> Crystalline Passage is a warp,
+  Drifter Cavern, Frozen Tundra <-> Ancients' Way, Icy Cellar, Nihlathak's
+  Temple 121-124 (behind Anya's portal). Missing ways back added.
+- DONE: deadlock fixed. The Blackened Temple (council) comes first and
+  Khalim's Will needs it. The Arcane Sanctuary now needs the Tainted Sun.
+- DONE: `tests/test_level_graph.py` (14): every quest area reachable from
+  its town for each possible true tomb, links stay in their act and have a
+  way back, the requires graph has no cycle, planner order.
+- CHECK LIVE with `tools/check_links.py` (read-only, refuses characters
+  without a .d2s): City of the Damned -> River of Flame (kept as a walk,
+  may be stairs), Ancients' Way -> Arreat Summit (kept as a warp),
+  Crystalline Passage -> Glacial Trail (warp), and the true tomb.
+- LEFT for Phase 4/5: Duriel's Lair entrance is an object, not an entrance
+  tile, so the router's warp step may not take it. `khalims_will_stage`
+  still goes straight to the orb after the heart (flail + cube missing).
+
 ---
 
 ## Phase 3 — Act travel
@@ -167,6 +194,28 @@ has not been to the next act.
 **Done when:** replay tests for each, and live: Staff of Kings + Viper
 Amulet → Horadric Staff in the cube, and the weapon swap round-trips with
 nothing left on the cursor.
+
+**D2_Agent pickit (added 2026-11-22, ground loot only):**
+- `bot/pickit_d2agent.py` reads D2_Agent's Pickup.json and
+  AdvancedItemSettings.json. `tools/import_d2agent_pickit.py` copies a
+  profile to `pickit/d2agent/<name>/` (and `dist/`). It's chosen with
+  `pickit.d2agent_profile` (Pickit tab). The user's NOT STRICT / STRICT /
+  VERY STRICT profiles are imported.
+- With a profile chosen, it decides gear, runes, gems, charms and jewels.
+  Gold, potions, scrolls, keys, quest items and real upgrades for the
+  character and the merc still come from the bot's rules.
+- Format worked out from the files: quality bit mask, operators
+  (0 !=, 1 ==, 2 >=, 3 >, 4 <; -1 = missing), modifier 326 = ethereal,
+  2 = sockets. 89 unique/set names mapped to their bases (`NAMED_BASES`);
+  3 left unmapped.
+- OPEN: about 250 other D2_Agent stat numbers aren't decoded (D2_Agent
+  ships no table). Those conditions count as met on magic+ items, as if
+  checked after identifying. Rules that depend on them are skipped for
+  white items. So the three profiles differ mainly in runes, gems, bases
+  and uniques until more modifiers are mapped (`pickit/d2agent/
+  modifiers.json`). Keep/sell after identifying doesn't use the file yet.
+- Replay of 2,545 logged ground items: each profile picks about 65 (magic,
+  rare, listed bases). The bot's own rules picked 190.
 
 ---
 

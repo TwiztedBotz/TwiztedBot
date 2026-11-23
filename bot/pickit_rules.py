@@ -753,8 +753,11 @@ def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
                      resolved_mode: str, tier: str, base_dir: str,
                      merc_check: Optional[Callable] = None,
                      chosen: Optional[Dict[str, OwnedItem]] = None,
+                     external=None,
                      ) -> Tuple[Optional[str], bool]:
-    """Return `(reason_or_none, needs_bag_space)`."""
+    """Return `(reason_or_none, needs_bag_space)`. `external` is a chosen
+    D2_Agent pickit (bot/pickit_d2agent.py): it then decides gear, runes,
+    gems, charms and jewels instead of the tier rules below."""
     info = item_info(getattr(item, "cls", -1))
     code = info.code
     t = info.type
@@ -806,6 +809,27 @@ def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
                                    for i in inv.bag()):
             return ("keys (top up stack)", False)
         return ("keys", True)
+
+    # 5a. The user's D2_Agent pickit, when one is chosen. The character's
+    # and the mercenary's own upgrades still count: a levelling character
+    # must not walk past a better weapon because a strict file skips it.
+    if external is not None:
+        why = external.match(item)
+        if why:
+            return (why, True)
+        if callable(merc_check):
+            try:
+                merc_why = merc_check(item)
+                if merc_why:
+                    return (merc_why, True)
+            except Exception:
+                pass
+        if q != Q_LOW and info.slots and inv is not None:
+            up = _is_direct_upgrade(_as_owned(item, info), inv, prof,
+                                    chosen=chosen)
+            if up:
+                return (up, True)
+        return (None, False)
 
     # 5. Load tier rules (farming vs character class leveling)
     if resolved_mode == "farming":
@@ -1018,6 +1042,7 @@ def evaluate_ground_item(
     merc_check: Optional[Callable] = None,
     on_bag_full: Optional[Callable[[object, str], None]] = None,
     chosen: Optional[Dict[str, OwnedItem]] = None,
+    external=None,
 ) -> Optional[str]:
     """Evaluate a ground item against class, level-tier, mode, and bag space.
 
@@ -1032,7 +1057,7 @@ def evaluate_ground_item(
 
     reason, needs_space = _evaluate_reason(
         item, inv, prof, resolved_mode, tier, base_dir,
-        merc_check=merc_check, chosen=chosen,
+        merc_check=merc_check, chosen=chosen, external=external,
     )
     if not reason:
         return None

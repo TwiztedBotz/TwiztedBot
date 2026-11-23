@@ -57,16 +57,31 @@ SIDE_RETURN = {17: 3, 8: 2, 9: 3, 13: 9, 18: 17, 19: 17, 10: 4, 14: 10,
                11: 6, 15: 11, 12: 7, 16: 12}
 
 # Levels joined by a walkable border (no cave entrance or waypoint needed).
+# Phase 2 (2026-11-22): checked against Levels.txt; added the missing way
+# back from Barracks, Valley of Snakes, Travincal and Ancients' Way, and the
+# Frozen Tundra -> Ancients' Way border. Arreat Plateau -> Crystalline
+# Passage moved to WARP_LINKS (it is a cave entrance).
 WALK_LINKS = {1: [2], 2: [1, 3], 3: [2, 4, 17], 4: [3], 17: [3],
               5: [6], 6: [5, 7], 7: [6, 26], 26: [7, 27], 27: [26, 28],
+              28: [27],
               40: [41], 41: [40, 42], 42: [41, 43], 43: [42, 44],
-              44: [43, 45], 75: [76], 76: [75, 77], 77: [76, 78],
+              44: [43, 45], 45: [44],
+              75: [76], 76: [75, 77], 77: [76, 78],
               78: [77, 79], 79: [78, 80], 80: [79, 81], 81: [80, 82],
-              82: [81, 83], 103: [104], 104: [103, 105], 105: [104, 106],
+              82: [81, 83], 83: [82],
+              103: [104], 104: [103, 105], 105: [104, 106],
               106: [105, 107], 107: [106, 108], 108: [107],
               109: [110], 110: [109, 111], 111: [110, 112],
-              112: [111, 113]}
+              112: [111], 117: [118], 118: [117]}
 
+
+# Tal Rasha's seven tombs hang off the Canyon of the Magi. Only one of them
+# (the "true" tomb, random per game) leads on to Duriel's Lair, so the link
+# to the lair is not in the table: it is added per game by set_true_tomb()
+# once memory has shown which tomb it is (find_true_tomb below).
+CANYON_OF_THE_MAGI = 46
+TAL_RASHA_TOMBS = tuple(range(66, 73))
+DURIELS_LAIR = 73
 
 # Cave and dungeon entrances, tower doors and stairs: WARPS, not walkable
 # borders. The character clicks the entrance (a tile unit, type 5) and the
@@ -89,17 +104,130 @@ WARP_LINKS = {2: [8], 8: [2], 3: [9], 9: [3, 13], 13: [9],
               44: [65], 65: [44],
               45: [58], 58: [45, 61], 61: [58],
               50: [40, 51], 51: [50, 52], 52: [51, 53], 53: [52, 54],
-              54: [53, 74], 74: [54, 46], 46: [74, 73], 73: [46],
+              # Palace Cellar 3 <-> Arcane Sanctuary is a portal object, and
+              # so is the Summoner's red portal to the Canyon (one way).
+              54: [53, 74], 74: [54, 46],
+              46: list(TAL_RASHA_TOMBS),
+              **{t: [CANYON_OF_THE_MAGI] for t in TAL_RASHA_TOMBS},
               # Act 3
               76: [84, 85], 84: [76], 85: [76],
-              78: [91], 91: [78],
-              80: [93, 94], 93: [80], 94: [80],
+              78: [86, 88], 86: [78, 87], 87: [86, 90], 90: [87],
+              88: [78, 89], 89: [88, 91], 91: [89],
+              80: [92, 94, 95], 81: [92, 96, 97], 82: [98, 99],
+              92: [80, 81, 93], 93: [92],
+              94: [80], 95: [80], 96: [81], 97: [81], 98: [82], 99: [82],
               83: [100], 100: [83, 101], 101: [100, 102], 102: [101],
               # Act 5
-              113: [114, 115], 114: [113], 115: [113, 117], 117: [115],
-              118: [120], 120: [118, 128], 128: [120, 129],
+              112: [113], 113: [112, 114, 115], 114: [113],
+              115: [113, 116, 117], 116: [115], 117: [115],
+              118: [119, 120], 119: [118], 120: [118, 128], 128: [120, 129],
+              121: [122], 122: [121, 123], 123: [122, 124], 124: [123],
               129: [128, 130], 130: [129, 131], 131: [130, 132], 132: [131]}
 WALK_EXTRA = {32: [33], 33: [32]}          # Inner Cloister -> Cathedral
+
+# Portals that are objects the quest scripts click (bot/quests.py), not
+# entrance tiles: the router does not use them, but they make the quest
+# areas behind them reachable (tests/test_level_graph.py). Quest-gated:
+# the Cairn Stones open after Cain's scroll, Anya's portal after Anya.
+PORTAL_LINKS = {4: [38], 38: [4], 109: [121], 121: [109]}
+
+# Links whose way back is not the same way: the Summoner's portal only goes
+# to the Canyon; the true tomb -> Duriel's Lair link is added per game.
+ONE_WAY = {(74, 46)}
+
+# The true tomb of this game (set_true_tomb), or None while unknown, and the
+# tombs already looked into and found not to lead to the lair.
+_true_tomb: Optional[int] = None
+_tombs_ruled_out: Set[int] = set()
+
+
+def set_true_tomb(level: Optional[int]) -> None:
+    """Tell the router which tomb leads to Duriel's Lair in this game."""
+    global _true_tomb
+    _true_tomb = level if level in TAL_RASHA_TOMBS else None
+
+
+def reset_tombs() -> None:
+    """New game: the true tomb is drawn again."""
+    set_true_tomb(None)
+    _tombs_ruled_out.clear()
+
+
+def rule_out_tomb(level: int) -> None:
+    if level in TAL_RASHA_TOMBS:
+        _tombs_ruled_out.add(level)
+
+
+def true_tomb() -> Optional[int]:
+    return _true_tomb
+
+
+def _tomb_search_hop(here: int) -> Optional[Tuple[int, str]]:
+    """Route toward Duriel's Lair while the true tomb is unknown: to the
+    Canyon, then into the next tomb not yet ruled out. Inside an unchecked
+    tomb there is no hop (the bot stays until memory has been read, which
+    takes a moment; find_true_tomb needs no sweep), and from a tomb that is
+    ruled out the way is back to the Canyon."""
+    if here in TAL_RASHA_TOMBS:
+        return (CANYON_OF_THE_MAGI, "warp") if here in _tombs_ruled_out \
+            else None
+    if here == CANYON_OF_THE_MAGI:
+        left = [t for t in TAL_RASHA_TOMBS if t not in _tombs_ruled_out]
+        return (left[0], "warp") if left else None
+    return route_hop(here, CANYON_OF_THE_MAGI)
+
+
+def find_true_tomb(maps, levels: Optional[Dict[int, int]] = None
+                   ) -> Optional[int]:
+    """Which of the seven tombs leads to Duriel's Lair, read from memory.
+
+    The game lists the rooms on the far side of an entrance as neighbours of
+    the rooms next to it (warp_rooms relies on the same thing), so Duriel's
+    Lair shows up as a neighbour only of the true tomb's rooms -- no tomb has
+    to be visited or swept to tell them apart. Returns None while neither
+    the lair nor that tomb's rooms are known yet (seen from the Canyon or
+    from inside a tomb)."""
+    try:
+        if levels is None:
+            levels = maps.levels()
+    except Exception:
+        return None
+
+    def neighbour_levels(level_addr: int) -> Set[int]:
+        out: Set[int] = set()
+        for room in maps.level_rooms(level_addr):
+            for n2 in maps._near_room2(room.addr):
+                lv = maps._room2_level(n2)
+                no = maps.level_no(lv) if lv else None
+                if no:
+                    out.add(no)
+        return out
+
+    lair = levels.get(DURIELS_LAIR)
+    if lair:
+        hits = neighbour_levels(lair) & set(TAL_RASHA_TOMBS)
+        if len(hits) == 1:
+            return hits.pop()
+    hits = {t for t in TAL_RASHA_TOMBS
+            if levels.get(t) and DURIELS_LAIR in neighbour_levels(levels[t])}
+    return hits.pop() if len(hits) == 1 else None
+
+
+def all_links(include_portals: bool = False
+              ) -> Dict[int, List[Tuple[int, str]]]:
+    """Every known link as level -> [(level, "walk" | "warp" | "portal")],
+    including this game's true tomb -> Duriel's Lair."""
+    links: Dict[int, List[Tuple[int, str]]] = {}
+    srcs = [(WALK_LINKS, "walk"), (WALK_EXTRA, "walk"), (WARP_LINKS, "warp")]
+    if include_portals:
+        srcs.append((PORTAL_LINKS, "portal"))
+    for src, kind in srcs:
+        for a, bs in src.items():
+            for b in bs:
+                links.setdefault(a, []).append((b, kind))
+    if _true_tomb is not None:
+        links.setdefault(_true_tomb, []).append((DURIELS_LAIR, "warp"))
+    return links
 
 
 # Where a warp tile leads, by (level, tile class). The tile's position
@@ -149,12 +277,9 @@ def route_hop(here: int, target: int) -> Optional[Tuple[int, str]]:
     warps: (level, "walk" | "warp"), or None."""
     if here == target:
         return None
-    links: Dict[int, List[Tuple[int, str]]] = {}
-    for src, kind in ((WALK_LINKS, "walk"), (WALK_EXTRA, "walk"),
-                      (WARP_LINKS, "warp")):
-        for a, bs in src.items():
-            for b in bs:
-                links.setdefault(a, []).append((b, kind))
+    if target == DURIELS_LAIR and _true_tomb is None:
+        return _tomb_search_hop(here)
+    links = all_links()
     prev: Dict[int, Optional[Tuple[int, str]]] = {here: None}
     queue = [here]
     while queue:
@@ -175,6 +300,12 @@ def route_hop(here: int, target: int) -> Optional[Tuple[int, str]]:
 def route_len(here: int, target: int) -> Optional[int]:
     """Number of level changes from here to target (walk + warp), or None
     when there is no known way."""
+    if target == DURIELS_LAIR and _true_tomb is None and here != target:
+        # unknown true tomb: Canyon, one tomb, the lair
+        if here in TAL_RASHA_TOMBS:
+            return 1 if here not in _tombs_ruled_out else 3
+        base = route_len(here, CANYON_OF_THE_MAGI)
+        return None if base is None else base + 2
     n, cur, seen = 0, here, set()
     while cur != target:
         hop = route_hop(cur, target)
@@ -190,6 +321,8 @@ def warp_linked(a: Optional[int], b: Optional[int]) -> bool:
     """Are two levels joined by a warp (entrance, door, stairs)?"""
     if a is None or b is None:
         return False
+    if _true_tomb is not None and {a, b} == {_true_tomb, DURIELS_LAIR}:
+        return True
     return b in WARP_LINKS.get(a, []) or a in WARP_LINKS.get(b, [])
 
 
@@ -416,7 +549,47 @@ class MemNavigator:
         self._last_pos = None
         self._last_wait_threat = False
         self.stuck = 0
+        self._tomb_checked_at = 0.0
+        self._tomb_misses: Counter = Counter()
+        reset_tombs()
         self.maps.reset()
+
+    TOMB_AREAS = frozenset((CANYON_OF_THE_MAGI, DURIELS_LAIR)
+                           + TAL_RASHA_TOMBS)
+
+    def _resolve_true_tomb(self, area: int) -> None:
+        """In the Canyon or a tomb, look (every 2 s) for the tomb that leads
+        to Duriel's Lair until memory shows it."""
+        if area not in self.TOMB_AREAS or true_tomb() is not None \
+                or area in _tombs_ruled_out:
+            return
+        now = time.monotonic()
+        if now - getattr(self, "_tomb_checked_at", 0.0) < 2.0:
+            return
+        self._tomb_checked_at = now
+        try:
+            t = find_true_tomb(self.maps, self._known_levels())
+        except Exception as exc:
+            logger.debug("true tomb check failed: %s", exc)
+            return
+        if t is not None:
+            set_true_tomb(t)
+            logger.info("TOMB: the true tomb is %s (level %d) -- it leads to "
+                        "Duriel's Lair", level_name(t), t)
+            return
+        if area in TAL_RASHA_TOMBS:
+            # Inside a tomb its whole layout is in memory; two reads a few
+            # seconds apart without the lair as a neighbour rule it out.
+            lvl = self.maps.level_addr()
+            if lvl and self.maps.level_rooms(lvl):
+                misses = getattr(self, "_tomb_misses", None)
+                if misses is None:
+                    misses = self._tomb_misses = Counter()
+                misses[area] += 1
+                if misses[area] >= 2:
+                    rule_out_tomb(area)
+                    logger.info("TOMB: %s does not lead to Duriel's Lair",
+                                level_name(area))
 
     def _check_new_game(self) -> None:
         try:
@@ -483,6 +656,7 @@ class MemNavigator:
             if p is not None:
                 self._last_pos = (p.x, p.y)
                 self._learn_arrival(a, p)
+            self._resolve_true_tomb(a)
         return a
 
     ARRIVAL_RANGE = 12.0

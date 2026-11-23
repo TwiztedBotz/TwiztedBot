@@ -193,6 +193,8 @@ class MemLoot:
         # Optional profile and pickit mode ("leveling" | "farming" | "auto")
         self.profile_fn = None
         self.mode_fn = None
+        # () -> D2AgentPickit or None: the user's D2_Agent pickit, if chosen
+        self.external_fn = None
         self.bag_full_for_loot = False
         self._last_reasons: Dict[int, str] = {}
         self._logged: set = set()
@@ -305,8 +307,15 @@ class MemLoot:
                  inv.bag_free_cells()) if inv is not None else None)
         use_pickit = (getattr(self, "rule", default_rule) is default_rule
                       and inv is not None)
+        external = None
         if use_pickit:
             from ..pickit_rules import evaluate_ground_item
+            ext_fn = getattr(self, "external_fn", None)
+            if callable(ext_fn):
+                try:
+                    external = ext_fn()
+                except Exception as exc:
+                    logger.debug("D2_Agent pickit unavailable: %s", exc)
         from .d2r_items import item_info
 
         reasons: Dict[int, str] = {}
@@ -324,7 +333,8 @@ class MemLoot:
                 reason = evaluate_ground_item(
                     it, inv, eff_prof, mode=self._mode(),
                     base_dir=app_dir(), merc_check=self._extra,
-                    on_bag_full=self._on_bag_full, chosen=chosen)
+                    on_bag_full=self._on_bag_full, chosen=chosen,
+                    external=external)
             else:
                 reason = self.rule(it, lvl) or self._extra(it)
                 if reason:

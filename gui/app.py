@@ -1189,6 +1189,17 @@ class BotGUI(tk.Tk):
     def _tab_pickit(self, nb: ttk.Notebook) -> None:
         tab = ttk.Frame(nb, style="Page.TFrame", padding=(16, 14))
         nb.add(tab, text="Pickit")
+        d2a = ttk.LabelFrame(tab, text="D2_AGENT PICKIT (memory loot)")
+        d2a.pack(fill="x", pady=(0, PAD))
+        ttk.Label(d2a, wraplength=1100, justify="left",
+                  style="PageMuted.TLabel",
+                  text="Name of a profile imported with tools/import_d2agent_"
+                       "pickit.py (NOT STRICT, STRICT, VERY STRICT). It then "
+                       "decides gear, runes, gems and charms; gold, potions "
+                       "and upgrades for you and your merc are still picked. "
+                       "Leave empty for the bot's own rules. Save settings "
+                       "to apply.").pack(anchor="w")
+        self._entry(d2a, "pickit.d2agent_profile", "Profile", width=24)
         ttk.Label(tab, wraplength=1100, justify="left", style="PageMuted.TLabel",
                   text="Screen-reading pickit (used when memory reading is "
                        "off). One rule per line; fields are [quality] "

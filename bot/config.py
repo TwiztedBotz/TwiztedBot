@@ -341,6 +341,9 @@ class TownConfig:
 
 @dataclass
 class PickitConfig:
+    # A D2_Agent pickit imported with tools/import_d2agent_pickit.py (a name
+    # under pickit/d2agent/, e.g. "STRICT"). Empty: the bot's own rules.
+    d2agent_profile: str = ""
     max_pickups_per_sweep: int = 8
     pickup_range_px: int = 180
     min_free_inventory_cells: int = 4
