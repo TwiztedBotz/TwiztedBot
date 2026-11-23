@@ -496,6 +496,9 @@ class MemNavigator:
         self.exits: Dict[Tuple[int, int], Tuple[float, float]] = {}
         # warps: (level, tile class, x, y) -> level it led to (learned)
         self.warp_dest: Dict[Tuple[int, int, int, int], int] = {}
+        # warp_dest keys only GUESSED on arrival (the tile next to where we
+        # appeared), not seen by clicking -- a last resort, not a fact
+        self._guessed: Set[Tuple[int, int, int, int]] = set()
         # (level, tile class) -> destination, kept across games
         self.warp_class = load_warp_classes()
         self.warp_lift: Dict[Tuple[int, int], int] = load_warp_lifts()
@@ -546,6 +549,7 @@ class MemNavigator:
         self._wp_announced.clear()
         self.wp_coords.clear()
         self.warp_dest.clear()
+        self._guessed.clear()
         self._warp_tries.clear()
         self._warp_rooms.clear()
         self._border_prog.clear()
@@ -626,6 +630,7 @@ class MemNavigator:
                     time.monotonic() - self._warp_click[2] < 15.0:
                 key = self._warp_click[1]
                 self.warp_dest[key] = a
+                self._guessed.discard(key)            # seen, not guessed
                 self._learn_class(key, a)
                 used_lift = getattr(self, "_warp_click_lift", None)
                 if used_lift is not None:
@@ -689,10 +694,22 @@ class MemNavigator:
                 if math.hypot(t.x - p.x, t.y - p.y) <= self.ARRIVAL_RANGE]
         if not near:
             return
-        t = min(near, key=lambda t: math.hypot(t.x - p.x, t.y - p.y))
+        if len({(t.cls, int(t.x), int(t.y)) for t in near}) > 1:
+            # Two entrances by the arrival point: which is the way back is
+            # a guess. 2026-11-23 Sewers Level 1: the town ladder and the
+            # stairs to Level 2 sit together; the stairs were taken for the
+            # way back (and saved for every game as tile class 23 -> Lut
+            # Gholein), so the bot never used them and paced the room.
+            logger.info("WARP: %d entrances next to the arrival point in %s "
+                        "-- not guessing which is the way back", len(near),
+                        level_name(a))
+            self._arrival = None
+            return
+        t = near[0]
         key = (a, t.cls, int(t.x), int(t.y))
         if key not in self.warp_dest:
             self.warp_dest[key] = came_from
+            self._guessed.add(key)
             self._learn_class(key, came_from)
             logger.info("WARP: arrived next to the way back -- the entrance "
                         "at %d,%d in %s leads to %s", key[2], key[3],
@@ -1201,6 +1218,10 @@ class MemNavigator:
                        and r.y - 15 <= t.y <= r.y + r.h + 15 for r in rooms)
         cands = []
         exhausted = []
+        # tiles only GUESSED to lead elsewhere: tried when nothing else is
+        # left (3: by the saved tile-class table, 4: by this game's arrival
+        # guess). A clicked tile's result is a fact and is never retried.
+        guessed_away = []
         try:
             tiles = self.r.warps()
         except Exception:
@@ -1210,6 +1231,13 @@ class MemNavigator:
             key = (here, t.cls, int(t.x), int(t.y))
             dest = self.tile_dest(here, t)
             if dest is not None and dest != target:
+                own = self.warp_dest.get(key)
+                rank = 3 if own is None else (4 if key in self._guessed
+                                              else None)
+                if rank is not None \
+                        and self._warp_tries[key] < max_tries:
+                    guessed_away.append(
+                        (rank, math.hypot(t.x - p.x, t.y - p.y), t, key))
                 continue                       # known to lead elsewhere
             rank = 0 if dest == target else (1 if near_rooms(t) else 2)
             entry = (rank, math.hypot(t.x - p.x, t.y - p.y), t, key)
@@ -1225,6 +1253,16 @@ class MemNavigator:
             for _rank, _d, _t, key in exhausted:
                 self._warp_tries[key] = 0
             cands = exhausted
+        if not cands and guessed_away:
+            r0 = min(guessed_away, key=lambda c: (c[0], c[1]))
+            if getattr(self, "_guess_logged", None) != r0[3]:
+                self._guess_logged = r0[3]
+                logger.info("WARP: no other way to %s here -- trying the "
+                            "entrance at %.0f,%.0f, only guessed to lead "
+                            "elsewhere (%s)", level_name(target), r0[2].x,
+                            r0[2].y, "saved tile class" if r0[0] == 3
+                            else "arrival guess")
+            cands = guessed_away
         if cands:
             rank, d, t, key = min(cands, key=lambda c: (c[0], c[1]))
             if d > self.WARP_CLICK_RANGE:

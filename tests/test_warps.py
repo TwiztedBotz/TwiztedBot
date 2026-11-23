@@ -48,6 +48,7 @@ class FakeNav(MemNavigator):
         self.visited = {}
         from collections import Counter
         self.warp_dest = {}
+        self._guessed = set()
         self.warp_class = {}
         self._warp_click = None
         self._warp_tries = Counter()
@@ -120,6 +121,51 @@ def test_tile_classes_say_where_stairs_lead_in_a_new_game():
     nav.warp_class = dict(WARP_CLASS_SEED)
     nav.warp_step(23)
     assert nav.moves and nav.moves[-1][0] == (300, 300)
+
+
+def test_two_entrances_at_the_arrival_point_are_not_guessed():
+    """2026-11-23 Sewers Level 1: the ladder to Lut Gholein and the stairs
+    to Level 2 sit together where you arrive. The stairs were taken for the
+    way back, saved as class 23 -> Lut Gholein, and the bot never used
+    them -- it paced the room instead."""
+    import time as _t
+    nav = FakeNav(47, [tile(22, 7520, 5008), tile(23, 7524, 5016)], [],
+                  (7518, 5010))
+    nav._arrival = (47, 40, _t.monotonic(), 0.0)
+    nav._learn_arrival(47, nav.r.player())
+    assert nav.warp_dest == {} and nav.warp_class == {}
+    assert nav._arrival is None
+
+
+def test_a_wrongly_saved_class_is_tried_when_nothing_else_is_left():
+    # the saved table from the user's dist/warp_classes.json: every Sewers
+    # Level 1 tile class "leads to Lut Gholein"
+    stairs = tile(23, 7524, 5016)
+    nav = FakeNav(47, [tile(22, 7520, 5008), stairs], [], (7522, 5014))
+    nav.warp_class = {(47, 21): 40, (47, 22): 40, (47, 23): 40}
+    nav.warp_step(48)
+    assert nav.clicks, "the stairs were never tried"
+    assert nav._warp_click[1] == (47, 23, 7524, 5016)   # nearest first
+
+
+def test_a_clicked_way_back_is_a_fact_not_retried():
+    room = RoomRect(addr=1, level=48, x=7600, y=5100, w=40, h=40)
+    nav = FakeNav(47, [tile(22, 7520, 5008)], [room], (7521, 5009))
+    nav.warp_dest[(47, 22, 7520, 5008)] = 40        # clicked: went to town
+    nav.warp_step(48)
+    assert not nav.clicks and nav.moves             # looks elsewhere
+
+
+def test_an_arrival_guess_is_the_very_last_resort():
+    import time as _t
+    nav = FakeNav(47, [tile(22, 7520, 5008)], [], (7521, 5009))
+    nav._arrival = (47, 40, _t.monotonic(), 0.0)
+    nav._learn_arrival(47, nav.r.player())          # one tile: learned
+    assert nav.warp_dest[(47, 22, 7520, 5008)] == 40
+    assert (47, 22, 7520, 5008) in nav._guessed
+    nav.warp_class = {}
+    nav.warp_step(48)
+    assert nav.clicks                              # nothing else: try it
 
 
 def test_learned_classes_are_kept_and_conflicts_dropped(tmp_path=None):
