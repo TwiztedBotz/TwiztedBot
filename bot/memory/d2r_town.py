@@ -805,12 +805,33 @@ class MemTown:
                 menu = find_menu(img, near=near_pt)
                 if menu is None and time.monotonic() - t_click > 0.8:
                     menu = find_menu(img, near=None)
+            mem_menu = self.npc_menu() if menu is None else None
+            if menu is None and mem_menu is not None:
+                # the game has the menu up: keep looking for it on screen
+                # instead of closing it and clicking again (2026-11-24: the
+                # first click "missed" most of the time; at 13:15:30 memory
+                # showed an NPC menu open right after such a miss)
+                end2 = time.monotonic() + 1.5
+                while time.monotonic() < end2 and menu is None:
+                    self.sleep(0.08)
+                    img = self._grab()
+                    if img is not None:
+                        menu = find_menu(img, near=None)
+                if menu is None:
+                    logger.info("TOWN: %s's menu is open in memory (%s) but "
+                                "not found on screen", npc,
+                                "/".join(mem_menu.options))
+                    if not getattr(self, "_menu_unseen_shot", False):
+                        self._menu_unseen_shot = True
+                        self._save_shot(f"menu_unseen_{npc}")
             if menu is None:
                 logger.info("TOWN: no menu after clicking %s (try %d) at "
-                            "(%d,%d), its feet at (%d,%d)%s", npc,
+                            "(%d,%d), its feet at (%d,%d)%s -- %s", npc,
                             attempt + 1, cx_click, cy_click, sx, sy,
                             " -- something stood in front of it"
-                            if covered else "")
+                            if covered else "",
+                            "memory: menu open" if mem_menu is not None
+                            else "memory: no menu either")
                 if attempt == tries - 1:
                     self._save_shot(f"no_menu_{npc}")
                 self.close_panels()
