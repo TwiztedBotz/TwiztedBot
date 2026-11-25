@@ -437,6 +437,12 @@ def rewield(town, item_id: Optional[int]) -> bool:
 # left panel are tried. Every one is well inside the panel frame (x 0-670,
 # like the stash), where a click with an item held cannot drop it.
 SLOT_POINTS = ((335, 420), (335, 330), (335, 510), (250, 420), (420, 420))
+# The panel's button under the slot (user's screenshot 2026-11-24 18:13:
+# slot box x 228-446, y 320-602; button at ~336,660). The staff only takes
+# effect once it is pressed ("it didnt click transmute", 18:16).
+SLOT_BUTTON = (336, 660)
+# what shows the Orifice took the staff: the hole into Duriel's Lair
+LAIR_ENTRANCE = 100
 
 
 def place_in_object(town, objs, o, code: str, slot_points=SLOT_POINTS,
@@ -450,13 +456,45 @@ def place_in_object(town, objs, o, code: str, slot_points=SLOT_POINTS,
     inv = town.inv()
     it = next((i for i in (inv.items if inv else [])
                if i.info.code == code and i.location == "bag"), None)
+    k = getattr(town, "k", 1.0)
+
+    def took() -> bool:
+        """The object reacted: its mode changed or the lair opened."""
+        try:
+            now = [x for x in objs.find({o.cls})
+                   if getattr(x, "id", None) == getattr(o, "id", None)]
+            if now and now[0].mode != o.mode:
+                return True
+            return bool(objs.find({LAIR_ENTRANCE}))
+        except Exception:
+            return False
+
+    def press() -> bool:
+        town.input.click(int(SLOT_BUTTON[0] * k), int(SLOT_BUTTON[1] * k))
+        ok = town.wait_until(took, 3.0, 0.1)
+        logger.info("INSERT: pressed the panel button -- %s", "the object "
+                    "took it" if ok else "no change seen")
+        return ok
+
+    def left_open() -> bool:
+        return bool((town.panels() or {}).get("left"))
+
     if it is None:
+        # not in the bag: maybe already in the slot from a try whose button
+        # was never pressed -- open the panel and press it
+        if town.cursor_item() is not None:
+            return False
+        for up in (22, 55, 95):
+            objs.operate_once(o, up, wait=0.3)
+            if town.wait_until(left_open, 1.5, 0.06):
+                try:
+                    return press()
+                finally:
+                    town.close_panels()
         return False
     if not town._clear_cursor():
         return False
 
-    def left_open() -> bool:
-        return bool((town.panels() or {}).get("left"))
     opened = False
     for up in (22, 55, 95):
         objs.operate_once(o, up, wait=0.3)
@@ -470,10 +508,10 @@ def place_in_object(town, objs, o, code: str, slot_points=SLOT_POINTS,
     town._save_shot("object_slot_panel")
     if not (town.panels() or {}).get("inv"):
         town.open_inventory()
-    k = getattr(town, "k", 1.0)
 
     def gone() -> bool:
         return town._item(it.id) is None and town.cursor_item() is None
+    placed = False
     try:
         for x, y in slot_points:
             if town._held(it) is None:
@@ -490,10 +528,12 @@ def place_in_object(town, objs, o, code: str, slot_points=SLOT_POINTS,
                 logger.info("INSERT: %s placed (slot at %d,%d)", code, x, y)
                 town.log("insert", item=it.as_dict(), object=o.cls,
                          slot=[x, y])
-                return True
+                placed = True
+                return press()
         town._save_shot("object_slot_failed")
         logger.warning("INSERT: %s did not go into the slot", code)
         return False
     finally:
-        town._clear_cursor(it)
+        if not placed:              # a placed staff stays in the slot
+            town._clear_cursor(it)
         town.close_panels()

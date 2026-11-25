@@ -107,8 +107,19 @@ class Game:
             self.left = True
         return False
 
+    def find(self, classes):
+        # the hole into the lair appears once the button is pressed with
+        # the staff in the slot
+        if 100 in set(classes) and getattr(self, "pressed", False):
+            return [NS(cls=100, id=7, mode=0, x=5, y=5)]
+        return []
+
     def click(self, x, y, button="left"):
+        from bot.memory.d2r_cube import SLOT_BUTTON
         held = self.cursor_item()
+        if (x, y) == SLOT_BUTTON:
+            self.pressed = self.staff not in self.items
+            return
         if (x, y) == (1500, 600) and held is None:
             self.staff.mode = MODE_CURSOR
         elif held is not None and (x, y) == self.slot:
@@ -126,6 +137,17 @@ def test_staff_goes_into_the_slot_found_among_the_points():
     assert place_in_object(g, g, ORIFICE, "hst")
     assert g.staff not in g.items and g.cursor_item() is None
     assert not g.left and "object_slot_panel" in g.shots
+
+
+def test_the_button_is_pressed_and_the_lair_must_open():
+    """2026-11-24 18:16: the staff sat in the slot, the panel's button was
+    never pressed and the quest was counted done."""
+    g = Game(slot=SLOT_POINTS[0])
+    assert place_in_object(g, g, ORIFICE, "hst") and g.pressed
+    # already in the slot from an earlier try: open the panel, press it
+    g2 = Game(slot=SLOT_POINTS[0])
+    g2.items.remove(g2.staff)
+    assert place_in_object(g2, g2, ORIFICE, "hst") and g2.pressed
 
 
 def test_no_panel_no_clicks_with_the_staff():
