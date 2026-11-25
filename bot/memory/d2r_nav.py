@@ -847,6 +847,24 @@ class MemNavigator:
         if now - getattr(self, "_tomb_checked_at", 0.0) < 2.0:
             return
         self._tomb_checked_at = now
+        if area in TAL_RASHA_TOMBS:
+            # only the true tomb has the Orifice (object 152): its unit or
+            # its placement in memory names this tomb (2026-11-24 18:11:
+            # the bot stood in Tomb 7's Orifice room and waited, because the
+            # lair is not in memory before the staff goes in)
+            orifice = []
+            objs = getattr(self, "objects", None)
+            try:
+                orifice = objs.find({152}) if objs is not None else []
+            except Exception:
+                orifice = []
+            if not orifice:
+                orifice = self.maps.find_presets({152})                     if hasattr(self.maps, "find_presets") else []
+            if orifice:
+                set_true_tomb(area)
+                logger.info("TOMB: the Orifice is in %s -- the true tomb",
+                            level_name(area))
+                return
         try:
             t = find_true_tomb(self.maps, self._known_levels())
         except Exception as exc:
