@@ -177,6 +177,7 @@ def nav_at(here, portal):
     nav.move_toward = lambda goal, why="": (nav.moves.append(goal) or
                                             N.NavResult("moved", True))
     nav.objects = Objs(portal, nav)
+    nav._objects_leading_to = lambda target: []
     nav.OBJECT_ENTRANCE_REACH = N.MemNavigator.OBJECT_ENTRANCE_REACH
     return nav
 

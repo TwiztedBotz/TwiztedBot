@@ -43,9 +43,12 @@ def test_order():
           keys[:6] == ["den_of_evil", "blood_raven", "cain", "countess",
                        "tools_of_the_trade", "andariel"], keys[:6])
     check("Act 2: staff parts and the Summoner before Duriel",
-          keys.index("tainted_sun") < keys.index("horadric_staff")
+          keys.index("horadric_staff") < keys.index("tainted_sun")
           < keys.index("duriel") and keys.index("summoner")
           < keys.index("duriel"))
+    d = {q.key: q for q in prog.quests}
+    check("the staff waits for the cube only, not for the amulet",
+          d["horadric_staff"].requires == ["horadric_cube"])
     d = {q.key: q for q in prog.quests}
     check("Duriel needs the staff and the Summoner",
           set(d["duriel"].requires) == {"horadric_staff", "summoner"})

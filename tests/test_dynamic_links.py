@@ -1,0 +1,129 @@
+"""The level graph from memory, the old tables only as suggestions (user,
+2026-11-24: "Nothing should be hard coded routes. everything needs to be
+dynamic ... we can soft code or suggest things").
+
+Checked live 2026-11-24 in Lut Gholein: memory read Rocky Waste (walk),
+Sewers Level 1 and Harem Level 1 (warp) -- the same as the old table.
+"""
+
+import os as _os  # noqa: E402
+import sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+
+import types
+
+from bot.memory import d2r_nav as N
+from bot.memory.d2r_map import MapReader, RoomRect
+
+
+def fresh():
+    N._mem_links.clear()
+    N._mem_reads.clear()
+    N._suggest_logged.clear()
+    N._links_loaded = True            # no file in tests
+
+
+def read_twice(a, links):
+    N.record_level_links(a, links, path=None)
+    N.record_level_links(a, links, path=None)
+
+
+def test_unvisited_levels_use_the_suggestions():
+    fresh()
+    assert ("walk" in {k for b, k, s in N.links_of(40) if b == 41})
+    assert all(s == "suggested" for _b, _k, s in N.links_of(40))
+
+
+def test_memory_replaces_the_suggestions_for_a_visited_level():
+    fresh()
+    read_twice(40, {41: "walk", 47: "warp"})          # no Harem in memory
+    got = {b: (k, s) for b, k, s in N.links_of(40)}
+    assert got == {41: ("walk", "memory"), 47: ("warp", "memory")}
+
+
+def test_one_read_keeps_the_suggestions_it_did_not_see_yet():
+    fresh()
+    N.record_level_links(50, {40: "warp"}, path=None)  # Harem 2 not set up
+    got = {b: s for b, _k, s in N.links_of(50)}
+    assert got[40] == "memory" and got[51] == "suggested"
+
+
+def test_object_portals_are_kept_where_memory_cannot_see_them():
+    fresh()
+    read_twice(54, {53: "warp"})                      # no room link to 74
+    got = {b: s for b, _k, s in N.links_of(54)}
+    assert got[53] == "memory" and got[74] == "suggested"
+
+
+def test_a_route_through_links_only_memory_knows():
+    fresh()
+    read_twice(900, {901: "walk"})
+    read_twice(901, {900: "walk", 902: "warp"})
+    assert N.route_hop(900, 902) == (901, "walk")
+    assert N.walk_linked(900, 901) and N.warp_linked(901, 902)
+
+
+def test_a_route_on_a_suggested_link_is_logged_once():
+    fresh()
+    N.route_hop(40, 42)                                # Lut -> Rocky -> Dry
+    assert (40, 41) in N._suggest_logged
+    n = len(N._suggest_logged)
+    N.route_hop(40, 42)
+    assert len(N._suggest_logged) == n
+
+
+# ---- the next level once one is cleared -----------------------------------
+
+def nav():
+    n = N.MemNavigator.__new__(N.MemNavigator)
+    n._game = 1
+    n.cleared = set()
+    return n
+
+
+def test_suggested_next_level_is_taken_when_memory_links_it():
+    fresh()
+    read_twice(41, {40: "walk", 42: "walk", 55: "warp"})
+    assert nav()._next_level_after(41, None) == 42      # NEXT_LEVEL 41 -> 42
+
+
+def test_suggested_next_level_memory_does_not_link_is_dropped():
+    fresh()
+    read_twice(41, {40: "walk", 55: "warp"})            # no Dry Hills
+    n = nav()
+    assert n._next_level_after(41, 41) is None          # farming: done
+    assert n._next_level_after(41, None) == 55          # exploring: onward
+
+
+def test_level_links_are_read_from_room_neighbours():
+    m = MapReader.__new__(MapReader)
+    here = [RoomRect(1, 40, 0, 0, 60, 60)]
+    rocky = [RoomRect(2, 41, 60, 0, 60, 60)]          # touches: walk
+    sewer = [RoomRect(3, 47, 900, 900, 60, 60)]       # far: an entrance
+    lv = {0x40: here, 0x41: rocky, 0x47: sewer}
+    m.level_no = lambda a: {0x40: 40, 0x41: 41, 0x47: 47}.get(a)
+    m.level_rooms = lambda a: lv.get(a, [])
+    m._near_room2 = lambda addr: [2, 3]
+    m._room2_level = lambda r2: {2: 0x41, 3: 0x47}[r2]
+    assert m.level_links(0x40) == {41: "walk", 47: "warp"}
+
+
+def test_a_town_portal_does_not_make_a_link_to_town():
+    fresh()
+    read_twice(74, {54: "warp", 40: "warp"})          # our portal stood there
+    assert {b for b, _k, _s in N.links_of(74)} >= {54}
+    assert 40 not in {b for b, _k, s in N.links_of(74) if s == "memory"}
+    read_twice(47, {40: "warp", 48: "warp"})          # the sewers: real
+    assert 40 in {b for b, _k, s in N.links_of(47) if s == "memory"}
+
+
+
+def test_a_link_into_another_act_is_dropped():
+    fresh()
+    read_twice(74, {54: "warp", 24: "warp"})          # Tower Cellar 4: Act 1
+    assert 24 not in {b for b, _k, _s in N.links_of(74)}
+
+
+if __name__ == "__main__":
+    from tests._selfrun import run
+    raise SystemExit(run(globals()))

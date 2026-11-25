@@ -28,6 +28,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 from ..logkit import get_logger
+from .. import tuning
 from ..gear import BuildProfile, Decision, GearPlan, plan_gear
 from ..belt_plan import BeltLayout, BeltView, bag_to_belt_ok, landing_column
 from ..readiness import SupplyNeeds, plan_supplies
@@ -49,6 +50,15 @@ STASH_TABS = {"personal": (105, 105), "shared": (218, 105), "gems": (331, 105),
 REPAIR_ALL = (538, 770)                       # bottom-right hammer
 GROUND_SPOT = (480, 600)                      # visible ground left of the bag
 NPC_BODY_UP = 55                              # click the body, not the feet
+# Spots on an NPC to click (right, up from the feet, 1080p pixels), and the
+# screen box of a character standing in front of it (sprites lower on the
+# screen are drawn over it). 2026-11-24: Fara's menu did not open on the
+# first click 29 times in 19 visits -- the bot and its mercenary stood in
+# front of her and took the click.
+NPC_CLICK_SPOTS = ((0, NPC_BODY_UP), (0, 35), (0, 75), (-18, 45), (18, 45),
+                   (0, 95))
+SPRITE_HALF_W, SPRITE_H, SPRITE_FOOT = 30, 135, 8
+NPC_COVER_RANGE = 8.0                           # world units round the NPC
 TOWN_ACT = {1: 1, 40: 2, 75: 3, 103: 4, 109: 5}   # town level -> act
 
 # Town NPCs (monster class) and what they do (Act 1 + Act 2)
@@ -414,6 +424,55 @@ class MemTown:
         except Exception:
             return []
 
+    # ---- our town portal: where it stands and where it leads ------------
+    # ObjectData (unit+0x10) +0x08 holds a portal's destination level (the
+    # byte that is a shrine's type or a chest's lock flags; d2go reads a
+    # portal's DestArea from it). Not checked live yet: the quest runner
+    # trusts the level it cast the portal in over this byte, and logs any
+    # disagreement.
+    PORTAL_DEST_OFF = 0x08
+
+    def portal_dest(self, u) -> Optional[int]:
+        """Level the portal `u` leads to, or None when it cannot be read
+        (or reads as a town, which a portal in town never leads to)."""
+        try:
+            from .d2r import U_DATA
+            from .d2r_map import TOWNS
+            data = self.r.src.pointer(u.addr + U_DATA)
+            raw = self.r.src.read_or_none(data, 0x10) if data else None
+            if not raw or len(raw) <= self.PORTAL_DEST_OFF:
+                return None
+            v = int(raw[self.PORTAL_DEST_OFF])
+        except Exception:
+            return None
+        if not 1 <= v <= 136 or v in TOWNS:
+            return None
+        return v
+
+    def town_portal(self):
+        """(unit or None, (x, y) or None, destination or None) of our
+        portal in this town. Its spot and destination are remembered for
+        the game: after shopping it is often too far away to be loaded
+        (2026-11-23 18:08, 18:30, 18:47, 18:53: "could not take the portal
+        back" and the waypoint instead)."""
+        game = getattr(self.nav, "_game", None)
+        try:
+            area = self.nav.area() if self.nav is not None else None
+        except Exception:
+            area = None
+        u, _p = self._nearest(UNIT_OBJECT, {TOWN_PORTAL})
+        if u is not None:
+            dest = self.portal_dest(u)
+            self._portal_seen = (game, area, (u.x, u.y), dest)
+            return u, (u.x, u.y), dest
+        seen = getattr(self, "_portal_seen", None)
+        if seen is not None and seen[0] == game and seen[1] == area:
+            return None, seen[2], seen[3]
+        return None, None, None
+
+    def forget_portal(self) -> None:
+        self._portal_seen = None
+
     def _nearest(self, utype: int, cls_set):
         p = self.r.player()
         us = self._units_of(utype, cls_set)
@@ -586,6 +645,7 @@ class MemTown:
         u, p = self._nearest(UNIT_OBJECT, {TOWN_PORTAL})
         if u is None or p is None:
             return
+        self.town_portal()                 # remember where it stands
         if math.hypot(u.x - p.x, u.y - p.y) > 8.0:
             return
         px, py = self.r.world_to_screen(u.x, u.y, p.x, p.y)
@@ -611,6 +671,87 @@ class MemTown:
                 return
             self.sleep(0.06)
 
+    NPC_HOVER_SEC = 0.2
+
+    def _click_npc(self, x: int, y: int) -> None:
+        """Move onto the NPC, let the game see it under the cursor, then
+        click. 2026-11-24 16:53-16:57: the first click on Drognan and Fara
+        missed 4 times in 4 with nothing in front of them (the cursor had
+        been on the spot for 0.08 s). Tunable: town.npc_hover_sec."""
+        self.input.move_to(int(x), int(y))
+        self.sleep(tuning.get("town.npc_hover_sec", self.NPC_HOVER_SEC))
+        self.input.click(int(x), int(y))
+
+    def _npc_covers(self, u, p) -> List[Tuple[int, int, int, int]]:
+        """Screen boxes of the characters drawn over NPC `u`: the player
+        and any monster unit (mercenary, other NPCs) near it whose feet are
+        lower on the screen."""
+        k = self.k
+        _sx, sy = self.r.world_to_screen(u.x, u.y, p.x, p.y)
+        feet = [(p.x, p.y)]
+        try:
+            for m in self.r.units((UNIT_MONSTER,), with_stats=False):
+                if getattr(m, "addr", None) == getattr(u, "addr", None) \
+                        and getattr(m, "id", None) == getattr(u, "id", None):
+                    continue
+                if math.hypot(m.x - u.x, m.y - u.y) <= NPC_COVER_RANGE:
+                    feet.append((m.x, m.y))
+        except Exception as exc:
+            logger.debug("npc cover scan failed: %s", exc)
+        boxes = []
+        for wx, wy in feet:
+            fx, fy = self.r.world_to_screen(wx, wy, p.x, p.y)
+            if fy <= sy:
+                continue                    # behind the NPC: drawn under it
+            boxes.append((int(fx - SPRITE_HALF_W * k), int(fy - SPRITE_H * k),
+                          int(fx + SPRITE_HALF_W * k),
+                          int(fy + SPRITE_FOOT * k)))
+        return boxes
+
+    def _npc_click_point(self, u, p, attempt: int = 0):
+        """((x, y), covered): where to click NPC `u`, the first spot on it,
+        starting from this attempt's, that no character in front of it
+        covers. covered is True when every spot is covered."""
+        k = self.k
+        sx, sy = self.r.world_to_screen(u.x, u.y, p.x, p.y)
+        n = len(NPC_CLICK_SPOTS)
+        order = [NPC_CLICK_SPOTS[(attempt + i) % n] for i in range(n)]
+        boxes = self._npc_covers(u, p)
+        pts = [(int(sx + dx * k), int(sy - lift * k)) for dx, lift in order]
+        for x, y in pts:
+            if not any(x0 <= x <= x1 and y0 <= y <= y1
+                       for x0, y0, x1, y1 in boxes):
+                return (x, y), False
+        return pts[0], True
+
+    def _step_behind_npc(self, u, dist: float = 3.5) -> bool:
+        """Walk to just behind NPC `u` (higher on the screen), so neither
+        the character nor what follows it stands in front of the NPC. True
+        when the character moved."""
+        if self.nav is None:
+            return False
+        goal = (u.x - dist, u.y - dist)
+        p0 = self.r.player()
+        start = (p0.x, p0.y) if p0 is not None else None
+        for _ in range(4):
+            if self.interrupted():
+                break
+            res = self.nav.move_toward(goal, why="clear view of the NPC")
+            if not getattr(res, "moved", False):
+                break
+            self.sleep(0.25)
+            q = self.r.player()
+            if q is not None and math.hypot(q.x - goal[0],
+                                            q.y - goal[1]) < 1.5:
+                break
+        q = self.r.player()
+        moved = (start is not None and q is not None
+                 and math.hypot(q.x - start[0], q.y - start[1]) > 0.5)
+        if moved:
+            logger.info("TOWN: stepped behind the NPC for a clear click")
+            self.sleep(0.3)               # the mercenary catches up
+        return moved
+
     @staticmethod
     def _npc_classes(npc: str) -> set:
         if npc == "cain":
@@ -624,7 +765,6 @@ class MemTown:
         cls_set = self._npc_classes(npc)
         if not self.walk_to(UNIT_MONSTER, cls_set, near=4.5):
             return None
-        npc_offsets = ((0, NPC_BODY_UP), (0, 35), (0, 75), (-18, 45))
         for attempt in range(tries):
             if self.interrupted():
                 return None
@@ -638,12 +778,15 @@ class MemTown:
                 if u is None or p is None:
                     return None
             sx, sy = self.r.world_to_screen(u.x, u.y, p.x, p.y)
-            dx, lift = npc_offsets[attempt % len(npc_offsets)]
-            cx_click = int(sx + dx * self.k)
-            cy_click = int(sy - lift * self.k)
-            self.input.move_to(cx_click, cy_click)
-            self.sleep(0.08)
-            self.input.click(cx_click, cy_click)
+            spot, covered = self._npc_click_point(u, p, attempt)
+            if covered and self._step_behind_npc(u):
+                u2, p2 = self._nearest(UNIT_MONSTER, cls_set)
+                if u2 is not None and p2 is not None:
+                    u, p = u2, p2
+                    sx, sy = self.r.world_to_screen(u.x, u.y, p.x, p.y)
+                    spot, covered = self._npc_click_point(u, p, attempt)
+            cx_click, cy_click = spot
+            self._click_npc(cx_click, cy_click)
             menu = None
             t_click = time.monotonic()
             end = t_click + 2.5
@@ -663,8 +806,11 @@ class MemTown:
                 if menu is None and time.monotonic() - t_click > 0.8:
                     menu = find_menu(img, near=None)
             if menu is None:
-                logger.info("TOWN: no menu after clicking %s (try %d)",
-                            npc, attempt + 1)
+                logger.info("TOWN: no menu after clicking %s (try %d) at "
+                            "(%d,%d), its feet at (%d,%d)%s", npc,
+                            attempt + 1, cx_click, cy_click, sx, sy,
+                            " -- something stood in front of it"
+                            if covered else "")
                 if attempt == tries - 1:
                     self._save_shot(f"no_menu_{npc}")
                 self.close_panels()
@@ -795,7 +941,7 @@ class MemTown:
             if u is None or p is None:
                 return False
             sx, sy = self.r.world_to_screen(u.x, u.y, p.x, p.y)
-            self.input.click(int(sx), int(sy - NPC_BODY_UP * self.k))
+            self._click_npc(*self._npc_click_point(u, p)[0])
             menu = found = None
             end = time.monotonic() + 2.5
             while time.monotonic() < end and found is None:
@@ -845,7 +991,7 @@ class MemTown:
             if u is None or p is None:
                 return False
             sx, sy = self.r.world_to_screen(u.x, u.y, p.x, p.y)
-            self.input.click(int(sx), int(sy - NPC_BODY_UP * self.k))
+            self._click_npc(*self._npc_click_point(u, p)[0])
             menu = None
             end = time.monotonic() + 2.5
             while time.monotonic() < end and menu is None:
@@ -1631,7 +1777,7 @@ class MemTown:
         if u is None or p is None:
             return False
         sx, sy = self.r.world_to_screen(u.x, u.y, p.x, p.y)
-        self.input.click(int(sx), int(sy - NPC_BODY_UP * self.k))
+        self._click_npc(*self._npc_click_point(u, p)[0])
         menu = None
         end = time.monotonic() + 2.5
         while time.monotonic() < end and menu is None:
@@ -1659,7 +1805,7 @@ class MemTown:
             self.close_panels()           # a Hire list or speech: close
             self.sleep(0.4)
             # the menu is gone after a click: open it again for the next line
-            self.input.click(int(sx), int(sy - NPC_BODY_UP * self.k))
+            self._click_npc(*self._npc_click_point(u, p)[0])
             self.sleep(0.8)
         self.close_panels()
         report.fail(f"merc: no menu line at {npc} brought the merc back "
@@ -2074,7 +2220,7 @@ class MemTown:
             if u is None or p is None:
                 return False
             sx, sy = self.r.world_to_screen(u.x, u.y, p.x, p.y)
-            self.input.click(int(sx), int(sy - NPC_BODY_UP * self.k))
+            self._click_npc(*self._npc_click_point(u, p)[0])
             menu = None
             end = time.monotonic() + 2.5
             while time.monotonic() < end and menu is None:
@@ -2101,7 +2247,7 @@ class MemTown:
                     return True
                 self.close_panels()
                 self.sleep(0.15)
-                self.input.click(int(sx), int(sy - NPC_BODY_UP * self.k))
+                self._click_npc(*self._npc_click_point(u, p)[0])
                 self.sleep(0.35)
             self.close_panels()
         return False

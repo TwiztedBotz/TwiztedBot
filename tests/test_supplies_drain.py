@@ -1,0 +1,122 @@
+"""Gold and potions drained by a stuck character, and ghost targets whose
+life cannot be read (user, 2026-11-24: "still seeing some ghost enemies
+being fired at, also ... we have stopped collecting HP, MP, and scrolls as
+needed" -- 6000 gold went on mana potions in 20 minutes while the bot was
+stuck in the Lost City: Teleport side-steps, then a potion at every 40%)."""
+
+import os as _os  # noqa: E402
+import sys as _sys  # noqa: E402
+_sys.path.insert(0, _os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+
+import types
+
+from bot.config import BotConfig
+
+
+def monitor(threats):
+    from bot.survival import SurvivalMonitor
+    sm = SurvivalMonitor.__new__(SurvivalMonitor)
+    sm.cfg = BotConfig()
+    sm._suspended_until = 0.0
+    sm.input = types.SimpleNamespace(user_control=False)
+    sm.state = types.SimpleNamespace(hp_pct=100.0, mana_pct=20.0,
+                                     merc_hp_pct=0.0, chickened=False)
+    sm._safe_in_town = lambda fresh=False: False
+    sm.is_player_dead = lambda: False
+    sm.out_of_game = lambda: False
+    sm.mem_in_game = lambda: True
+    sm._dead_reads = sm._zero_reads = 0
+    sm._last_pot = {"heal": 0.0, "rejuv": 0.0, "mana": 0.0, "merc": 0.0}
+    sm._prev_mana = 20.0
+    sm._age = lambda: ""
+    drunk = []
+    sm._drink = lambda kind, with_shift=False: drunk.append(kind) or True
+    sm._drink_blocking_rejuv = lambda kind: False
+    sm.threats_near = threats
+    return sm, drunk
+
+
+def test_no_mana_potion_out_of_a_fight():
+    sm, drunk = monitor(lambda: False)
+    sm._evaluate()
+    assert drunk == []
+
+
+def test_mana_potion_in_a_fight():
+    sm, drunk = monitor(lambda: True)
+    sm._evaluate()
+    assert drunk == ["mana"]
+
+
+def test_mana_potion_when_the_monsters_cannot_be_read():
+    def broken():
+        raise RuntimeError("no reader")
+    sm, drunk = monitor(broken)
+    sm._evaluate()
+    assert drunk == ["mana"]
+    sm, drunk = monitor(None)
+    sm._evaluate()
+    assert drunk == ["mana"]
+
+
+def test_stuck_teleport_keeps_half_the_mana():
+    from bot.memory.d2r import LEVEL, MANA, MAXMANA
+    from bot.memory.d2r_nav import MemNavigator
+    stats = {LEVEL: 19, MANA: 40, MAXMANA: 100}
+    nav = MemNavigator.__new__(MemNavigator)
+    nav.cfg = BotConfig()
+    nav.r = types.SimpleNamespace(
+        has_skill=lambda s: s == "teleport",
+        player=lambda: types.SimpleNamespace(x=0.0, y=0.0,
+                                             stats=dict(stats)))
+    nav._area = 44
+    nav.stuck = 2
+    assert not nav._can_teleport(why="looking", dist=20.0)
+    stats[MANA] = 60
+    assert nav._can_teleport(why="looking", dist=20.0)
+    stats[MANA] = 40
+    assert not nav._can_teleport(why="looking", dist=20.0, force_wall=True)
+
+
+def test_a_target_whose_life_cannot_be_read_is_dropped():
+    from bot.memory.d2r_tactics import PHANTOM_BLIND_CASTS
+    from tests.test_tactics import Map, T, make
+    tac, _ = make(Map(), flags={9: 0x08})
+    ghost = T(9, 68, 40, 20, life=-1)          # 08:02 a "unique" Sand Maggot
+    real = T(1, 19, 30, 20, life=100)
+    casts = 0
+    for _ in range(30):
+        c = tac.choose([ghost, real], (20, 20))
+        if c.target.unit_id != 9:
+            break
+        if c.action == "cast":
+            tac.note_cast(ghost)
+            casts += 1
+    assert casts == PHANTOM_BLIND_CASTS
+    assert tac.ignored(9) and c.target.unit_id == 1
+
+
+
+def test_loot_close_by_is_picked_up_on_the_way_to_an_objective():
+    """2026-11-24 17:2x: out of mana in the Arcane Sanctuary with mana
+    potions on the ground -- the loot step was skipped for the quest. User:
+    "also loot is important": the pickit's wants within a radius."""
+    import types
+    from bot.quest_runner import QuestRunner
+    r = QuestRunner.__new__(QuestRunner)
+    r._skip_clearing_here = lambda *a: True
+    r.stats = types.SimpleNamespace(items_picked=0)
+    r.pickit = types.SimpleNamespace(items_picked=0)
+    seen = {}
+
+    def sweep(max_items=10, budget_sec=25.0, only=None, radius=None):
+        seen.update(only=only, radius=radius)
+        return 2
+    r.mem_loot = types.SimpleNamespace(sweep=sweep)
+    res = r._do_loot(types.SimpleNamespace(kind="loot"))
+    assert seen == {"only": None, "radius": 30.0}
+    assert "2 item(s) picked up" in res.detail and r.stats.items_picked == 2
+
+if __name__ == "__main__":
+    from tests._selfrun import run
+    raise SystemExit(run(globals()))

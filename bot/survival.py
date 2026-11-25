@@ -79,6 +79,11 @@ class SurvivalMonitor(threading.Thread):
         self._merc_warned = False
         self._empty_warned: Dict[str, bool] = {}
         self.is_player_dead: Optional[Callable[[], bool]] = None
+        # True when a monster is near enough to fight. Mana potions are for
+        # fights: out of one, mana comes back on its own (2026-11-23 15:47:
+        # stuck in the Lost City, Teleport side-steps and a potion at every
+        # 40% drank 6 mana potions every 3 minutes -- 6000 gold in 20 min).
+        self.threats_near: Optional[Callable[[], bool]] = None
         self._failed_chickens = 0
         self._dead_reads = 0
         self._prev_mana = 100.0
@@ -571,7 +576,8 @@ class SurvivalMonitor(threading.Thread):
                        and (now - self._last_pot["mana"]) < 4.5
                        and mana >= 15.0)
         if (mana < cfg.mana_pot_pct and not mana_rising
-                and (now - self._last_pot["mana"]) > cfg.mana_cooldown_sec):
+                and (now - self._last_pot["mana"]) > cfg.mana_cooldown_sec
+                and self._fight_on()):
             if self._drink("mana") or self._drink_blocking_rejuv("mp"):
                 logger.info("Mana %.1f%% -> mana potion%s", mana, self._age())
                 self._last_pot["mana"] = now
@@ -584,6 +590,16 @@ class SurvivalMonitor(threading.Thread):
             if hp > cfg.heal_hp_pct and self._drink("heal", with_shift=True):
                 logger.info("Merc %.1f%% -> fed", merc)
                 self._last_pot["merc"] = now
+
+    def _fight_on(self) -> bool:
+        """A monster near enough to need mana for (True when unknown)."""
+        fn = self.threats_near
+        if not callable(fn):
+            return True
+        try:
+            return bool(fn())
+        except Exception:
+            return True
 
     # ------------------------------------------------------------------
 

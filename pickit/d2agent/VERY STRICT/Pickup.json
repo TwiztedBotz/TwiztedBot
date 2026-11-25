@@ -1,0 +1,167 @@
+﻿{
+  "StashGreatGloves": false,
+  "StashGreatBoots": false,
+  "StashGreatCirclets": false,
+  "StashGreatSorcOrbs": false,
+  "StashGreatAmulets": false,
+  "StashGreatRings": false,
+  "StashGreatCharms": false,
+  "StashGreatJewelry": false,
+  "StashGreatShields": false,
+  "StashGreatBodyArmor": false,
+  "StashGreatNecroHeads": false,
+  "StashGreatAsnKatars": false,
+  "StashGreatConventionalWeapons": false,
+  "Gems": [],
+  "Runes": [
+    {
+      "Code": "r20",
+      "Upgrade": true
+    },
+    {
+      "Code": "r21",
+      "Upgrade": true
+    },
+    {
+      "Code": "r22",
+      "Upgrade": true
+    },
+    {
+      "Code": "r23",
+      "Upgrade": true
+    },
+    {
+      "Code": "r24",
+      "Upgrade": true
+    },
+    {
+      "Code": "r25",
+      "Upgrade": true
+    },
+    {
+      "Code": "r26",
+      "Upgrade": false
+    },
+    {
+      "Code": "r27",
+      "Upgrade": false
+    },
+    {
+      "Code": "r28",
+      "Upgrade": false
+    },
+    {
+      "Code": "r29",
+      "Upgrade": false
+    },
+    {
+      "Code": "r30",
+      "Upgrade": false
+    },
+    {
+      "Code": "r31",
+      "Upgrade": false
+    },
+    {
+      "Code": "r32",
+      "Upgrade": false
+    },
+    {
+      "Code": "r33",
+      "Upgrade": false
+    }
+  ],
+  "Substrates": [
+    {
+      "Code": "7wa",
+      "General": false,
+      "Ethereal": true,
+      "Ed": 15,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": true,
+      "Socket5": true,
+      "Socket6": true
+    },
+    {
+      "Code": "wax",
+      "General": true,
+      "Ethereal": false,
+      "Ed": 15,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": false,
+      "Socket5": false,
+      "Socket6": true
+    },
+    {
+      "Code": "ci2",
+      "General": true,
+      "Ethereal": false,
+      "Ed": 15,
+      "Socket0": true,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": true,
+      "Socket4": false,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "gth",
+      "General": true,
+      "Ethereal": false,
+      "Ed": 15,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": true,
+      "Socket4": false,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "ne5",
+      "General": true,
+      "Ethereal": false,
+      "Ed": 15,
+      "Socket0": true,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": true,
+      "Socket4": false,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "usk",
+      "General": true,
+      "Ethereal": false,
+      "Ed": 15,
+      "Socket0": true,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": true,
+      "Socket4": false,
+      "Socket5": false,
+      "Socket6": false
+    }
+  ],
+  "Uniques": [],
+  "Sets": [],
+  "Miscs": [
+    {
+      "Code": "dhn"
+    },
+    {
+      "Code": "bey"
+    },
+    {
+      "Code": "mbr"
+    }
+  ]
+}

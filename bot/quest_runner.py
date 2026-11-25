@@ -238,10 +238,10 @@ class QuestRunner:
             if nav.in_town():
                 return True
             from .memory.d2r_map import act_of
-            from .memory.d2r_nav import WALK_LINKS
+            from .memory.d2r_nav import walk_linked
             here = nav.area()
             town_lvl = {1: 1, 2: 40, 3: 75, 4: 103, 5: 109}.get(act_of(here))
-            if town_lvl is None or town_lvl not in WALK_LINKS.get(here, ()):
+            if town_lvl is None or not walk_linked(here, town_lvl):
                 return False
             logger.info("TOWN TRIP: 0 TP scrolls and adjacent to town -- "
                         "walking back to town (%s)", why)
@@ -366,7 +366,7 @@ class QuestRunner:
     portal_from = None          # level our last town portal was cast in
     wp_known = None             # () -> set of active waypoint levels
 
-    def _portal_worth_it(self, nav) -> bool:
+    def _portal_worth_it(self, nav, origin=None) -> bool:
         """Take the open portal only if it is the quick way to the current
         target. 18:56 live: a portal left open in Tower Cellar 5 was taken
         at start while the objective was Dark Wood -- five cellar levels,
@@ -376,7 +376,8 @@ class QuestRunner:
         if not tgt:
             return True
         from .memory.d2r_nav import route_len
-        origin = self.portal_from
+        if origin is None:
+            origin = self.portal_from
         portal = route_len(origin, tgt) if origin is not None else None
         here = None
         try:
@@ -485,20 +486,87 @@ class QuestRunner:
         if town is None or nav is None or not nav.in_town():
             return False
         from .memory.d2r import UNIT_OBJECT
-        from .memory.d2r_town import PORTAL_OBJECTS
+        from .memory.d2r_town import PORTAL_OBJECTS, TOWN_PORTAL
         import math
-        u, p = town._nearest(UNIT_OBJECT, PORTAL_OBJECTS)
-        if u is None or p is None or math.hypot(u.x - p.x, u.y - p.y) > max_dist:
+        u, spot, dest = (town.town_portal() if hasattr(town, "town_portal")
+                         else (None, None, None))
+        if u is None and spot is None:
+            u, _p = town._nearest(UNIT_OBJECT, PORTAL_OBJECTS)
+            spot = (u.x, u.y) if u is not None else None
+        p = town.r.player() if getattr(town, "r", None) is not None else None
+        if spot is None or p is None:
             return False
-        if not self._portal_worth_it(nav):
+        far = math.hypot(spot[0] - p.x, spot[1] - p.y)
+        if far > max_dist and u is not None:
             return False
-        logger.info("An open town portal is %.0f away -- taking it",
-                    math.hypot(u.x - p.x, u.y - p.y))
-        town.walk_to(UNIT_OBJECT, PORTAL_OBJECTS, near=6.0, timeout=20)
+        origin = self._portal_origin(dest)
+        if not self._portal_worth_it(nav, origin):
+            return False
+        from .memory.d2r_map import level_name
+        logger.info("An open town portal %sis %.0f away -- taking it%s",
+                    "(out of sight, last seen there) " if u is None else "",
+                    far, f" (it leads to {level_name(origin)})"
+                    if origin is not None else "")
+        if u is None and not self._walk_to_portal_spot(town, nav, spot):
+            logger.info("Portal: not where it was seen -- it has closed")
+            town.forget_portal()
+            return False
+        town.walk_to(UNIT_OBJECT, {TOWN_PORTAL} if u is None
+                     else PORTAL_OBJECTS, near=6.0, timeout=20)
         ok = town.take_portal(to_town=False)
         logger.info("Portal: %s -> %s", "taken" if ok else "FAILED",
                     nav.status().get("area_name"))
+        if ok and dest is not None:
+            try:
+                here = nav.area()
+            except Exception:
+                here = None
+            if here is not None and here != dest:
+                logger.info("Portal: memory said it leads to %s, it led to "
+                            "%s", level_name(dest), level_name(here))
         return ok
+
+    def _portal_origin(self, dest):
+        """Where the open portal leads: the level we cast it in this
+        session, else the portal's own record in memory (after a restart,
+        or a portal the user cast)."""
+        cast_in = self.portal_from
+        if cast_in is not None:
+            if dest is not None and dest != cast_in:
+                from .memory.d2r_map import level_name
+                logger.info("Portal: cast in %s but memory reads %s -- "
+                            "going by where it was cast",
+                            level_name(cast_in), level_name(dest))
+            return cast_in
+        return dest
+
+    def _walk_to_portal_spot(self, town, nav, spot, timeout: float = 25.0
+                             ) -> bool:
+        """Walk back to where the portal was seen until it is loaded."""
+        import math
+        import time as _time
+        clock = getattr(self, "_clock", None) or _time.monotonic
+        end = clock() + timeout
+        stalls = 0
+        best = float("inf")
+        while clock() < end and not self._interrupted():
+            u, _sp, _d = town.town_portal()
+            if u is not None:
+                return True
+            p = town.r.player()
+            if p is None:
+                return False
+            d = math.hypot(spot[0] - p.x, spot[1] - p.y)
+            if d < 6.0:
+                return False               # standing there, nothing: closed
+            if d < best - 1.0:
+                best, stalls = d, 0
+            else:
+                stalls += 1
+                if stalls >= 6:
+                    return False
+            nav.move_toward(spot, why="town portal")
+        return False
 
     def check_readiness(self, threats_present: bool = False):
         """Go to town when the character is not fit to carry on; tidy the
@@ -570,12 +638,12 @@ class QuestRunner:
                     and inv.charges("tbk", "tsc") == 0):
                 try:
                     from .memory.d2r_map import act_of
-                    from .memory.d2r_nav import WALK_LINKS
+                    from .memory.d2r_nav import walk_linked
                     here = nav.area()
                     town_lvl = {1: 1, 2: 40, 3: 75, 4: 103, 5: 109}.get(
                         act_of(here))
                     adj_town = (town_lvl is not None
-                                and town_lvl in WALK_LINKS.get(here, ()))
+                                and walk_linked(here, town_lvl))
                 except Exception:
                     adj_town = False
                 if not adj_town:
@@ -819,6 +887,9 @@ class QuestRunner:
                 moves += 1
                 blocked = 0
             elif res.status == "cleared":
+                # every room of the level seen: the FSM may start a new
+                # game instead of sweeping it again (farming)
+                self.level_cleared = area
                 return StepResult(step, Outcome.OK, res.detail)
             elif res.status == "no_map":
                 logger.warning("memory nav: %s", res.detail)
@@ -993,10 +1064,31 @@ class QuestRunner:
                 logger.error("loot after objects failed: %s", exc)
         return n
 
+    OBJECTIVE_LOOT_RADIUS = 30.0
+
     def _do_loot(self, step: Step) -> StepResult:
         if self._skip_clearing_here():
+            # on the way to an objective what the pickit wants close by is
+            # still picked up (2026-11-24 17:2x Arcane Sanctuary: out of
+            # mana with mana potions on the ground; user: "also loot is
+            # important") -- no detours: within OBJECTIVE_LOOT_RADIUS only
+            got = 0
+            loot = getattr(self, "mem_loot", None)
+            if loot is not None:
+                from . import tuning
+                try:
+                    got = loot.sweep(max_items=6, budget_sec=10.0,
+                                     radius=tuning.get(
+                                         "loot.objective_radius",
+                                         self.OBJECTIVE_LOOT_RADIUS))
+                    self.stats.items_picked += got
+                    self.pickit.items_picked = (getattr(
+                        self.pickit, "items_picked", 0) + got)
+                except Exception as exc:
+                    logger.debug("loot on the way failed: %s", exc)
             return StepResult(step, Outcome.OK,
-                              "skipping loot (moving to objective)")
+                              "on the way to the objective: "
+                              f"{got} item(s) picked up nearby")
         loot = getattr(self, "mem_loot", None)
         if loot is not None:
             try:

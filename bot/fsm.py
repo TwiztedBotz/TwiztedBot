@@ -287,6 +287,8 @@ class BotEngine:
                     return False
                 return bool(p.dead and p.stats.get(_LIFE, 0) <= 0)
             self.survival.is_player_dead = _is_player_dead
+            self.survival.threats_near = \
+                lambda: bool(reader.hostiles(max_dist=30.0))
             # belt from memory: the survival thread drinks the right
             # column (strays first) and knows when a kind is really out
             from .belt_plan import BeltLayout, CachedBelt
@@ -1244,8 +1246,25 @@ class BotEngine:
         self._thread = threading.Thread(target=self._loop, name="FSMThread",
                                         daemon=True)
         self._thread.start()
+        self._start_hang_watch()
         self.start_ai_api()
         logger.info("Bot started (dry_run=%s)", self.cfg.dry_run)
+
+    def _start_hang_watch(self) -> None:
+        """Stop the bot when D2R stops responding (bot/hang_watch.py)."""
+        from .hang_watch import HangWatch
+        thread = self._thread
+
+        def running() -> bool:
+            return (not self._stop_flag.is_set() and thread is not None
+                    and thread.is_alive())
+
+        def on_hang(secs: float) -> None:
+            logger.error("HANG: D2R has not responded for %.0fs -- stopping "
+                         "the bot (the game needs restarting)", secs)
+            self.stop()
+
+        HangWatch(running, on_hang).start()
 
     def pause(self) -> None:
         if self.state is State.RUN_ROUTE:
@@ -1888,6 +1907,17 @@ class BotEngine:
             cp.save(self._progress_path)
             logger.info("QUEST: %s finished", obj.quest)
             return "done"
+        if obj.quest == "horadric_staff" and stage.name == "orifice" \
+                and "combine" not in cp.quest_steps(obj.quest):
+            # a staff made by hand, or before this step was saved: record
+            # it, so the planner waits for the Summoner (STEP_REQUIRES)
+            cp.mark_step(obj.quest, "combine")
+            cp.save(self._progress_path)
+            if not cp.is_done("summoner"):
+                logger.info("QUEST: horadric_staff -- the staff is made; the "
+                            "Orifice waits for the Summoner")
+                self._last_objective = None
+                return "done"
         if stage.kind in ("talk", "cube"):
             how = (f"talk to {stage.npc}" if stage.kind == "talk"
                    else "Horadric Cube, at the stash")
@@ -1985,10 +2015,13 @@ class BotEngine:
             return self._quest_portal(obj.quest, stage, portal)
         mine = [o for o in seen if o.cls in stage.objects]
         if not mine:
-            if stage.seek == "center":
-                return self._quest_seek_center(obj.quest, stage, p)
-            return False                 # keep exploring the level
-        if stage.portal:
+            return self._quest_locate(obj.quest, stage, p)
+        if stage.boss_first and self._quest_boss_first(obj.quest, stage, p):
+            return True
+        if stage.portal and stage.name == "stones":
+            # the Cairn Stones: touched in the game's order until the portal
+            # opens (the Journal's portal is not a stone puzzle: 16:55 it
+            # ran "passes over the Cairn Stones" at the Journal)
             return self._quest_stones(obj.quest, stage, mine, p)
         tries = getattr(self, "_quest_tries", None)
         game = getattr(nav, "_game", None)
@@ -2095,6 +2128,12 @@ class BotEngine:
             self._quest_inv = None
             logger.info("QUEST: %s -- picked up the quest item (%s)", quest,
                         stage.item)
+            try:
+                cp = self._progress()
+                if cp.failed.pop(cp.key(quest), None):
+                    cp.save(self._progress_path)
+            except Exception as exc:
+                logger.debug("clearing the failure count failed: %s", exc)
         else:
             tries[g.id] = tries.get(g.id, 0) + 1
             logger.warning("QUEST: %s -- the quest item did not come up "
@@ -2180,6 +2219,58 @@ class BotEngine:
                         up)
         st["clicked"].add(o.id)
         return True
+
+    def _quest_boss_first(self, quest, stage, p) -> bool:
+        """A monster of stage.boss_first is alive near the object: go for
+        it (the fight takes over in range) instead of using the object.
+        True while one is alive."""
+        import math
+        try:
+            alive = [u for u in self.d2r.hostiles(max_dist=80.0)
+                     if u.cls in stage.boss_first]
+        except Exception:
+            alive = []
+        if not alive:
+            return False
+        b = min(alive, key=lambda u: math.hypot(u.x - p.x, u.y - p.y))
+        key = (getattr(self.mem_nav, "_game", None), quest, b.cls)
+        said = self.__dict__.setdefault("_boss_first_said", set())
+        if key not in said:
+            said.add(key)
+            logger.info("QUEST: %s -- monster %d is alive: killing it before "
+                        "%s", quest, b.cls, stage.note)
+        if math.hypot(b.x - p.x, b.y - p.y) > 12.0:
+            self.mem_nav.move_toward((b.x, b.y), why=f"quest: {quest} -- "
+                                     "the boss first")
+        return True
+
+    def _quest_locate(self, quest, stage, p) -> bool:
+        """The stage's object is not loaded: find it from memory. Its
+        placement in the level first; then the stage's hint (the middle of
+        the level -- a suggestion only); then the level's branch ends. False:
+        nothing to go on, keep exploring."""
+        import math
+        nav = self.mem_nav
+        placed = None
+        goal_fn = getattr(nav, "preset_goal", None)
+        if callable(goal_fn):
+            placed = goal_fn(stage.objects, why=f"{quest}: {stage.note}")
+        if placed is not None:
+            if math.hypot(placed.x - p.x, placed.y - p.y) > 8.0:
+                move = getattr(nav, "move_far", nav.move_toward)
+                res = move((placed.x, placed.y),
+                           why=f"quest: {stage.note} (placed in memory)")
+                return bool(getattr(res, "moved", False))
+            return False                 # there: it loads, or it is gone
+        if stage.seek == "center" and self._quest_seek_center(quest, stage,
+                                                              p):
+            return True
+        ends_fn = getattr(nav, "seek_dead_ends", None)
+        if callable(ends_fn):
+            res = ends_fn(f"{quest}: {stage.note}", stage.objects)
+            if res is not None and getattr(res, "moved", False):
+                return True
+        return False                     # keep exploring the level
 
     def _quest_seek_center(self, quest, stage, p) -> bool:
         """Head for the middle of the stage's level until the object comes
@@ -3244,6 +3335,7 @@ class BotEngine:
             logger.info("FARM %s (run %d) -- target level %d, currently %d",
                         stage.farm_loop, self.farm_runs_done + 1,
                         stage.farm_until_level, self.cfg.character_level)
+            self.runner.level_cleared = None
             finished = (self.runner.run_route(route, start_index=start_idx)
                         if start_idx else self.runner.run_route(route))
             if not finished and getattr(self, "_pause_flag", None) is not None \
@@ -3297,7 +3389,8 @@ class BotEngine:
         farm_loop_name = getattr(stage, "farm_loop", None)
         if (getattr(self.cfg, "auto_new_game", False)
                 and farm_loop_name is not None
-                and farm_loop_name != "grind_here"
+                and (farm_loop_name != "grind_here"
+                     or self._farm_level_emptied())
                 and not getattr(getattr(self, "state_data", None),
                                 "chickened", False)):
             self._chicken_deadline = None
@@ -3310,6 +3403,36 @@ class BotEngine:
             self._transition(State.CHICKEN_COUNTDOWN)
             return
         self._transition(State.BETWEEN_RUNS)
+
+    def _farm_level_emptied(self) -> bool:
+        """grind_here farming: every room of the farm level seen and
+        nothing hostile left near -- a new game brings the monsters back
+        (user, 2026-11-24: "if there are no remaining enemies we should run
+        a restart cycle"). Before, the visited rooms were forgotten and the
+        cleared level swept again."""
+        from .memory.d2r_map import level_name
+        area = getattr(self.runner, "level_cleared", None)
+        if area is None:
+            return False
+        self.runner.level_cleared = None
+        obj = getattr(self, "objective", None)
+        if obj is None or getattr(obj, "kind", None) != "farm":
+            return False
+        nav = getattr(self, "mem_nav", None)
+        try:
+            if nav is not None and nav.area() != area:
+                return False
+            left = self.d2r.hostiles(max_dist=40.0) if self.d2r else []
+        except Exception as exc:
+            logger.debug("farm level check failed: %s", exc)
+            return False
+        if left:
+            logger.info("FARM: %s swept, %d monster(s) still near -- "
+                        "not restarting yet", level_name(area), len(left))
+            return False
+        logger.info("FARM: %s swept and empty -- starting a new game",
+                    level_name(area))
+        return True
 
     def _state_between_runs(self) -> None:
         if self._should_stop():

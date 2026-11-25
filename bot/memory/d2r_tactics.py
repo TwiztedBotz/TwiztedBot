@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, List, Optional, Tuple
 
 from ..logkit import get_logger
+from .. import tuning
 
 logger = get_logger("memory.tactics")
 
@@ -79,6 +80,10 @@ MAP_TTL = 0.6
 # this many casts with its life never once lower than when first shot,
 # leave it alone for PHANTOM_IGNORE_SEC, whatever the repositioning says.
 PHANTOM_CASTS = 6
+# A target whose life cannot be read at all (life -1, no percentage) was
+# never counted, so it was shot at for ever (2026-11-24 08:02, a "unique"
+# in the Far Oasis). Counted too, with a little more patience.
+PHANTOM_BLIND_CASTS = 8
 PHANTOM_IGNORE_SEC = 120.0
 
 
@@ -177,6 +182,7 @@ class Tactics:
         self._hist: Dict[int, List[float]] = {}     # id -> [casts, life]
         self._dry: Dict[int, List[float]] = {}      # id -> [casts, first life]
         self._hurt: set = set()                     # ids seen losing life
+        self._blind: Dict[int, int] = {}            # id -> casts, life unread
         self._moves: Dict[int, int] = {}
         self._ignored: Dict[int, float] = {}
         self._last_pick: Optional[int] = None
@@ -271,6 +277,7 @@ class Tactics:
             del self._ignored[unit_id]
             self._moves.pop(unit_id, None)
             self._dry.pop(unit_id, None)
+            self._blind.pop(unit_id, None)
             return False
         return True
 
@@ -285,10 +292,16 @@ class Tactics:
             self._dry.pop(t.unit_id, None)
 
     def phantom(self, t) -> bool:
-        """Shot PHANTOM_CASTS times and never once hurt."""
+        """Shot PHANTOM_CASTS times and never once hurt (PHANTOM_BLIND_CASTS
+        when its life could never be read)."""
+        if t.unit_id in self._hurt:
+            return False
         rec = self._dry.get(t.unit_id)
-        return (t.unit_id not in self._hurt and rec is not None
-                and rec[0] >= PHANTOM_CASTS)
+        if rec is not None:
+            return rec[0] >= tuning.get("tactics.phantom_casts",
+                                        PHANTOM_CASTS)
+        return self._blind.get(t.unit_id, 0) >= tuning.get(
+            "tactics.phantom_blind_casts", PHANTOM_BLIND_CASTS)
 
     @staticmethod
     def _hp(t) -> float:
@@ -303,6 +316,8 @@ class Tactics:
         else:
             rec[0] += 1
         self._note_life(t)
+        if hp < 0 and t.unit_id not in self._hurt:
+            self._blind[t.unit_id] = self._blind.get(t.unit_id, 0) + 1
         if hp >= 0 and t.unit_id not in self._hurt:
             dry = self._dry.get(t.unit_id)
             if dry is None:
@@ -313,7 +328,9 @@ class Tactics:
     def no_progress(self, t) -> bool:
         rec = self._hist.get(t.unit_id)
         hp = self._hp(t)
-        limit = getattr(self, "no_progress_casts", NO_PROGRESS_CASTS)
+        limit = tuning.get("tactics.no_progress_casts",
+                           getattr(self, "no_progress_casts",
+                                   NO_PROGRESS_CASTS))
         return (rec is not None and rec[0] >= limit
                 and hp >= 0 and hp >= rec[1])
 
@@ -359,7 +376,7 @@ class Tactics:
         n = self._moves.get(t.unit_id, 0) + 1
         self._moves[t.unit_id] = n
         self._hist.pop(t.unit_id, None)
-        if n > MAX_REPOSITIONS:
+        if n > tuning.get("tactics.max_repositions", MAX_REPOSITIONS):
             self._ignored[t.unit_id] = self.clock() + IGNORE_SEC
             logger.info("TACTICS: %s still not hit after %d moves -- leaving "
                         "it for %.0fs", describe(t.type_id,
@@ -380,10 +397,13 @@ class Tactics:
             if self.phantom(t):
                 self._ignored[t.unit_id] = self.clock() + PHANTOM_IGNORE_SEC
                 self._hist.pop(t.unit_id, None)
-                logger.info("TACTICS: %s took no damage from %d casts -- "
+                blind = t.unit_id not in self._dry
+                logger.info("TACTICS: %s took no damage from %d casts%s -- "
                             "not really there? leaving it for %.0fs",
                             describe(t.type_id, self.flags(t.unit_id)),
-                            PHANTOM_CASTS, PHANTOM_IGNORE_SEC)
+                            PHANTOM_BLIND_CASTS if blind else PHANTOM_CASTS,
+                            " (its life could not be read)" if blind else "",
+                            PHANTOM_IGNORE_SEC)
                 continue
             live.append(t)
         if not live:
@@ -427,7 +447,9 @@ class Tactics:
             return self._reposition(best, "behind a wall: walking round",
                                     player_xy=player_xy)
         if self.no_progress(best):
-            limit = getattr(self, "no_progress_casts", NO_PROGRESS_CASTS)
+            limit = tuning.get("tactics.no_progress_casts",
+                               getattr(self, "no_progress_casts",
+                                       NO_PROGRESS_CASTS))
             return self._reposition(best, f"{limit} casts, no "
                                     "damage: changing position",
                                     player_xy=player_xy)

@@ -38,6 +38,7 @@ import numpy as np
 from ..config import BotConfig
 from ..logkit import get_logger
 from .d2r import D2RReader, LEVEL, MANA, MAXMANA, UNIT_MONSTER, UNIT_OBJECT
+from .. import tuning
 from .d2r_map import (TOWN_EXIT, TOWNS, LocalMap, MapReader, RoomRect,
                       level_name)
 
@@ -132,10 +133,20 @@ WALK_EXTRA = {32: [33], 33: [32]}          # Inner Cloister -> Cathedral
 PORTAL_LINKS = {4: [38], 38: [4], 109: [121], 121: [109]}
 
 # Warps whose way in is an object, not an entrance tile: target level ->
-# object classes. Duriel's Lair opens in the true tomb once the Horadric
-# Staff is in the Orifice (object 100, the class kolbot's Duriel script
+# object classes. Duriel's Lair: placing the Horadric Staff in the Orifice
+# blasts a hole in the wall of the true tomb, next to the Orifice (user,
+# 2026-11-24); the hole is object 100 (the class kolbot's Duriel script
 # takes -- TODO verify live). warp_step clicks it like a portal.
-OBJECT_ENTRANCES = {73: frozenset({100})}
+# The Arcane Sanctuary portal in Palace Cellar 3 is object 298 (kolbot's
+# class -- TODO verify live; any other object whose interact byte reads
+# 74 is taken too, see _object_entrance). 2026-11-24 15:25: with no
+# entry here the bot clicked the stairs back to Palace Cellar 2 "for the
+# Arcane Sanctuary" and then wandered the level.
+OBJECT_ENTRANCES = {73: frozenset({100}), 74: frozenset({298})}
+# Where in the level to look for such an object first: the Arcane portal
+# stands in the middle of Palace Cellar 3; the hole into Duriel's Lair
+# opens beside the Orifice (object 152).
+OBJECT_ENTRANCE_SEEK = {74: "center", 73: ("object", 152)}
 
 # Links whose way back is not the same way: the Summoner's portal only goes
 # to the Canyon; the true tomb -> Duriel's Lair link is added per game.
@@ -219,21 +230,232 @@ def find_true_tomb(maps, levels: Optional[Dict[int, int]] = None
     return hits.pop() if len(hits) == 1 else None
 
 
+# ---- layout pieces: what each piece was seen to hold -------------------
+# A room is built from a layout piece whose number is in memory for every
+# room of the level from the start (MapReader.room_piece). Once a room's
+# placements are filled in, the objects seen there are recorded per piece
+# and saved, so in later games the piece that holds, say, Horazon's Journal
+# is known from anywhere in the level (user, 2026-11-24: "we should be able
+# to locate him from anywhere on the map ... we just know").
+PIECES_FILE = "room_pieces.json"
+_pieces: Dict[str, List[int]] = {}       # "level:piece" -> object classes
+_pieces_loaded = False
+
+
+def _load_pieces(path: str = PIECES_FILE) -> None:
+    global _pieces_loaded
+    _pieces_loaded = True
+    try:
+        import json
+        import os
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                _pieces.update({k: [int(c) for c in v]
+                                for k, v in json.load(f).items()})
+    except Exception as exc:
+        logger.debug("room pieces not read: %s", exc)
+
+
+def record_piece(level: int, piece: int, classes,
+                 path: Optional[str] = PIECES_FILE) -> bool:
+    """Objects seen placed in a room built from `piece`. True if new."""
+    if not _pieces_loaded and path:
+        _load_pieces(path)
+    key = f"{level}:{piece}"
+    have = set(_pieces.get(key, []))
+    new = set(int(c) for c in classes) - have
+    if not new and key in _pieces:
+        return False
+    _pieces[key] = sorted(have | new)
+    if path:
+        try:
+            import json
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(_pieces, f, indent=1, sort_keys=True)
+        except Exception as exc:
+            logger.debug("room pieces not saved: %s", exc)
+    return True
+
+
+def piece_holds(level: int, piece: Optional[int], classes) -> Optional[bool]:
+    """True/False when the piece has been seen with/without one of
+    `classes`, None when it has never been seen filled in."""
+    if piece is None:
+        return None
+    if not _pieces_loaded:
+        _load_pieces()
+    got = _pieces.get(f"{level}:{piece}")
+    if got is None:
+        return None
+    return any(int(c) in got for c in classes)
+
+
+# ---- the level graph: read from memory, the tables above only suggest ----
+# Each level the character stands in has its links read from memory
+# (MapReader.level_links: Room2 near lists across borders and entrances) and
+# saved to LEVEL_LINKS_FILE. For a level read from memory the tables above
+# are not used, except for links memory cannot show (an object portal, a
+# one-way quest portal). For a level never visited the tables are a
+# suggestion, logged when a route uses one (user, 2026-11-24: "Nothing
+# should be hard coded routes ... we can soft code or suggest things").
+LEVEL_LINKS_FILE = "level_links.json"
+LINK_READS_COMPLETE = 2      # reads a few seconds apart: the level's list
+_mem_links: Dict[int, Dict[int, str]] = {}
+_mem_reads: Dict[int, int] = {}
+_links_loaded = False
+_suggest_logged: set = set()
+
+
+def _suggested_links(a: int) -> List[Tuple[int, str]]:
+    out = [(b, "walk") for b in WALK_LINKS.get(a, [])]
+    out += [(b, "walk") for b in WALK_EXTRA.get(a, [])]
+    out += [(b, "warp") for b in WARP_LINKS.get(a, [])]
+    return out
+
+
+def _memory_blind(a: int, b: int) -> bool:
+    """Links room memory does not show: an object entrance or a one-way
+    portal (the Arcane Sanctuary portal, the Summoner's red portal)."""
+    return b in OBJECT_ENTRANCES or (a, b) in ONE_WAY
+
+
+def plausible_link(a: int, b: int, kind: str) -> bool:
+    """An open town portal makes the rooms near it list town rooms too
+    (2026-11-24 17:12: "Arcane Sanctuary -> Lut Gholein (warp)" was read
+    with our portal standing there). A warp into a town is taken only when
+    the level graph suggests it (the sewers, the palace)."""
+    if b in TOWNS and kind != "walk":
+        return any(nb == b for nb, _k in _suggested_links(a))
+    # the acts are separate maps: a room link never crosses one (17:28:
+    # "Arcane Sanctuary -> Tower Cellar Level 4" from a stale room)
+    try:
+        from .d2r_map import act_of
+        if act_of(a) != act_of(b):
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def load_level_links(path: str = LEVEL_LINKS_FILE) -> None:
+    global _links_loaded
+    _links_loaded = True
+    try:
+        import json
+        import os
+        if not os.path.exists(path):
+            return
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        for a, nbs in data.get("links", {}).items():
+            _mem_links[int(a)] = {int(b): str(k) for b, k in nbs.items()
+                                  if plausible_link(int(a), int(b), str(k))}
+        for a in data.get("complete", []):
+            _mem_reads[int(a)] = max(_mem_reads.get(int(a), 0),
+                                     LINK_READS_COMPLETE)
+    except Exception as exc:
+        logger.debug("level links not read: %s", exc)
+
+
+def save_level_links(path: str = LEVEL_LINKS_FILE) -> None:
+    try:
+        import json
+        data = {"links": {str(a): {str(b): k for b, k in sorted(n.items())}
+                          for a, n in sorted(_mem_links.items())},
+                "complete": sorted(a for a, n in _mem_reads.items()
+                                   if n >= LINK_READS_COMPLETE)}
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, indent=1)
+    except Exception as exc:
+        logger.debug("level links not saved: %s", exc)
+
+
+def record_level_links(a: int, links: Dict[int, str],
+                       path: Optional[str] = LEVEL_LINKS_FILE) -> bool:
+    """Links of level `a` as read from memory. Memory wins over what was
+    there; a link seen once is kept (a neighbour level not set up yet on
+    one read is not taken as no link). True when something changed."""
+    if not _links_loaded and path:
+        load_level_links(path)
+    links = {b: k for b, k in links.items() if plausible_link(a, b, k)}
+    if not links:
+        return False
+    cur = _mem_links.setdefault(a, {})
+    changed = False
+    for b, kind in links.items():
+        if cur.get(b) != kind:
+            if b not in cur:
+                logger.info("LINKS: %s -> %s (%s), read from memory",
+                            _lname(a), _lname(b), kind)
+            cur[b] = kind
+            changed = True
+    before = _mem_reads.get(a, 0)
+    _mem_reads[a] = before + 1
+    if path and (changed or (before < LINK_READS_COMPLETE
+                             <= _mem_reads[a])):
+        save_level_links(path)
+    return changed
+
+
+def _lname(no: int) -> str:
+    try:
+        return level_name(no)
+    except Exception:
+        return str(no)
+
+
+def links_of(a: int) -> List[Tuple[int, str, str]]:
+    """(neighbour, "walk" | "warp", "memory" | "suggested") for level a."""
+    if not _links_loaded:
+        load_level_links()
+    mem = _mem_links.get(a)
+    out: List[Tuple[int, str, str]] = []
+    if mem:
+        out = [(b, k, "memory") for b, k in mem.items()]
+        complete = _mem_reads.get(a, 0) >= LINK_READS_COMPLETE
+        for b, k in _suggested_links(a):
+            if b in mem:
+                continue
+            if _memory_blind(a, b) or not complete:
+                out.append((b, k, "suggested"))
+    else:
+        out = [(b, k, "suggested") for b, k in _suggested_links(a)]
+    if _true_tomb is not None and a == _true_tomb \
+            and all(b != DURIELS_LAIR for b, _k, _s in out):
+        out.append((DURIELS_LAIR, "warp", "memory"))
+    return out
+
+
 def all_links(include_portals: bool = False
               ) -> Dict[int, List[Tuple[int, str]]]:
-    """Every known link as level -> [(level, "walk" | "warp" | "portal")],
-    including this game's true tomb -> Duriel's Lair."""
-    links: Dict[int, List[Tuple[int, str]]] = {}
-    srcs = [(WALK_LINKS, "walk"), (WALK_EXTRA, "walk"), (WARP_LINKS, "warp")]
-    if include_portals:
-        srcs.append((PORTAL_LINKS, "portal"))
-    for src, kind in srcs:
-        for a, bs in src.items():
-            for b in bs:
-                links.setdefault(a, []).append((b, kind))
+    """Every known link as level -> [(level, "walk" | "warp" | "portal")]:
+    read from memory where the level has been visited, else suggested."""
+    if not _links_loaded:
+        load_level_links()
+    levels = (set(WALK_LINKS) | set(WALK_EXTRA) | set(WARP_LINKS)
+              | set(_mem_links))
     if _true_tomb is not None:
-        links.setdefault(_true_tomb, []).append((DURIELS_LAIR, "warp"))
+        levels.add(_true_tomb)
+    links: Dict[int, List[Tuple[int, str]]] = {}
+    for a in levels:
+        for b, k, _src in links_of(a):
+            links.setdefault(a, []).append((b, k))
+    if include_portals:
+        for a, bs in PORTAL_LINKS.items():
+            for b in bs:
+                links.setdefault(a, []).append((b, "portal"))
     return links
+
+
+def _log_suggested(path: List[int]) -> None:
+    """Log, once each, the suggested (not memory-read) links a route
+    leans on."""
+    for a, b in zip(path, path[1:]):
+        src = next((s for nb, _k, s in links_of(a) if nb == b), None)
+        if src == "suggested" and (a, b) not in _suggest_logged:
+            _suggest_logged.add((a, b))
+            logger.info("ROUTE: %s -> %s is a suggested link (not read from "
+                        "memory yet)", _lname(a), _lname(b))
 
 
 # Where a warp tile leads, by (level, tile class). The tile's position
@@ -295,9 +517,13 @@ def route_hop(here: int, target: int) -> Optional[Tuple[int, str]]:
                 continue
             prev[nb] = (cur, kind)
             if nb == target:
+                path = [nb]
                 step = nb
                 while prev[step][0] != here:
                     step = prev[step][0]
+                    path.append(step)
+                path.append(here)
+                _log_suggested(list(reversed(path)))
                 return step, prev[step][1]
             queue.append(nb)
     return None
@@ -329,7 +555,15 @@ def warp_linked(a: Optional[int], b: Optional[int]) -> bool:
         return False
     if _true_tomb is not None and {a, b} == {_true_tomb, DURIELS_LAIR}:
         return True
-    return b in WARP_LINKS.get(a, []) or a in WARP_LINKS.get(b, [])
+    return any(nb == b and k == "warp" for nb, k, _s in links_of(a)) or \
+        any(nb == a and k == "warp" for nb, k, _s in links_of(b))
+
+
+def walk_linked(a: Optional[int], b: Optional[int]) -> bool:
+    """Are two levels joined by a walkable border?"""
+    if a is None or b is None:
+        return False
+    return any(nb == b and k == "walk" for nb, k, _s in links_of(a))
 
 
 def walk_hop(here: int, target: int) -> Optional[int]:
@@ -341,8 +575,8 @@ def walk_hop(here: int, target: int) -> Optional[int]:
     queue = [here]
     while queue:
         cur = queue.pop(0)
-        for nb in WALK_LINKS.get(cur, []):
-            if nb in prev:
+        for nb, kind, _src in links_of(cur):
+            if kind != "walk" or nb in prev:
                 continue
             prev[nb] = cur
             if nb == target:
@@ -363,6 +597,7 @@ HEAT_CAP = 90.0
 PATH_WEIGHT = 0.1
 STUCK_MOVE = 1.0
 ROOM_FAIL_LIMIT = 6
+WARP_ROOMS_RETRY = 5.0  # s before an empty warp_rooms() is asked again
 SCREEN_MARGIN = 60
 HUD_TOP_FRACTION = 0.76
 NPC_CLEARANCE = 3.5      # never click this close to a town NPC (talks)
@@ -507,6 +742,7 @@ class MemNavigator:
         self._warp_click_lift: Optional[int] = None
         self._warp_tries: Counter = Counter()
         self._warp_rooms: Dict[Tuple[int, int], list] = {}
+        self._warp_miss: Dict[Tuple[int, int], float] = {}
         self._border_prog: Dict[int, Tuple[float, int]] = {}
         self._last_pos: Optional[Tuple[float, float]] = None
         self._last_wait_threat: bool = False
@@ -543,6 +779,7 @@ class MemNavigator:
         self.visited.clear()
         self.heat.clear()
         self.room_fail.clear()
+        self.__dict__.setdefault("_room_retried", set()).clear()
         self.exits.clear()
         self.cleared.clear()
         self.wp_done.clear()
@@ -552,6 +789,7 @@ class MemNavigator:
         self._guessed.clear()
         self._warp_tries.clear()
         self._warp_rooms.clear()
+        self.__dict__.get("_warp_miss", {}).clear()
         self._border_prog.clear()
         self._warp_click = None
         self._warp_click_lift = None
@@ -615,9 +853,35 @@ class MemNavigator:
             self.reset()
         self._game = key
 
+    LINK_READ_EVERY = 3.0        # s between reads of a level's links
+
+    def _learn_links(self, a: int) -> None:
+        """Read this level's links from memory (a few times, seconds
+        apart: a neighbour level is set up a moment after we arrive)."""
+        fn = getattr(self.maps, "level_links", None)
+        if not callable(fn):
+            return
+        reads = self.__dict__.setdefault("_link_reads", {})
+        key = (getattr(self, "_game", None), a)
+        n, last = reads.get(key, (0, 0.0))
+        now = time.monotonic()
+        if n >= LINK_READS_COMPLETE or now - last < tuning.get(
+                "nav.link_read_every", self.LINK_READ_EVERY):
+            return
+        try:
+            links = fn(self.maps.level_addr())
+        except Exception as exc:
+            logger.debug("level links read failed: %s", exc)
+            return
+        if links:
+            reads[key] = (n + 1, now)
+            record_level_links(a, links)
+
     def area(self) -> Optional[int]:
         self._check_new_game()
         a = self.maps.area()
+        if a is not None:
+            self._learn_links(a)
         if a is not None and a != self._area:
             logger.info("AREA: %s -> %s", level_name(self._area),
                         level_name(a))
@@ -964,8 +1228,24 @@ class MemNavigator:
         todo = [r for r in rooms if r.addr not in seen
                 and self.room_fail[r.addr] < ROOM_FAIL_LIMIT]
         if not todo:
+            # Rooms given up on are often only out of reach from where the
+            # bot was standing (2026-11-24 14:48-14:56 Ancient Tunnels: a
+            # corner left unexplored while it swept cleared rooms again).
+            # Each gets one more try per game before the level is done.
+            retried = self.__dict__.setdefault("_room_retried", set())
+            again = [r for r in rooms if r.addr not in seen
+                     and r.addr not in retried]
+            if again:
+                for r in again:
+                    retried.add(r.addr)
+                    self.room_fail[r.addr] = 0
+                    getattr(self, "_border_prog", {}).pop(r.addr, None)
+                logger.info("nav: %d room(s) of %s left unexplored -- "
+                            "trying them again", len(again), level_name(area))
+                todo = again
+        if not todo:
             self.cleared.add(area)
-            nxt = NEXT_LEVEL.get(area) or SIDE_RETURN.get(area)
+            nxt = self._next_level_after(area, tgt)
             if nxt:
                 return self.travel(nxt)
             self.visited[area] = set()
@@ -976,7 +1256,51 @@ class MemNavigator:
                                why=f"room {len(seen)}/{len(rooms)}")
         if not res.moved:
             self.room_fail[target.addr] += 1
+            if self.room_fail[target.addr] == ROOM_FAIL_LIMIT:
+                logger.info("nav: giving up on the room at %.0f,%.0f in %s "
+                            "for now (%s)", *target.center, level_name(area),
+                            res.detail)
         return res
+
+    def _next_level_after(self, area: int, tgt: Optional[int]
+                          ) -> Optional[int]:
+        """Where to go once this level is cleared. NEXT_LEVEL / SIDE_RETURN
+        are only suggestions: one is taken when this level's links (read
+        from memory, or suggested when not read yet) include it. With no
+        objective, an uncleared neighbour from memory comes next. None: the
+        level is done (a farm level then starts a new game)."""
+        nbs = {b: src for b, _k, src in links_of(area)}
+        said = self.__dict__.setdefault("_next_said", set())
+        key = (getattr(self, "_game", None), area)
+        quiet = key in said
+        said.add(key)
+
+        def say(*a):
+            if not quiet:
+                logger.info(*a)
+        for sug in (NEXT_LEVEL.get(area), SIDE_RETURN.get(area)):
+            if sug is None:
+                continue
+            if sug in nbs:
+                say("NEXT: %s cleared -- on to %s (suggested order, "
+                            "link %s)", level_name(area), level_name(sug),
+                            "read from memory" if nbs[sug] == "memory"
+                            else "suggested")
+                return sug
+            say("NEXT: the suggested %s is not linked to %s in "
+                        "memory -- not taken", level_name(sug),
+                        level_name(area))
+        if tgt:
+            return None
+        fresh = [b for b, src in nbs.items() if src == "memory"
+                 and b not in self.cleared and b not in TOWNS]
+        if fresh:
+            b = min(fresh)
+            say("NEXT: %s cleared -- on to %s (an uncleared "
+                        "neighbour, from memory)", level_name(area),
+                        level_name(b))
+            return b
+        return None
 
     def is_visited_world(self, wx: float, wy: float) -> Optional[bool]:
         """True if (wx, wy) lies in a room already visited in the current
@@ -1088,6 +1412,13 @@ class MemNavigator:
             logger.info("WAYPOINT: entered %s without its waypoint -- "
                         "searching for the waypoint before continuing",
                         level_name(area))
+        from .d2r_objects import WAYPOINTS
+        placed = self.preset_goal(WAYPOINTS, why=f"the {level_name(area)} "
+                                  "waypoint")
+        if placed is not None:
+            return self.move_far((placed.x, placed.y), why=f"to the "
+                                 f"{level_name(area)} waypoint (placed "
+                                 "in memory)")
         seen = self.visited.get(area, set())
         todo = [r for r in rooms if r.addr not in seen
                 and self.room_fail[r.addr] < ROOM_FAIL_LIMIT]
@@ -1150,6 +1481,13 @@ class MemNavigator:
         key = (here or -1, target)
         if key in self._warp_rooms:
             return self._warp_rooms[key]
+        # An empty answer is asked again after a few seconds: the rooms of a
+        # level next door are linked once the game has built it, and the
+        # Lost City never found the Valley of Snakes from a cached [].
+        misses = self.__dict__.setdefault("_warp_miss", {})
+        miss = misses.get(key)
+        if miss is not None and time.monotonic() - miss < WARP_ROOMS_RETRY:
+            return []
         if not hasattr(self.maps, "_near_room2"):
             return []
         out = []
@@ -1160,6 +1498,10 @@ class MemNavigator:
                 if lv and self.maps.level_no(lv) == target:
                     out.append(room)
                     break
+        if not out:
+            misses[key] = time.monotonic()
+            return out
+        misses.pop(key, None)
         self._warp_rooms[key] = out
         if out:
             logger.info("WARP: %s entrance is in %d room(s) of %s, nearest "
@@ -1186,17 +1528,322 @@ class MemNavigator:
             logger.debug("object entrance scan failed: %s", exc)
             return None
         if not found:
+            found = self._objects_leading_to(target)
+        if not found:
             return None
         o = min(found, key=lambda o: math.hypot(o.x - p.x, o.y - p.y))
-        if math.hypot(o.x - p.x, o.y - p.y) > self.OBJECT_ENTRANCE_REACH:
-            return self.move_toward((o.x, o.y), why=f"to the "
-                                    f"{level_name(target)} entrance")
+        d = math.hypot(o.x - p.x, o.y - p.y)
+        if d > tuning.get("nav.object_entrance_reach",
+                          self.OBJECT_ENTRANCE_REACH):
+            res = self.move_toward((o.x, o.y), why=f"to the "
+                                   f"{level_name(target)} entrance")
+            # an entrance in a wall (the hole into Duriel's Lair) stands on
+            # tiles that cannot be walked: when no step gets closer, click
+            # it from here if it is near enough to be on screen
+            if getattr(res, "moved", False) or d > 16.0:
+                return res
         logger.info("WARP: taking the %s entrance (object %d)",
                     level_name(target), o.cls)
         if objs.enter(o, lambda: self.area() == target):
             return NavResult("arrived", True, detail=level_name(target))
         return NavResult("blocked", False, detail=f"the {level_name(target)}"
                          " entrance did not take us")
+
+    def _objects_leading_to(self, target: int) -> list:
+        """Loaded objects of a class we do not know whose interact byte
+        (ObjectData +0x08, a portal's destination) reads `target`: the
+        way in when OBJECT_ENTRANCES has the wrong class."""
+        try:
+            from .d2r import U_DATA
+            from .d2r_objects import OBJECTS
+            units = self.r.units((UNIT_OBJECT,), with_stats=False)
+        except Exception:
+            return []
+        out = []
+        for u in units:
+            if u.cls in OBJECTS:
+                continue
+            try:
+                data = self.r.src.pointer(u.addr + U_DATA)
+                raw = self.r.src.read_or_none(data, 0x10) if data else None
+            except Exception:
+                raw = None
+            if raw and len(raw) > 0x08 and raw[0x08] == target:
+                if getattr(self, "_obj_dest_logged", None) != u.cls:
+                    self._obj_dest_logged = u.cls
+                    logger.info("WARP: object %d reads as the way to %s "
+                                "(not the class we expected)", u.cls,
+                                level_name(target))
+                out.append(u)
+        return out
+
+    def _seek_object_entrance(self, here: int, target: int, p
+                              ) -> NavResult:
+        """The way into `target` is an object that is not loaded yet:
+        walk the level's rooms to load it -- never an entrance tile, which
+        leads somewhere else."""
+        if getattr(self, "_obj_seek_logged", None) != (here, target):
+            self._obj_seek_logged = (here, target)
+            logger.info("WARP: the way into %s is a portal object -- "
+                        "searching %s for it%s", level_name(target),
+                        level_name(here),
+                        " (middle first)" if OBJECT_ENTRANCE_SEEK.get(target)
+                        == "center" else
+                        " (beside the Orifice)" if target == 73 else "")
+        placed = self.preset_goal(OBJECT_ENTRANCES.get(target, ()),
+                                  why=f"the {level_name(target)} entrance")
+        if placed is not None and math.hypot(placed.x - p.x,
+                                             placed.y - p.y) > 6.0:
+            return self.move_far((placed.x, placed.y), why=f"to the "
+                                 f"{level_name(target)} entrance "
+                                 "(placed in memory)")
+        seek = OBJECT_ENTRANCE_SEEK.get(target)
+        objs = getattr(self, "objects", None)
+        if isinstance(seek, tuple) and seek[0] == "object" \
+                and objs is not None:
+            # the entrance opens beside this object: go and stand there
+            try:
+                near = objs.find({seek[1]})
+            except Exception:
+                near = []
+            if not near:
+                pr = self.preset_goal({seek[1]}, why=f"object {seek[1]}, "
+                                      f"where the {level_name(target)} "
+                                      "entrance opens")
+                near = [pr] if pr is not None else []
+            if near:
+                o = near[0]
+                if math.hypot(o.x - p.x, o.y - p.y) > 6.0:
+                    return self.move_toward((o.x, o.y), why=f"to where the "
+                                            f"{level_name(target)} entrance "
+                                            "opens")
+                return NavResult("blocked", detail=f"at the {seek[1]} object;"
+                                 f" no {level_name(target)} entrance open")
+        lvl = self.maps.level_addr()
+        rooms = self.maps.level_rooms(lvl) if lvl else []
+        if not rooms:
+            return NavResult("no_map", detail="no rooms for this level")
+        self._mark_visited(here, rooms, p.x, p.y)
+        seen = self.visited.get(here, set())
+        todo = [r for r in rooms if r.addr not in seen
+                and self.room_fail[r.addr] < ROOM_FAIL_LIMIT]
+        if not todo:
+            self.visited[here] = set()
+            for r in rooms:
+                self.room_fail[r.addr] = 0
+            return NavResult("blocked", detail=f"{level_name(target)} "
+                             "portal not found -- searching again")
+        if OBJECT_ENTRANCE_SEEK.get(target) == "center":
+            cx = sum(r.center[0] for r in rooms) / len(rooms)
+            cy = sum(r.center[1] for r in rooms) / len(rooms)
+            goal = min(todo, key=lambda r: math.hypot(r.center[0] - cx,
+                                                      r.center[1] - cy))
+        else:
+            goal = min(todo, key=lambda r: math.hypot(r.center[0] - p.x,
+                                                      r.center[1] - p.y))
+        res = self.move_toward(goal.center, why=f"looking for the "
+                               f"{level_name(target)} portal")
+        if not res.moved:
+            self.room_fail[goal.addr] += 1
+        return res
+
+    # ---- placements and dead ends: where things are, from memory --------
+
+    def far_dist(self, goal: Tuple[float, float]) -> Optional[float]:
+        """How far the goal is along the chain of rooms (centre to centre,
+        then straight in the last room); straight-line when no chain is
+        known."""
+        p = self.r.player()
+        if p is None:
+            return None
+        straight = math.hypot(goal[0] - p.x, goal[1] - p.y)
+        maps = getattr(self, "maps", None)
+        path_fn = getattr(maps, "room_path", None)
+        if not callable(path_fn):
+            return straight
+        try:
+            lvl = maps.level_addr()
+            path = path_fn(lvl, (p.x, p.y), goal) if lvl else []
+        except Exception:
+            path = []
+        if len(path) <= 1:
+            return straight
+        pts = [(p.x, p.y)] + [r.center for r in path[1:-1]] + [goal]
+        return sum(math.hypot(b[0] - a[0], b[1] - a[1])
+                   for a, b in zip(pts, pts[1:]))
+
+    def move_far(self, goal: Tuple[float, float], why: str = "") -> NavResult:
+        """Toward a goal anywhere in this level: through the chain of rooms
+        that joins ours to the goal's (from the level layout in memory), one
+        room at a time. Straight toward the goal fails when the closest
+        walkable spot is a ledge (2026-11-24 17:12-17:13 Arcane Sanctuary:
+        from the east arm the north end is "closer" over the void, and two
+        branch ends were given up 380 away)."""
+        p = self.r.player()
+        maps = getattr(self, "maps", None)
+        path_fn = getattr(maps, "room_path", None)
+        if p is None or not callable(path_fn):
+            return self.move_toward(goal, why=why)
+        try:
+            lvl = maps.level_addr()
+            path = path_fn(lvl, (p.x, p.y), goal) if lvl else []
+        except Exception as exc:
+            logger.debug("room path failed: %s", exc)
+            path = []
+        if len(path) <= 2:
+            return self.move_toward(goal, why=why)
+        nxt = path[2] if len(path) > 3 else path[1]
+        return self.move_toward(nxt.center, why=f"{why} (room {len(path)-1} "
+                                "rooms away)")
+
+    def preset_goal(self, classes, ptype: int = 2, why: str = ""):
+        """The nearest placement (Room2 preset unit) of one of `classes` in
+        this level, or None while the game has not filled it in. Logged
+        once per game and level."""
+        maps = getattr(self, "maps", None)
+        find = getattr(maps, "find_presets", None)
+        p = self.r.player()
+        if not callable(find) or p is None or not classes:
+            return None
+        try:
+            found = find(classes, ptype)
+        except Exception as exc:
+            logger.debug("preset lookup failed: %s", exc)
+            return None
+        if not found:
+            return None
+        g = min(found, key=lambda pr: math.hypot(pr.x - p.x, pr.y - p.y))
+        self._learn_piece_of(g.room)
+        key = (getattr(self, "_game", None), self._area, g.cls)
+        logged = self.__dict__.setdefault("_preset_logged", set())
+        if key not in logged:
+            logged.add(key)
+            logger.info("MEMORY: %s placed at %.0f,%.0f (%s %d, %.0f away)",
+                        why or f"object {g.cls}", g.x, g.y,
+                        "monster" if ptype == 1 else "object", g.cls,
+                        math.hypot(g.x - p.x, g.y - p.y))
+        return g
+
+    def _learn_piece_of(self, room_addr: int) -> None:
+        """Record what the room's layout piece holds (its placements)."""
+        maps = getattr(self, "maps", None)
+        piece_fn = getattr(maps, "room_piece", None)
+        if not callable(piece_fn) or self._area is None:
+            return
+        try:
+            lvl = maps.level_addr()
+            room = next((r for r in maps.level_rooms(lvl)
+                         if r.addr == room_addr), None)
+            piece = piece_fn(room) if room is not None else None
+            here = [pr.cls for pr in maps.level_presets(lvl)
+                    if pr.room == room_addr]
+        except Exception as exc:
+            logger.debug("piece of room failed: %s", exc)
+            return
+        if piece is not None and here and record_piece(self._area, piece,
+                                                       here):
+            logger.info("MEMORY: %s layout piece %d holds objects %s -- "
+                        "remembered", level_name(self._area), piece,
+                        sorted(set(here)))
+
+    END_REACHED = 12.0           # world units from a dead-end room's centre
+    END_STALLS = 15              # tries without getting closer to an end
+
+    def seek_dead_ends(self, why: str, classes=()) -> Optional[NavResult]:
+        """Walk to the ends of this level's branches (from the room layout
+        in memory), nearest first: where a quest object or a boss that is
+        not placed yet usually is. None once every end has been reached."""
+        maps = getattr(self, "maps", None)
+        p = self.r.player()
+        if maps is None or p is None or not hasattr(maps, "dead_end_rooms"):
+            return None
+        lvl = maps.level_addr()
+        try:
+            ends = maps.dead_end_rooms(lvl) if lvl else []
+        except Exception as exc:
+            logger.debug("dead ends failed: %s", exc)
+            return None
+        if not ends:
+            return None
+        key = (getattr(self, "_game", None), self._area)
+        done = self.__dict__.setdefault("_ends_done", {}).setdefault(key, set())
+        fails = self.__dict__.setdefault("_end_fails", {})
+        # an end whose placements are in memory without what we look for
+        # is ruled out without walking there (2026-11-24 17:22: the west
+        # and east ends were filled in, neither with the Journal -- the
+        # Summoner was up the north or south arm)
+        known_end = None
+        if classes:
+            try:
+                placed = maps.level_presets(lvl)
+            except Exception:
+                placed = []
+            want = set(classes)
+            piece_fn = getattr(maps, "room_piece", None)
+            for r in ends:
+                piece = None
+                if callable(piece_fn):
+                    try:
+                        piece = piece_fn(r)
+                    except Exception:
+                        piece = None
+                here = [pr for pr in placed if pr.room == r.addr]
+                if here and piece is not None:
+                    record_piece(self._area, piece, [pr.cls for pr in here])
+                holds = piece_holds(self._area, piece, want)
+                if holds is True and r.addr not in done:
+                    known_end = r
+                    if getattr(self, "_piece_logged", None) != (key, r.addr):
+                        self._piece_logged = (key, r.addr)
+                        logger.info("NAV: %s -- the branch end at %.0f,%.0f "
+                                    "is layout piece %d, seen holding it "
+                                    "before: going there", why, r.center[0],
+                                    r.center[1], piece)
+                elif r.addr not in done and (
+                        (here and not any(pr.cls in want for pr in here))
+                        or holds is False):
+                    done.add(r.addr)
+                    logger.info("NAV: the branch end at %.0f,%.0f%s does not "
+                                "hold %s -- ruled out", r.center[0],
+                                r.center[1], f" (piece {piece})"
+                                if piece is not None else "", why)
+        for r in ends:
+            if r.contains(p.x, p.y) or math.hypot(
+                    r.center[0] - p.x, r.center[1] - p.y) < tuning.get(
+                    "nav.end_reached", self.END_REACHED):
+                done.add(r.addr)
+        todo = [r for r in ends if r.addr not in done]
+        if known_end is not None and known_end.addr not in done:
+            todo = [known_end]
+        if not todo:
+            return None
+        if getattr(self, "_ends_logged", None) != key:
+            self._ends_logged = key
+            logger.info("NAV: %s -- checking the %d branch end(s) of %s, "
+                        "nearest first", why, len(todo),
+                        level_name(self._area))
+        r = min(todo, key=lambda r: math.hypot(r.center[0] - p.x,
+                                               r.center[1] - p.y))
+        d0 = self.far_dist(r.center) or 0.0
+        res = self.move_far(r.center, why=f"{why} (branch end)")
+        # given up only when no step gets closer for a while: an end far
+        # off is not loaded yet and single moves fail during fights
+        # (2026-11-24 16:57:58: skipped the east end, 280 away, after six
+        # failed moves spread over two runs)
+        d1 = self.far_dist(r.center)
+        d1 = d0 if d1 is None else d1
+        best, stalls = fails.get(r.addr, (d0, 0))
+        if d1 < best - 2.0:
+            fails[r.addr] = (d1, 0)
+        else:
+            fails[r.addr] = (best, stalls + 1)
+            limit = tuning.get("nav.end_stalls", self.END_STALLS)
+            if stalls + 1 >= limit:
+                done.add(r.addr)
+                logger.info("NAV: no closer to the branch end at %.0f,%.0f "
+                            "in %d tries (%.0f away) -- skipping it",
+                            r.center[0], r.center[1], limit, best)
+        return res
 
     def _sweep_todo(self, here, p) -> list:
         """Rooms of this level not walked through yet (marks the ones near
@@ -1223,6 +1870,8 @@ class MemNavigator:
         res = self._object_entrance(target, p)
         if res is not None:
             return res
+        if target in OBJECT_ENTRANCES:
+            return self._seek_object_entrance(here, target, p)
         rooms = self.warp_rooms(target)
 
         def near_rooms(t) -> bool:
@@ -1359,6 +2008,50 @@ class MemNavigator:
         return NavResult("blocked", detail=f"{level_name(target)} entrance "
                          "not found")
 
+    def _walk_to_rooms(self, m: LocalMap, p, walk, dist, start, here,
+                       rooms: list, why: str) -> Optional[NavResult]:
+        """Walk toward the nearest of `rooms` not yet visited. A room whose
+        centre cannot be reached, or that the character gets no closer to
+        in four tries, is given up (room_fail). None when none is left."""
+        self._mark_visited(here, rooms, p.x, p.y)
+        seen = self.visited.get(here, set())
+        raw_dist_cache = None
+        for r in rooms:
+            if r.addr in seen or self.room_fail[r.addr] >= ROOM_FAIL_LIMIT:
+                continue
+            gc = m.cell(*r.center)
+            if gc is not None and dist[gc[1], gc[0]] < 0:
+                if raw_dist_cache is None:
+                    raw_dist_cache = distance_field(m.walk, start)
+                if raw_dist_cache[gc[1], gc[0]] < 0:
+                    self.room_fail[r.addr] = ROOM_FAIL_LIMIT
+        todo = [r for r in rooms if r.addr not in seen
+                and self.room_fail[r.addr] < ROOM_FAIL_LIMIT]
+        if not todo:
+            return None
+        target = min(todo, key=lambda r: math.hypot(
+            r.center[0] - p.x, r.center[1] - p.y))
+        d0 = math.hypot(target.center[0] - p.x, target.center[1] - p.y)
+        res = self._toward(m, p, walk, dist, target.center, why=why)
+        p2 = self.r.player()
+        d1 = (math.hypot(target.center[0] - p2.x, target.center[1] - p2.y)
+              if p2 is not None else d0)
+        if not hasattr(self, "_border_prog"):
+            self._border_prog = {}
+        best_d, stalls = self._border_prog.get(target.addr, (d0, 0))
+        if d1 < best_d - 3.0:
+            self._border_prog[target.addr] = (d1, 0)
+        else:
+            stalls += 1
+            self._border_prog[target.addr] = (best_d, stalls)
+        if not res.moved or self.stuck >= 2:
+            self.room_fail[target.addr] += 1
+        if stalls >= 4:
+            self.room_fail[target.addr] = ROOM_FAIL_LIMIT
+            logger.info("nav: giving up on the room at %.0f,%.0f (%s) -- "
+                        "no closer in 4 tries", *target.center, why)
+        return res
+
     def goto_level(self, level_no: int) -> NavResult:
         if self.area() == level_no:
             return NavResult("arrived", detail=level_name(level_no))
@@ -1399,42 +2092,9 @@ class MemNavigator:
         # rooms of the current level that border `level_no`, instead of sweeping.
         border = self.warp_rooms(level_no) if here is not None else []
         if border:
-            self._mark_visited(here, border, p.x, p.y)
-            seen = self.visited.get(here, set())
-            raw_dist_cache = None
-            for r in border:
-                if r.addr in seen or self.room_fail[r.addr] >= ROOM_FAIL_LIMIT:
-                    continue
-                gc = m.cell(*r.center)
-                if gc is not None and dist[gc[1], gc[0]] < 0:
-                    if raw_dist_cache is None:
-                        raw_dist_cache = distance_field(m.walk, start)
-                    if raw_dist_cache[gc[1], gc[0]] < 0:
-                        self.room_fail[r.addr] = ROOM_FAIL_LIMIT
-            todo_b = [r for r in border if r.addr not in seen
-                      and self.room_fail[r.addr] < ROOM_FAIL_LIMIT]
-            if todo_b:
-                target = min(todo_b, key=lambda r: math.hypot(
-                    r.center[0] - p.x, r.center[1] - p.y))
-                d0 = math.hypot(target.center[0] - p.x, target.center[1] - p.y)
-                res = self._toward(m, p, walk, dist, target.center,
-                                   why=f"to {level_name(level_no)} border")
-                p2 = self.r.player()
-                d1 = (math.hypot(target.center[0] - p2.x, target.center[1] - p2.y)
-                      if p2 is not None else d0)
-                best_d, stalls = getattr(self, "_border_prog", {}).get(
-                    target.addr, (d0, 0))
-                if not hasattr(self, "_border_prog"):
-                    self._border_prog = {}
-                if d1 < best_d - 3.0:
-                    self._border_prog[target.addr] = (d1, 0)
-                else:
-                    stalls += 1
-                    self._border_prog[target.addr] = (best_d, stalls)
-                if not res.moved or self.stuck >= 2:
-                    self.room_fail[target.addr] += 1
-                if stalls >= 4:
-                    self.room_fail[target.addr] = ROOM_FAIL_LIMIT
+            res = self._walk_to_rooms(m, p, walk, dist, start, here, border,
+                                      why=f"to {level_name(level_no)} border")
+            if res is not None:
                 return res
         addr = self._known_levels().get(level_no)
         if addr is None:
@@ -1450,14 +2110,13 @@ class MemNavigator:
                                  or level_no == TOWN_EXIT.get(here)):
             lvl = self.maps.level_addr()
             rooms = self.maps.level_rooms(lvl) if lvl else []
-            self._mark_visited(here, rooms, p.x, p.y)
-            seen = self.visited.get(here, set())
-            todo = [r for r in rooms if r.addr not in seen]
-            if todo:
-                target = min(todo, key=lambda r: math.hypot(
-                    r.center[0] - p.x, r.center[1] - p.y))
-                return self._toward(m, p, walk, dist, target.center,
-                                    why=f"looking for {level_name(level_no)}")
+            # 2026-11-23 Lost City: the nearest unvisited room could not be
+            # reached and the sweep tried it again for an hour. Rooms that
+            # make no progress are given up like border rooms are.
+            res = self._walk_to_rooms(m, p, walk, dist, start, here, rooms,
+                                      why=f"looking for {level_name(level_no)}")
+            if res is not None:
+                return res
             # Swept everything and the next level never loaded: start over.
             self.visited[here] = set()
             self.room_fail.clear()
@@ -1619,7 +2278,11 @@ class MemNavigator:
             if mana < 25:
                 return False
             if self.stuck >= 1 or force_wall:
-                return True
+                # Not below half mana: being stuck is no fight, and a wall
+                # that Teleport cannot pass took a mana potion every few
+                # side-steps (2026-11-23 Lost City).
+                maxmana = int(p.stats.get(MAXMANA, 0) or 0)
+                return not maxmana or mana >= 0.5 * maxmana
             if why in ("loot", "tactics", "jiggle"):
                 return False
             nav_cfg = getattr(self.cfg, "nav", None)

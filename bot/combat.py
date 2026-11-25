@@ -872,10 +872,15 @@ class SorceressCombat:
             self.input.cast_at(self.cfg.keys.static_field, t.x, t.y)
             time.sleep(self.cfg.timing.spell_sec())
         key = self.attack_key()
-        logger.info("CAST [%s] at %s target %d (%d,%d) %.0fpx -- %s", key,
+        life = getattr(t, "life", -1)
+        logger.info("CAST [%s] at %s target %d (%d,%d) %.0fpx -- %s "
+                    "[class %s, life %s]", key,
                     "summoner" if choice.tier >= 3 else
                     "elite" if choice.tier >= 2 else "normal",
-                    t.unit_id, t.x, t.y, t.distance_px, choice.reason)
+                    t.unit_id, t.x, t.y, t.distance_px, choice.reason,
+                    getattr(t, "type_id", "?"),
+                    life if life is not None and life >= 0 else
+                    (f"{t.life_pct:.0f}%" if t.life_pct >= 0 else "unread"))
         before = self._mana()
         self.input.cast_at(key, t.x, t.y)
         self.engage.casts += 1

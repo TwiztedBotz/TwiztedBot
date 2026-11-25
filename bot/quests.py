@@ -75,6 +75,9 @@ class Stage:
     wield: str = ""                 # item code to hold for the object
     insert: str = ""                # item code to put into the object
                                     # (the staff into the Orifice)
+    boss_first: Tuple[int, ...] = ()  # monster classes to kill before the
+                                    # object is used (the Summoner before
+                                    # his Journal)
 
 
 @dataclass
@@ -142,6 +145,7 @@ def tools_stage(f: QuestFacts) -> Optional[Stage]:
 TOWN_ACT2 = 40
 HALLS_OF_DEAD_3, CLAW_VIPER_2, MAGGOT_LAIR_3 = 60, 61, 64
 ARCANE_SANCTUARY, CANYON_MAGI = 74, 46
+MON_SUMMONER = 250
 # Harem 1-2, Palace Cellar 1-3, Arcane Sanctuary
 PALACE_LEVELS = frozenset({50, 51, 52, 53, 54, 74})
 
@@ -210,6 +214,26 @@ def horadric_staff_stage(f: QuestFacts) -> Optional[Stage]:
                  note="Staff of Kings + Viper Amulet in the cube")
 
 
+def tainted_sun_stage(f: QuestFacts) -> Optional[Stage]:
+    """Act 2: the Viper Amulet from the Tainted Sun Altar, then Drognan.
+    Normally the Horadric Staff script has already fetched the amulet (it
+    comes after the Staff of Kings), so only the talk is left. Without the
+    Staff of Kings the staff goes first: Maggot Lair is on the way."""
+    if "reward" in f.steps:
+        return None
+    if f.codes & {ITEM_VIPER_AMULET, ITEM_HORADRIC_STAFF} \
+            or "amulet" in f.steps:
+        return Stage("reward", TOWN_ACT2, "talk", npc="drognan",
+                     note="tell Drognan the sun is back")
+    if ITEM_STAFF_OF_KINGS not in f.codes and "staff" not in f.steps:
+        return Stage("staff", MAGGOT_LAIR_3, "object", (OBJ_STAFF_CHEST,),
+                     loot=True, item=ITEM_STAFF_OF_KINGS,
+                     note="the Staff of Kings in Maggot Lair 3 (on the way)")
+    return Stage("amulet", CLAW_VIPER_2, "object", (OBJ_SUN_ALTAR,),
+                 loot=True, item=ITEM_VIPER_AMULET, seek="center",
+                 note="the Viper Amulet in Claw Viper Temple 2")
+
+
 def arcane_sanctuary_stage(f: QuestFacts) -> Optional[Stage]:
     """Act 2: Drognan, then Jerhyn (the palace guards step aside), then
     Horazon's Journal in the Arcane Sanctuary and its portal to the Canyon.
@@ -223,8 +247,12 @@ def arcane_sanctuary_stage(f: QuestFacts) -> Optional[Stage]:
     if not inside and "jerhyn" not in f.steps:
         return Stage("jerhyn", TOWN_ACT2, "talk", npc="jerhyn",
                      note="Jerhyn opens the palace")
+    # 2026-11-24 16:55: the Journal was clicked over and over while the
+    # Summoner and his guards were alive -- chicken at 14% life. The Journal
+    # opens the red portal only once he is dead.
     return Stage("journal", ARCANE_SANCTUARY, "object", (OBJ_JOURNAL,),
                  portal=OBJ_RED_PORTAL, portal_to=CANYON_MAGI,
+                 boss_first=(MON_SUMMONER,),
                  note="Horazon's Journal in the Arcane Sanctuary")
 
 
@@ -354,6 +382,7 @@ SCRIPTS: Dict[str, Callable[[QuestFacts], Optional[Stage]]] = {
     "tools_of_the_trade": tools_stage,
     "horadric_cube": horadric_cube_stage,
     "horadric_staff": horadric_staff_stage,
+    "tainted_sun": tainted_sun_stage,
     "arcane_sanctuary": arcane_sanctuary_stage,
     "gidbinn": gidbinn_stage,
     "lam_esen": lam_esen_stage,

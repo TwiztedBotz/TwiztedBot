@@ -44,6 +44,23 @@ PATH_ROOM1 = 0x20
 R1_NEAR, R1_ROOM2, R1_COLL, R1_NNEAR, R1_RECT = 0x00, 0x18, 0x38, 0x40, 0x80
 R2_NEAR, R2_NNEAR, R2_NEXT, R2_ROOM1 = 0x10, 0x18, 0x48, 0x58
 R2_TILES, R2_LEVEL = 0x60, 0x90
+# Room2 +0x98: the room's preset units (what the level layout places there:
+# objects, monsters), a linked list. PresetUnit: +0x04 class, +0x08 x,
+# +0x10 next, +0x20 type (1 monster, 2 object), +0x24 y; x/y in world
+# units from the room's corner. Verified live 2026-11-24 in the Arcane
+# Sanctuary: the waypoint (402) at 25449,5449 and four torches (102, 196)
+# matched the loaded units exactly. The game fills a room's list only for
+# some rooms (not all of a level at once), so a missing preset is "not
+# known yet", not "not there".
+R2_PRESET = 0x98
+# Room2 +0x40 -> a struct whose first u32 is the layout piece the room is
+# built from (its LvlPrest def). Live 2026-11-24: all 49 rooms of Lut Gholein
+# read 301; the four Arcane Sanctuary arm ends read 510, 511, 513, 528 --
+# each a different piece. Known for every room, filled in or not, so a
+# piece learned to hold something is recognised from anywhere.
+R2_PIECE = 0x40
+PU_CLS, PU_X, PU_NEXT, PU_TYPE, PU_Y = 0x04, 0x08, 0x10, 0x20, 0x24
+PRESET_MONSTER, PRESET_OBJECT = 1, 2
 LV_ROOM2_FIRST, LV_TILES, LV_NEXT, LV_NO = 0x10, 0x24, 0x1B8, 0x1F8
 COLL_RECT, COLL_MAP = 0x00, 0x20
 TILE = 5
@@ -144,6 +161,15 @@ class RoomRect:
 
 
 @dataclass
+class Preset:
+    type: int                # 1 monster, 2 object
+    cls: int
+    x: float                 # world units
+    y: float
+    room: int                # Room2
+
+
+@dataclass
 class LocalMap:
     """Collision of the loaded rooms around the player, one cell per world
     unit. walk[y, x] is True where the character can stand."""
@@ -177,6 +203,8 @@ class MapReader:
     MAX_NEAR = 64
     MAX_ROOMS = 2000
     MAX_LEVELS = 256
+    MAX_PRESETS = 128         # per room
+    PRESET_TTL = 1.0          # s: rooms' lists fill in as the level loads
 
     def __init__(self, reader: D2RReader):
         self.r = reader
@@ -184,6 +212,7 @@ class MapReader:
         self._coll_cache: Dict[Tuple[int, int, int], np.ndarray] = {}
         self._rooms_cache: Dict[int, List[RoomRect]] = {}
         self._levelno_cache: Dict[int, int] = {}
+        self._preset_cache: Dict[int, Tuple[float, List[Preset]]] = {}
         self.last_error = ""
 
     def reset(self) -> None:
@@ -191,6 +220,7 @@ class MapReader:
         self._coll_cache.clear()
         self._rooms_cache.clear()
         self._levelno_cache.clear()
+        self._preset_cache.clear()
 
     def game_key(self) -> Optional[Tuple[int, int]]:
         """(player address, map seed) -- changes with every new game."""
@@ -313,6 +343,160 @@ class MapReader:
         if out:
             self._rooms_cache[level_addr] = out
         return out
+
+    def room_piece(self, room: RoomRect) -> Optional[int]:
+        """The layout piece (LvlPrest def) the room is built from."""
+        ptr = self.src.pointer(room.addr + R2_PIECE)
+        v = self.src.u32(ptr) if ptr else None
+        return v if v is not None and 0 < v < 5000 else None
+
+    # ---- preset units ----------------------------------------------------
+
+    def room_presets(self, room: RoomRect) -> List[Preset]:
+        """The preset units the game has filled in for this room."""
+        out: List[Preset] = []
+        ptr = self.src.pointer(room.addr + R2_PRESET)
+        seen = set()
+        while ptr and ptr not in seen and len(out) < self.MAX_PRESETS:
+            seen.add(ptr)
+            raw = self.src.read_or_none(ptr, PU_Y + 4)
+            if raw is None or len(raw) < PU_Y + 4:
+                break
+            cls, px = struct.unpack_from("<2I", raw, PU_CLS)
+            typ, py = struct.unpack_from("<2I", raw, PU_TYPE)
+            # sanity: a preset lies inside (or on the edge of) its room
+            if typ in (PRESET_MONSTER, PRESET_OBJECT) and cls < 2000 \
+                    and px <= room.w + TILE and py <= room.h + TILE:
+                out.append(Preset(typ, cls, room.x + px, room.y + py,
+                                  room.addr))
+            ptr = struct.unpack_from("<Q", raw, PU_NEXT)[0]
+        return out
+
+    def level_presets(self, level_addr: int) -> List[Preset]:
+        """Every preset unit of a level known so far (re-read each second:
+        rooms get their lists as the level loads)."""
+        import time
+        if not level_addr:
+            return []
+        now = time.monotonic()
+        hit = self._preset_cache.get(level_addr)
+        if hit is not None and now - hit[0] < self.PRESET_TTL:
+            return hit[1]
+        out: List[Preset] = []
+        for room in self.level_rooms(level_addr):
+            try:
+                out.extend(self.room_presets(room))
+            except Exception as exc:
+                logger.debug("presets of room %x: %s", room.addr, exc)
+        self._preset_cache[level_addr] = (now, out)
+        return out
+
+    def find_presets(self, classes, ptype: int = PRESET_OBJECT,
+                     level_addr: Optional[int] = None) -> List[Preset]:
+        """Presets of the given classes in this level (or `level_addr`)."""
+        classes = set(classes)
+        lvl = level_addr or self.level_addr()
+        return [pr for pr in self.level_presets(lvl)
+                if pr.type == ptype and pr.cls in classes]
+
+    LINK_TOUCH = TILE            # rooms this close share a border
+
+    def level_links(self, level_addr: int) -> Dict[int, str]:
+        """Levels this level links to, read from memory: a Room2's near
+        list holds the rooms across its borders AND across its entrances
+        (stairs, cave mouths). "walk" when a room of the other level
+        touches one of ours, else "warp". Empty when the level's rooms are
+        not in memory."""
+        here = self.level_no(level_addr) if level_addr else None
+        rooms = self.level_rooms(level_addr) if level_addr else []
+        out: Dict[int, str] = {}
+        if not here or not rooms:
+            return out
+        t = self.LINK_TOUCH
+        other_rooms: Dict[int, List[RoomRect]] = {}
+        for room in rooms:
+            for n2 in self._near_room2(room.addr):
+                lv = self._room2_level(n2)
+                no = self.level_no(lv) if lv else None
+                if not no or no == here:
+                    continue
+                if no not in other_rooms:
+                    other_rooms[no] = self.level_rooms(lv)
+                walk = any(room.x - t <= o.x + o.w and o.x - t <= room.x
+                           + room.w and room.y - t <= o.y + o.h and o.y - t
+                           <= room.y + room.h for o in other_rooms[no])
+                if walk or out.get(no) != "walk":
+                    out[no] = "walk" if walk else "warp"
+        return out
+
+    @staticmethod
+    def share_edge(a: RoomRect, b: RoomRect) -> bool:
+        """Two rooms side by side (a shared edge, not just a corner)."""
+        ox = min(a.x + a.w, b.x + b.w) - max(a.x, b.x)
+        oy = min(a.y + a.h, b.y + b.h) - max(a.y, b.y)
+        if a.x + a.w == b.x or b.x + b.w == a.x:
+            return oy > 0
+        if a.y + a.h == b.y or b.y + b.h == a.y:
+            return ox > 0
+        return False
+
+    def room_graph(self, level_addr: int) -> Dict[int, List[RoomRect]]:
+        """Room2 -> the rooms of the same level sharing an edge with it.
+        A Room2's near list holds every room around it, so the shared
+        edges are worked out from the rooms' rectangles."""
+        rooms = self.level_rooms(level_addr)
+        cache = self.__dict__.setdefault("_graph_cache", {})
+        hit = cache.get(level_addr)
+        if hit is not None and hit[0] == len(rooms):
+            return hit[1]
+        graph: Dict[int, List[RoomRect]] = {r.addr: [] for r in rooms}
+        for i, a in enumerate(rooms):
+            for b in rooms[i + 1:]:
+                if self.share_edge(a, b):
+                    graph[a.addr].append(b)
+                    graph[b.addr].append(a)
+        cache[level_addr] = (len(rooms), graph)
+        return graph
+
+    def dead_end_rooms(self, level_addr: int) -> List[RoomRect]:
+        """Rooms of a level that share an edge with only one other room of
+        it: the ends of its branches (the four arm ends of the Arcane
+        Sanctuary)."""
+        graph = self.room_graph(level_addr)
+        return [r for r in self.level_rooms(level_addr)
+                if len(graph.get(r.addr, ())) == 1]
+
+    def room_path(self, level_addr: int, start: Tuple[float, float],
+                  goal: Tuple[float, float]) -> List[RoomRect]:
+        """Rooms from the one at `start` to the one at `goal`, over shared
+        edges (breadth first); [] when either is outside the level's rooms
+        or no chain of rooms joins them."""
+        rooms = self.level_rooms(level_addr)
+        a = next((r for r in rooms if r.contains(*start)), None)
+        b = next((r for r in rooms if r.contains(*goal)), None)
+        if a is None or b is None:
+            return []
+        if a.addr == b.addr:
+            return [a]
+        graph = self.room_graph(level_addr)
+        prev = {a.addr: None}
+        by_addr = {r.addr: r for r in rooms}
+        queue = [a.addr]
+        while queue:
+            cur = queue.pop(0)
+            if cur == b.addr:
+                break
+            for nb in graph.get(cur, ()):
+                if nb.addr not in prev:
+                    prev[nb.addr] = cur
+                    queue.append(nb.addr)
+        if b.addr not in prev:
+            return []
+        path, cur = [], b.addr
+        while cur is not None:
+            path.append(by_addr[cur])
+            cur = prev[cur]
+        return list(reversed(path))
 
     # ---- collision -------------------------------------------------------
 

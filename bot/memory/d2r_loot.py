@@ -482,7 +482,10 @@ class MemLoot:
         return any(u.id == item_id
                    for u in self.r.units((UNIT_ITEM,), with_stats=False))
 
-    def sweep(self, max_items: int = 10, budget_sec: float = 25.0) -> int:
+    def sweep(self, max_items: int = 10, budget_sec: float = 25.0,
+              only=None, radius: Optional[float] = None) -> int:
+        """Pick up what the rules want, nearest first. `only` keeps the
+        items it returns True for; `radius` keeps those that close."""
         game = getattr(self.nav, "_game", None)
         if game != getattr(self, "_game", None):
             self._given_up.clear()          # item ids restart every game
@@ -498,12 +501,17 @@ class MemLoot:
                 logger.info("loot: monsters back in range -- stopping")
                 break
             items = [i for i in self.wanted() if tries[i.id] < MAX_TRIES]
-            if not items:
-                break
-            it = items[0]
+            if only is not None:
+                items = [i for i in items if only(i)]
             p = self.r.player()
             if p is None:
                 break
+            if radius is not None:
+                items = [i for i in items
+                         if math.hypot(i.x - p.x, i.y - p.y) <= radius]
+            if not items:
+                break
+            it = items[0]
             d = math.hypot(it.x - p.x, it.y - p.y)
             if d > PICK_RANGE and self.nav is not None:
                 res = self.nav.move_toward((it.x, it.y), why="loot")

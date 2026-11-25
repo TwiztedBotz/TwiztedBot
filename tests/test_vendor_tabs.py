@@ -97,9 +97,14 @@ def test_other_vendors_stock_is_left_out():
     staff2 = types.SimpleNamespace(id=2965, flags=0x2000)
     axe = types.SimpleNamespace(id=3001, flags=0x2000)
     lists = {0xA: [staff1, staff2], 0xC: []}           # Akara, Charsi
-    real_items, real_vendor = T.items_of, T.vendor_items
+    real = (T.items_of, T.vendor_items, T.unit_copies, T.store_item_groups)
     T.items_of = lambda r, addr, *a: list(lists.get(addr, []))
     T.vendor_items = lambda r, cls: [staff1, staff2, axe]
+    # no other unit copies and no store groups: the legacy fallback
+    # (the stub reader has no unit table; without these the scan raised
+    # and vendor_stock returned [])
+    T.unit_copies = lambda r, utype, cls: []
+    T.store_item_groups = lambda r: {}
     try:
         town = T.MemTown.__new__(T.MemTown)
         town.r = types.SimpleNamespace(src=types.SimpleNamespace(
@@ -110,4 +115,34 @@ def test_other_vendors_stock_is_left_out():
         town.nav._game = 2                       # new game: ids restart
         assert [s.id for s in town.vendor_stock(0xC)] == [2964, 2965, 3001]
     finally:
-        T.items_of, T.vendor_items = real_items, real_vendor
+        (T.items_of, T.vendor_items, T.unit_copies,
+         T.store_item_groups) = real
+
+
+def test_store_groups_of_another_vendor_are_left_out_until_a_new_game():
+    # the store-group scan: Akara's group is not offered at Charsi in the
+    # same game, and is again once a new game restarts the ids
+    import types
+    from bot.memory import d2r_town as T
+    staff = types.SimpleNamespace(id=2964, flags=0x2000)
+    staff2 = types.SimpleNamespace(id=2965, flags=0x2000)
+    axe = types.SimpleNamespace(id=3001, flags=0x2000)
+    lists = {0xA: [staff, staff2], 0xC: []}            # Akara, Charsi
+    real = (T.items_of, T.unit_copies, T.store_item_groups)
+    T.items_of = lambda r, addr, *a: list(lists.get(addr, []))
+    T.unit_copies = lambda r, utype, cls: []
+    T.store_item_groups = lambda r: {0x100: [staff, staff2], 0x200: [axe]}
+    try:
+        town = T.MemTown.__new__(T.MemTown)
+        town.r = types.SimpleNamespace(src=types.SimpleNamespace(
+            u32=lambda a: {0xA + 4: 148, 0xC + 4: 154}[a]))
+        town.nav = types.SimpleNamespace(_game=1)
+        assert [s.id for s in town.vendor_stock(0xA)] == [2964, 2965]
+        # the bigger group is Akara's: left out at Charsi
+        assert [s.id for s in town.vendor_stock(0xC)] == [3001]
+        town.nav._game = 2                       # new game: ids restart
+        # nothing known yet this game: the bigger group is offered again
+        assert [s.id for s in town.vendor_stock(0xC)] == [2964, 2965]
+        assert 148 not in town._stock_ids        # Akara forgotten
+    finally:
+        T.items_of, T.unit_copies, T.store_item_groups = real

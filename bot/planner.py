@@ -31,8 +31,8 @@ prerequisites (Quest.requires) follow the usual way through the game:
   Act 1  Den of Evil, Sisters' Burial Grounds (Blood Raven), The Search for
          Cain, The Forgotten Tower (Countess), Tools of the Trade, Andariel.
   Act 2  The Horadric Cube (Halls of the Dead 3, first: it is
-         needed for the staff and Khalim's Will), Radament, the Horadric Staff (cube, scroll, shaft, and the amulet
-         from the Tainted Sun quest), the Arcane Sanctuary and the Summoner
+         needed for the staff and Khalim's Will), Radament, the Horadric Staff (the Staff of Kings in Maggot
+         Lair first, then the amulet from the Tainted Sun quest), the Arcane Sanctuary and the Summoner
          -- all needed to open Tal Rasha's tomb -- then Duriel.
   Act 3  Golden Bird (a drop), Blade of the Old Religion (Gidbinn), Lam
          Esen's Tome, the Blackened Temple (the council, who drop Khalim's
@@ -192,12 +192,18 @@ DEFAULT_QUESTS = [
           "the Horadric Cube (staff, Khalim's Will, recipes)"),
     Quest("radament", 2, 49, {"normal": 18, "nightmare": 48, "hell": 91},
           "1 skill point (book)"),
-    Quest("tainted_sun", 2, 61, {"normal": 19, "nightmare": 50, "hell": 80},
-          "Viper Amulet (staff part)", main=True),
-    Quest("horadric_staff", 2, 64, {"normal": 20, "nightmare": 51,
+    # The staff before the amulet: Maggot Lair hangs off the Far Oasis, on
+    # the way to the Lost City and the Valley of Snakes. User, 2026-11-23:
+    # "we are skipping maggot lair for the staff" -- the Tainted Sun came
+    # first and the staff had to wait for it. The staff script fetches the
+    # Staff of Kings, then the Viper Amulet, then makes the staff; the
+    # Tainted Sun is then only Drognan.
+    Quest("horadric_staff", 2, 64, {"normal": 19, "nightmare": 50,
                                     "hell": 80},
           "Horadric Staff: opens Tal Rasha's tomb", main=True,
-          requires=["horadric_cube", "tainted_sun"]),
+          requires=["horadric_cube"]),
+    Quest("tainted_sun", 2, 61, {"normal": 19, "nightmare": 50, "hell": 80},
+          "Viper Amulet (staff part)", main=True),
     Quest("arcane_sanctuary", 2, 74, {"normal": 21, "nightmare": 52,
                                       "hell": 80},
           "way to the Summoner", main=True,
@@ -436,6 +442,11 @@ class CharProgress:
         got = self.steps.setdefault(self.key(quest), [])
         if step not in got:
             got.append(step)
+            # a step done is progress: earlier failures no longer count
+            # (2026-11-24 13:13: three misses at the Tainted Sun altar,
+            # then the amulet and the staff, and the planner still had
+            # horadric_staff as "gave up")
+            self.failed.pop(self.key(quest), None)
 
     def mark_claimed(self, quest: str) -> None:
         self.mark_done(quest)
@@ -575,6 +586,27 @@ PRIORITIES = ("auto", "questing", "leveling", "farming")
 QUEST_EARLY_LEVELS = 3        # "questing": take quests this many levels early
 
 
+# A quest that, past a step, waits for another quest. The Horadric Staff is
+# made in Act 2 town, but it goes into the Orifice in the true Tal Rasha's
+# Tomb, and the tombs are in the Canyon of the Magi, reached through the
+# portal the Summoner's death opens (2026-11-24 13:15: the staff was made
+# at level 20, before the Arcane Sanctuary).
+STEP_REQUIRES = {
+    "horadric_staff": ("combine", ["summoner"]),
+}
+
+
+def _blocked_by(q: "Quest", cp: "CharProgress") -> List[str]:
+    """The quests `q` waits for now: its own requires, and those of a
+    step it has reached."""
+    blocked = [r for r in q.requires if not cp.is_done(r)]
+    step = STEP_REQUIRES.get(q.key)
+    if step is not None and step[0] in cp.quest_steps(q.key):
+        blocked += [r for r in step[1]
+                    if not cp.is_done(r) and r not in blocked]
+    return blocked
+
+
 def next_objective(level: int, prog: Progression, cp: CharProgress,
                    ready: bool = True, ready_why: str = "",
                    can_do: Optional[set] = None, priority: str = "auto",
@@ -630,9 +662,9 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
                 why = "the bot cannot do it yet"
             elif cp.failed.get(cp.key(q.key), 0) >= 3:
                 why = "failed 3 times"
-            elif [r for r in q.requires if not cp.is_done(r)]:
+            elif _blocked_by(q, cp):
                 why = "needs " + ", ".join(
-                    quest_title(r) for r in q.requires if not cp.is_done(r))
+                    quest_title(r) for r in _blocked_by(q, cp))
             if why is None:
                 return Objective("boss" if q.boss else "quest", q.area,
                                  f"your pick on the Setup tab: {q.reward}",
@@ -651,7 +683,7 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
         if can_do is not None and q.key not in can_do:
             skipped.append(q.key)
             continue
-        blocked = [r for r in q.requires if not cp.is_done(r)]
+        blocked = _blocked_by(q, cp)
         if blocked:
             skipped.append(f"{q.key} (needs {', '.join(blocked)})")
             continue

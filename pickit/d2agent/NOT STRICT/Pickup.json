@@ -1,0 +1,1062 @@
+﻿{
+  "StashGreatGloves": false,
+  "StashGreatBoots": false,
+  "StashGreatCirclets": false,
+  "StashGreatSorcOrbs": false,
+  "StashGreatAmulets": false,
+  "StashGreatRings": false,
+  "StashGreatCharms": false,
+  "StashGreatJewelry": false,
+  "StashGreatShields": false,
+  "StashGreatBodyArmor": false,
+  "StashGreatNecroHeads": false,
+  "StashGreatAsnKatars": false,
+  "StashGreatConventionalWeapons": false,
+  "Gems": [
+    {
+      "Code": "gzv",
+      "Upgrade": true
+    },
+    {
+      "Code": "gpv",
+      "Upgrade": false
+    },
+    {
+      "Code": "glb",
+      "Upgrade": true
+    },
+    {
+      "Code": "gpb",
+      "Upgrade": false
+    },
+    {
+      "Code": "glg",
+      "Upgrade": true
+    },
+    {
+      "Code": "gpg",
+      "Upgrade": false
+    },
+    {
+      "Code": "glr",
+      "Upgrade": true
+    },
+    {
+      "Code": "gpr",
+      "Upgrade": false
+    },
+    {
+      "Code": "glw",
+      "Upgrade": true
+    },
+    {
+      "Code": "gpw",
+      "Upgrade": false
+    },
+    {
+      "Code": "gly",
+      "Upgrade": true
+    },
+    {
+      "Code": "gpy",
+      "Upgrade": false
+    },
+    {
+      "Code": "skl",
+      "Upgrade": true
+    },
+    {
+      "Code": "skz",
+      "Upgrade": false
+    }
+  ],
+  "Runes": [
+    {
+      "Code": "r01",
+      "Upgrade": false
+    },
+    {
+      "Code": "r03",
+      "Upgrade": false
+    },
+    {
+      "Code": "r05",
+      "Upgrade": false
+    },
+    {
+      "Code": "r07",
+      "Upgrade": false
+    },
+    {
+      "Code": "r08",
+      "Upgrade": false
+    },
+    {
+      "Code": "r09",
+      "Upgrade": false
+    },
+    {
+      "Code": "r10",
+      "Upgrade": false
+    },
+    {
+      "Code": "r11",
+      "Upgrade": false
+    },
+    {
+      "Code": "r12",
+      "Upgrade": false
+    },
+    {
+      "Code": "r13",
+      "Upgrade": false
+    },
+    {
+      "Code": "r14",
+      "Upgrade": false
+    },
+    {
+      "Code": "r15",
+      "Upgrade": false
+    },
+    {
+      "Code": "r18",
+      "Upgrade": false
+    },
+    {
+      "Code": "r20",
+      "Upgrade": false
+    },
+    {
+      "Code": "r21",
+      "Upgrade": false
+    },
+    {
+      "Code": "r22",
+      "Upgrade": false
+    },
+    {
+      "Code": "r23",
+      "Upgrade": false
+    },
+    {
+      "Code": "r24",
+      "Upgrade": false
+    },
+    {
+      "Code": "r25",
+      "Upgrade": false
+    },
+    {
+      "Code": "r26",
+      "Upgrade": false
+    },
+    {
+      "Code": "r27",
+      "Upgrade": false
+    },
+    {
+      "Code": "r28",
+      "Upgrade": false
+    },
+    {
+      "Code": "r29",
+      "Upgrade": false
+    },
+    {
+      "Code": "r30",
+      "Upgrade": false
+    },
+    {
+      "Code": "r31",
+      "Upgrade": false
+    },
+    {
+      "Code": "r32",
+      "Upgrade": false
+    },
+    {
+      "Code": "r33",
+      "Upgrade": false
+    }
+  ],
+  "Substrates": [
+    {
+      "Code": "7gd",
+      "General": true,
+      "Ethereal": false,
+      "Ed": 0,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": false,
+      "Socket5": true,
+      "Socket6": true
+    },
+    {
+      "Code": "7h7",
+      "General": true,
+      "Ethereal": true,
+      "Ed": 0,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": true,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "7wa",
+      "General": false,
+      "Ethereal": true,
+      "Ed": 15,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": true,
+      "Socket5": true,
+      "Socket6": true
+    },
+    {
+      "Code": "9h9",
+      "General": true,
+      "Ethereal": true,
+      "Ed": 0,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": true,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "9pa",
+      "General": true,
+      "Ethereal": true,
+      "Ed": 0,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": true,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "9s8",
+      "General": true,
+      "Ethereal": true,
+      "Ed": 0,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": true,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "9vo",
+      "General": true,
+      "Ethereal": true,
+      "Ed": 0,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": true,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "9wc",
+      "General": true,
+      "Ethereal": true,
+      "Ed": 0,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": true,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "crs",
+      "General": false,
+      "Ethereal": true,
+      "Ed": 0,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": true,
+      "Socket5": true,
+      "Socket6": false
+    },
+    {
+      "Code": "hal",
+      "General": true,
+      "Ethereal": true,
+      "Ed": 0,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": true,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "pax",
+      "General": true,
+      "Ethereal": true,
+      "Ed": 0,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": true,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "scy",
+      "General": false,
+      "Ethereal": true,
+      "Ed": 0,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": true,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "vou",
+      "General": true,
+      "Ethereal": true,
+      "Ed": 0,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": true,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "wax",
+      "General": true,
+      "Ethereal": false,
+      "Ed": 15,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": false,
+      "Socket5": false,
+      "Socket6": true
+    },
+    {
+      "Code": "wsc",
+      "General": true,
+      "Ethereal": true,
+      "Ed": 0,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": false,
+      "Socket4": true,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "ci2",
+      "General": true,
+      "Ethereal": false,
+      "Ed": 15,
+      "Socket0": true,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": true,
+      "Socket4": false,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "gth",
+      "General": true,
+      "Ethereal": false,
+      "Ed": 15,
+      "Socket0": false,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": true,
+      "Socket4": false,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "ne5",
+      "General": true,
+      "Ethereal": false,
+      "Ed": 15,
+      "Socket0": true,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": true,
+      "Socket4": false,
+      "Socket5": false,
+      "Socket6": false
+    },
+    {
+      "Code": "usk",
+      "General": true,
+      "Ethereal": false,
+      "Ed": 15,
+      "Socket0": true,
+      "Socket1": false,
+      "Socket2": false,
+      "Socket3": true,
+      "Socket4": false,
+      "Socket5": false,
+      "Socket6": false
+    }
+  ],
+  "Uniques": [
+    {
+      "Code": "Azurewrath",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "The Jade Tan Do",
+      "General": false,
+      "Ethereal": false
+    },
+    {
+      "Code": "Irices Shard",
+      "General": false,
+      "Ethereal": false
+    },
+    {
+      "Code": "Tarnhelm",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Twitchthroe",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Goldskin",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Magefist",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Hotspur",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Goblin Toe",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Tearhaunch",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Lenyms Cord",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Goldwrap",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Nokozan Relic",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "The Eye of Etlich",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "The Mahim-Oak Curio",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Nagelring",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Manald Heal",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Suicide Branch",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Rockstopper",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Stealskull",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Crown of Thieves",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Vampiregaze",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "The Spirit Shroud",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Shaftstop",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Duriel's Shell",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Skullder's Ire",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Guardian Angel",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Toothrow",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Atma's Wail",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Black Hades",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Visceratuant",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Mosers Blessed Circle",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Kerke's Sanctuary",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Infernostride",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Waterwalk",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Silkweave",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Wartraveler",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Gorerider",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Gloomstrap",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Arkaine's Valor",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Lightsabre",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Doombringer",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "The Grandfather",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Wizardspike",
+      "General": false,
+      "Ethereal": true
+    },
+    {
+      "Code": "The Cat's Eye",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "The Rising Sun",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Crescent Moon",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Atma's Scarab",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Dwarf Star",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Raven Frost",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Saracen's Chance",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Lycander's Aim",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Demonlimb",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Nature's Peace",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Azurewrath",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Seraph's Hymn",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Jadetalon",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Shadowdancer",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Tyrael's Might",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Runemaster",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Deathcleaver",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Leviathan",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Wisp",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Lacerator",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Mang Song's Lesson",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "The Reaper's Toll",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Darkforge Spawn",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Widowmaker",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Griffon's Eye",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Ravenlore",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Wolfhowl",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Dracul's Grasp",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Templar's Might",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Eschuta's temper",
+      "General": false,
+      "Ethereal": true
+    },
+    {
+      "Code": "Marrowwalk",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Nosferatu's Coil",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Metalgrid",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Carrion Wind",
+      "General": true,
+      "Ethereal": true
+    },
+    {
+      "Code": "Ondal's Wisdom",
+      "General": true,
+      "Ethereal": true
+    }
+  ],
+  "Sets": [
+    {
+      "Code": "Sigon's Gage",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Sigon's Visor",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Sigon's Shelter",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Sigon's Sabot",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Sigon's Wrap",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Sigon's Guard",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Angelic Halo",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Angelic Wings",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Natalya's Totem",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Natalya's Mark",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Natalya's Shadow",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Natalya's Soul",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Aldur's Stony Gaze",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Aldur's Deception",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Aldur's Gauntlet",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Aldur's Advance",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Immortal King's Will",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Immortal King's Soul Cage",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Immortal King's Detail",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Immortal King's Forge",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Immortal King's Pillar",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Immortal King's Stone Crusher",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Tal Rasha's Fire-Spun Cloth",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Tal Rasha's Adjudication",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Tal Rasha's Lidless Eye",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Tal Rasha's Howling Wind",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Tal Rasha's Horadric Crest",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Griswold's Valor",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Griswold's Heart",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Griswolds's Redemption",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Griswold's Honor",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Trang-Oul's Guise",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Trang-Oul's Scales",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Trang-Oul's Wing",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Trang-Oul's Claws",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Trang-Oul's Girth",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "M'avina's True Sight",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "M'avina's Embrace",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "M'avina's Icy Clutch",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "M'avina's Tenet",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "M'avina's Caster",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Guillaume's Face",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Cow King's Hoofs",
+      "General": true,
+      "Ethereal": false
+    },
+    {
+      "Code": "Naj's Puzzler",
+      "General": true,
+      "Ethereal": true
+    }
+  ],
+  "Miscs": [
+    {
+      "Code": "dhn"
+    },
+    {
+      "Code": "bey"
+    },
+    {
+      "Code": "mbr"
+    }
+  ]
+}

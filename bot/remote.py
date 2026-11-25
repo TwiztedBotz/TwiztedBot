@@ -1006,11 +1006,11 @@ class RemoteChannel(threading.Thread):
                                  for t in nav.r.warps()]
             out["warp_dest"] = {f"{k[0]}:{k[1]}@{k[2]},{k[3]}": v
                                 for k, v in nav.warp_dest.items()}
-            from .memory.d2r_nav import WARP_LINKS
+            from .memory.d2r_nav import links_of
             here = nav.area()
             out["warp_rooms"] = {str(t): [[round(c, 1) for c in r.center]
                                           for r in nav.warp_rooms(t)]
-                                 for t in WARP_LINKS.get(here, [])}
+                                 for t, k, _src in links_of(here) if k == "warp"}
         except Exception as exc:
             out["warp_error"] = str(exc)
         watch = getattr(self.engine, "boss_watch", None)
