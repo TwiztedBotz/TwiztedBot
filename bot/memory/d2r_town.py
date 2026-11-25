@@ -682,6 +682,41 @@ class MemTown:
         self.sleep(tuning.get("town.npc_hover_sec", self.NPC_HOVER_SEC))
         self.input.click(int(x), int(y))
 
+    MISS_SHOTS = 4
+
+    def _miss_evidence(self, npc: str, u, cx: int, cy: int, fx: int,
+                       fy: int) -> None:
+        """A few times a session: save the frame right after a missed NPC
+        click with the click point (red circle) and the NPC's feet as the
+        bot computed them (green cross) drawn on it, and log both world
+        positions. 2026-11-25 08:10: the click was ~285 px left of Fara,
+        but the screenshot then was taken after walking, so it could not
+        tell a wrong projection from a wrong unit."""
+        n = getattr(self, "_miss_shots", 0)
+        if n >= self.MISS_SHOTS:
+            return
+        self._miss_shots = n + 1
+        p = self.r.player()
+        logger.info("TOWN: miss on %s -- player world %.1f,%.1f, %s unit id "
+                    "%s world %.1f,%.1f", npc, p.x if p else -1,
+                    p.y if p else -1, npc, getattr(u, "id", "?"), u.x, u.y)
+        try:
+            import cv2
+            img = self._grab()
+            if img is None:
+                return
+            img = img.copy()
+            cv2.circle(img, (int(cx), int(cy)), 14, (0, 0, 255), 3)
+            cv2.drawMarker(img, (int(fx), int(fy)), (0, 255, 0),
+                           cv2.MARKER_CROSS, 30, 3)
+            os.makedirs("logs", exist_ok=True)
+            path = os.path.join("logs", time.strftime("%H%M%S_")
+                                + f"npc_miss_{npc}.png")
+            cv2.imwrite(path, img)
+            logger.info("TOWN: miss evidence saved: %s", path)
+        except Exception as exc:
+            logger.debug("miss evidence failed: %s", exc)
+
     def _npc_covers(self, u, p) -> List[Tuple[int, int, int, int]]:
         """Screen boxes of the characters drawn over NPC `u`: the player
         and any monster unit (mercenary, other NPCs) near it whose feet are
@@ -825,6 +860,7 @@ class MemTown:
                         self._menu_unseen_shot = True
                         self._save_shot(f"menu_unseen_{npc}")
             if menu is None:
+                self._miss_evidence(npc, u, cx_click, cy_click, sx, sy)
                 logger.info("TOWN: no menu after clicking %s (try %d) at "
                             "(%d,%d), its feet at (%d,%d)%s -- %s", npc,
                             attempt + 1, cx_click, cy_click, sx, sy,
