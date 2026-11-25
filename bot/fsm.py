@@ -1707,11 +1707,42 @@ class BotEngine:
         "nihlathak": ("anya", "talk"),
     }
 
+    def _open_quest_log(self, why: str) -> bool:
+        """Open and close the quest log. D2R marks a finished quest done in
+        its quest flags only once the quest log has been looked at (user,
+        2026-11-24 17:51: the Summoner was dead, the bot went back to the
+        Arcane Sanctuary for him, and opening the quest journal completed
+        it). Waits for no monster close by; the planner then re-reads the
+        quest log from memory. True when it was opened."""
+        try:
+            near = self.d2r.hostiles(max_dist=25.0) if self.d2r else []
+        except Exception:
+            near = []
+        if near:
+            self._quest_log_pending = why
+            return False
+        key = getattr(self.cfg.keys, "quest_log", "q") or "q"
+        try:
+            self.input.press_key(key)
+            time.sleep(0.8)
+            self.input.press_key(key)
+            time.sleep(0.3)
+        except Exception as exc:
+            logger.debug("quest log toggle failed: %s", exc)
+            return False
+        self._quest_log_pending = None
+        self._last_objective = None
+        logger.info("QUEST: opened and closed the quest log (%s) -- the game "
+                    "marks a finished quest done then", why)
+        return True
+
     def _plan_objective(self, _depth: int = 0):
         """Pick the next objective (planner.py) and point navigation at it."""
         nav = getattr(self, "mem_nav", None)
         if nav is None or getattr(self, "d2r", None) is None:
             return None
+        if getattr(self, "_quest_log_pending", None) and _depth == 0:
+            self._open_quest_log(self._quest_log_pending)
         try:
             from .planner import Progression, next_objective
             if getattr(self, "_progression", None) is None:
@@ -1906,6 +1937,7 @@ class BotEngine:
             cp.mark_claimed(obj.quest)
             cp.save(self._progress_path)
             logger.info("QUEST: %s finished", obj.quest)
+            self._open_quest_log(f"{obj.quest} finished")
             return "done"
         if obj.quest == "horadric_staff" and stage.name == "orifice" \
                 and "combine" not in cp.quest_steps(obj.quest):

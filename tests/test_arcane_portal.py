@@ -156,6 +156,99 @@ def test_a_hole_in_the_wall_out_of_walking_reach_is_clicked_anyway():
     assert res.status == "arrived" and nav.objects.entered
 
 
+
+# ---- teleport pads are not walked on (2026-11-24 17:39) -------------------
+
+def test_teleport_pads_are_cut_out_of_the_walk_grid():
+    import numpy as np
+    from bot.memory.d2r_map import LocalMap
+    from bot.memory.d2r_nav import PAD_CLEARANCE
+    nav, _p = cellar()
+    nav._area = 74
+    nav.r.units = lambda t, with_stats=False: [
+        types.SimpleNamespace(cls=192, x=20.0, y=20.0)]
+    m = LocalMap(0, 0, np.ones((40, 40), bool), np.full((40, 40), 74,
+                                                         np.int16), [])
+    walk = nav._walk_grid(m, (2, 2))
+    assert not walk[20, 20] and not walk[20, 23]          # on and beside it
+    assert walk[20, 20 + int(PAD_CLEARANCE) + 2]         # clear of it
+    assert walk[2, 2]                                    # where we stand
+
+
+def test_a_click_spot_next_to_a_pad_is_not_chosen():
+    import numpy as np
+    from bot.memory.d2r_map import LocalMap
+    nav, p = cellar()
+    nav._area = 74
+    p.x, p.y = 5.5, 20.5
+    nav._can_teleport = lambda **k: False
+    nav.r.units = lambda t, with_stats=False: [
+        types.SimpleNamespace(cls=192, x=12.5, y=20.5)]
+    nav.r.world_to_screen = lambda wx, wy, px, py: (960 + (wx - px) * 10,
+                                                    540 + (wy - py) * 5)
+    m = LocalMap(0, 0, np.ones((40, 40), bool), np.full((40, 40), 74,
+                                                         np.int16), [])
+    path = [(5 + i, 20) for i in range(0, 12)]          # straight over it
+    wx, wy = nav._waypoint(m, p, path, "test")
+    assert abs(wx - 12.5) >= 4.0
+
+
+
+# ---- ...but pads are the way along an arm (user, 17:4x) -------------------
+
+class PadObjs:
+    """Clicking a pad moves the player to where that pad leads."""
+
+    def __init__(self, player, leads):
+        self.player, self.leads, self.clicked = player, leads, []
+
+    def enter(self, o, arrived, wait=6.0):
+        self.clicked.append((o.x, o.y))
+        dest = self.leads.get((o.x, o.y))
+        if dest is not None:
+            self.player.x, self.player.y = dest
+        return arrived()
+
+
+def pad_nav(player_xy, pads, leads):
+    nav, p = cellar()
+    nav._area, nav._game = 74, 1
+    p.x, p.y = player_xy
+    nav.r.units = lambda t, with_stats=False: [
+        types.SimpleNamespace(cls=192, x=x, y=y) for x, y in pads]
+    nav.far_dist = lambda goal: ((goal[0] - p.x) ** 2
+                                 + (goal[1] - p.y) ** 2) ** 0.5
+    nav.objects = PadObjs(p, leads)
+    return nav, p
+
+
+def test_the_pad_toward_the_goal_is_taken():
+    nav, p = pad_nav((1000.0, 1000.0), [(1005.0, 1000.0), (995.0, 1000.0)],
+                     {(1005.0, 1000.0): (1100.0, 1000.0)})
+    res = nav.pad_step((1300.0, 1000.0), "journal")
+    assert res.status == "arrived" and (p.x, p.y) == (1100.0, 1000.0)
+    assert nav.objects.clicked == [(1005.0, 1000.0)]
+
+
+def test_the_pad_we_landed_on_is_not_taken_back():
+    nav, p = pad_nav((1000.0, 1000.0), [(1005.0, 1000.0)],
+                     {(1005.0, 1000.0): (1100.0, 1000.0)})
+    nav.pad_step((1300.0, 1000.0), "journal")
+    # the arrival pad sits where we landed: nothing else to take
+    nav.r.units = lambda t, with_stats=False: [
+        types.SimpleNamespace(cls=192, x=1101.0, y=1000.0)]
+    assert nav.pad_step((1300.0, 1000.0), "journal") is None
+
+
+def test_a_pad_that_leads_away_is_not_taken_again():
+    nav, p = pad_nav((1000.0, 1000.0), [(1005.0, 1000.0)],
+                     {(1005.0, 1000.0): (800.0, 1000.0)})
+    nav.pad_step((1300.0, 1000.0), "journal")
+    p.x, p.y = 1000.0, 1000.0
+    nav._pad_state["landed"] = None
+    assert nav.pad_step((1300.0, 1000.0), "journal") is None
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

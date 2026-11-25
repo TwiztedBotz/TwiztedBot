@@ -17,6 +17,7 @@ from bot.memory.d2r_map import MapReader, RoomRect
 
 
 def fresh():
+    N._crossed.clear()
     N._mem_links.clear()
     N._mem_reads.clear()
     N._suggest_logged.clear()
@@ -57,6 +58,7 @@ def test_object_portals_are_kept_where_memory_cannot_see_them():
 
 def test_a_route_through_links_only_memory_knows():
     fresh()
+    N.note_crossing(901, 902)                        # went through it once
     read_twice(900, {901: "walk"})
     read_twice(901, {900: "walk", 902: "warp"})
     assert N.route_hop(900, 902) == (901, "walk")
@@ -122,6 +124,17 @@ def test_a_link_into_another_act_is_dropped():
     fresh()
     read_twice(74, {54: "warp", 24: "warp"})          # Tower Cellar 4: Act 1
     assert 24 not in {b for b, _k, _s in N.links_of(74)}
+
+
+
+def test_an_entrance_link_needs_the_graph_or_a_crossing():
+    fresh()
+    read_twice(72, {46: "warp", 71: "warp"})       # tomb 7 "next to" tomb 6
+    got = {b: s for b, _k, s in N.links_of(72)}
+    assert got.get(46) == "memory" and 71 not in got
+    N.note_crossing(900, 901)                        # went through it
+    read_twice(900, {901: "warp"})
+    assert {b for b, _k, s in N.links_of(900) if s == "memory"} == {901}
 
 
 if __name__ == "__main__":

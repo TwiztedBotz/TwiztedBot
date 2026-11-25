@@ -86,6 +86,31 @@ def test_journal_waits_for_the_summoner_and_is_not_a_stone_puzzle():
     assert e._quest_boss_first("arcane_sanctuary", stage, p) is False
 
 
+
+def test_a_finished_quest_opens_and_closes_the_quest_log():
+    """2026-11-24 17:51: D2R completed the Summoner quest only once the
+    quest journal was opened."""
+    import types
+    from bot.fsm import BotEngine
+    import bot.fsm as F
+    e = BotEngine.__new__(BotEngine)
+    keys = []
+    e.cfg = types.SimpleNamespace(keys=types.SimpleNamespace(quest_log="q"))
+    e.input = types.SimpleNamespace(press_key=lambda k: keys.append(k))
+    monsters = [object()]
+    e.d2r = types.SimpleNamespace(hostiles=lambda max_dist=25.0: monsters)
+    real_sleep = F.time.sleep
+    F.time.sleep = lambda s: None
+    try:
+        assert e._open_quest_log("arcane finished") is False   # fight first
+        assert keys == [] and e._quest_log_pending == "arcane finished"
+        monsters.clear()
+        assert e._open_quest_log("arcane finished") is True
+        assert keys == ["q", "q"] and e._quest_log_pending is None
+    finally:
+        F.time.sleep = real_sleep
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

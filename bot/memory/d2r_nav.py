@@ -301,6 +301,7 @@ def piece_holds(level: int, piece: Optional[int], classes) -> Optional[bool]:
 LEVEL_LINKS_FILE = "level_links.json"
 LINK_READS_COMPLETE = 2      # reads a few seconds apart: the level's list
 _mem_links: Dict[int, Dict[int, str]] = {}
+_crossed: set = set()        # (from, to) the character went through
 _mem_reads: Dict[int, int] = {}
 _links_loaded = False
 _suggest_logged: set = set()
@@ -319,13 +320,29 @@ def _memory_blind(a: int, b: int) -> bool:
     return b in OBJECT_ENTRANCES or (a, b) in ONE_WAY
 
 
+def note_crossing(a: int, b: int) -> None:
+    """The character went from level a to level b (an entrance, a border
+    or a portal): proof of a link both ways, unless one side is a town
+    (a town portal or a waypoint jump)."""
+    if a in TOWNS or b in TOWNS:
+        return
+    _crossed.add((a, b))
+    _crossed.add((b, a))
+
+
 def plausible_link(a: int, b: int, kind: str) -> bool:
     """An open town portal makes the rooms near it list town rooms too
     (2026-11-24 17:12: "Arcane Sanctuary -> Lut Gholein (warp)" was read
     with our portal standing there). A warp into a town is taken only when
     the level graph suggests it (the sewers, the palace)."""
-    if b in TOWNS and kind != "walk":
-        return any(nb == b for nb, _k in _suggested_links(a))
+    if kind != "walk":
+        # rooms merely close by in the act's map are listed as neighbours
+        # too (17:58: "Tal Rasha's Tomb 7 -> Tal Rasha's Tomb 6"), so an
+        # entrance read from memory counts only when the level graph
+        # suggests it or the bot has gone through it (_crossed)
+        if (a, b) not in _crossed and not any(
+                nb == b for nb, _k in _suggested_links(a)):
+            return False
     # the acts are separate maps: a room link never crosses one (17:28:
     # "Arcane Sanctuary -> Tower Cellar Level 4" from a stale room)
     try:
@@ -601,6 +618,19 @@ WARP_ROOMS_RETRY = 5.0  # s before an empty warp_rooms() is asked again
 SCREEN_MARGIN = 60
 HUD_TOP_FRACTION = 0.76
 NPC_CLEARANCE = 3.5      # never click this close to a town NPC (talks)
+# Teleport pads: a walking click on one sends the character to another
+# platform. 2026-11-24 17:39 Arcane Sanctuary: object 192 (user: "teleport
+# pad"); the bot did not know them and hopped platforms instead of taking
+# the stairs. More classes: tuning.json "nav.pad_classes": [..].
+PAD_CLASSES = frozenset({192})
+PAD_CLEARANCE = 4.0      # world units kept clear of a pad (path and clicks)
+# ... but the platforms of an Arcane Sanctuary arm are joined ONLY by pads
+# (or the sorceress' Teleport): "if you want to move through the arm without
+# using sorc teleport you must use the teleport pads" (user, 17:4x). When
+# walking gets no closer to a far goal, a pad is taken on purpose.
+PAD_AFTER_STALLS = 4     # moves without getting closer before a pad
+PAD_REACH = 40.0         # pads this close are considered
+PAD_JUMP = 15.0          # a move this long after the click: the pad worked
 
 
 @dataclass
@@ -885,6 +915,8 @@ class MemNavigator:
         if a is not None and a != self._area:
             logger.info("AREA: %s -> %s", level_name(self._area),
                         level_name(a))
+            if self._area is not None:
+                note_crossing(self._area, a)
             inv_fn = getattr(getattr(self, "input", None),
                              "invalidate_active_skill", None)
             if callable(inv_fn):
@@ -1690,11 +1722,95 @@ class MemNavigator:
         except Exception as exc:
             logger.debug("room path failed: %s", exc)
             path = []
+        # no closer for a few moves: the way on may be a teleport pad
+        d_now = self.far_dist(goal)
+        prog = self.__dict__.setdefault("_far_prog", {})
+        key = (getattr(self, "_game", None), self._area,
+               int(goal[0]) // 5, int(goal[1]) // 5)
+        best, stalls = prog.get(key, (d_now, 0))
+        if d_now is not None and best is not None and d_now < best - 3.0:
+            best, stalls = d_now, 0
+        else:
+            stalls += 1
+        prog[key] = (best if best is not None else d_now, stalls)
+        if stalls >= tuning.get("nav.pad_after_stalls", PAD_AFTER_STALLS):
+            res = self.pad_step(goal, why)
+            if res is not None:
+                if getattr(res, "status", "") == "arrived":
+                    prog[key] = (self.far_dist(goal), 0)
+                return res
         if len(path) <= 2:
             return self.move_toward(goal, why=why)
         nxt = path[2] if len(path) > 3 else path[1]
         return self.move_toward(nxt.center, why=f"{why} (room {len(path)-1} "
                                 "rooms away)")
+
+    def pad_step(self, goal: Tuple[float, float], why: str = ""
+                 ) -> Optional[NavResult]:
+        """Take the teleport pad that leads toward `goal`: walk up to it and
+        left-click it. Skips the pad we just arrived on and pads that took
+        us farther from the goal this game. None when there is no pad to
+        try."""
+        p = self.r.player()
+        objs = getattr(self, "objects", None)
+        if p is None or objs is None or not hasattr(objs, "enter"):
+            return None
+        classes = set(PAD_CLASSES) | {
+            int(c) for c in tuning.get("nav.pad_classes", [])
+            if isinstance(c, (int, float))}
+        try:
+            pads = [u for u in self.r.units((UNIT_OBJECT,), with_stats=False)
+                    if u.cls in classes
+                    and math.hypot(u.x - p.x, u.y - p.y) <= PAD_REACH]
+        except Exception:
+            return None
+        game = getattr(self, "_game", None)
+        st = self.__dict__.setdefault("_pad_state", {})
+        if st.get("game") != game:
+            st.clear()
+            st.update(game=game, bad=set(), landed=None)
+        landed = st.get("landed")
+        pads = [u for u in pads
+                if (int(u.x), int(u.y)) not in st["bad"]
+                and (landed is None
+                     or math.hypot(u.x - landed[0], u.y - landed[1]) > 8.0)]
+        if not pads:
+            return None
+        pad = min(pads, key=lambda u: math.hypot(u.x - goal[0],
+                                                 u.y - goal[1]))
+        d_pad = math.hypot(pad.x - p.x, pad.y - p.y)
+        from .d2r_objects import CLICK_RANGE
+        if d_pad > CLICK_RANGE:
+            return self.move_toward((pad.x, pad.y),
+                                    why=f"{why} (to the teleport pad)")
+        before = self.far_dist(goal)
+        x0, y0 = p.x, p.y
+        logger.info("NAV: %s -- walking gets no closer: taking the teleport "
+                    "pad at %.0f,%.0f", why or "goal", pad.x, pad.y)
+
+        def jumped() -> bool:
+            q = self.r.player()
+            return q is not None and math.hypot(q.x - x0, q.y - y0) > PAD_JUMP
+        ok = objs.enter(pad, jumped, wait=2.0)
+        q = self.r.player()
+        if not ok or q is None:
+            st["bad"].add((int(pad.x), int(pad.y)))
+            logger.info("NAV: the teleport pad at %.0f,%.0f did not take us "
+                        "anywhere -- not trying it again", pad.x, pad.y)
+            return NavResult("blocked", detail="teleport pad did nothing")
+        st["landed"] = (q.x, q.y)
+        after = self.far_dist(goal)
+        if before is not None and after is not None and after > before + 10:
+            st["bad"].add((int(pad.x), int(pad.y)))
+            logger.info("NAV: the pad at %.0f,%.0f took us to %.0f,%.0f, "
+                        "farther from the goal (%.0f -> %.0f) -- not taking "
+                        "it again", pad.x, pad.y, q.x, q.y, before, after)
+        else:
+            logger.info("NAV: the pad at %.0f,%.0f took us to %.0f,%.0f "
+                        "(%s -> %s from the goal)", pad.x, pad.y, q.x, q.y,
+                        "?" if before is None else f"{before:.0f}",
+                        "?" if after is None else f"{after:.0f}")
+        return NavResult("arrived", True, detail="teleport pad")
 
     def preset_goal(self, classes, ptype: int = 2, why: str = ""):
         """The nearest placement (Room2 preset unit) of one of `classes` in
@@ -2154,9 +2270,46 @@ class MemNavigator:
 
     # ---- planning ------------------------------------------------------
 
-    @staticmethod
-    def _walk_grid(m: LocalMap, start: Cell) -> np.ndarray:
+    def _pad_positions(self) -> List[Tuple[float, float]]:
+        """Teleport pads of this level: loaded objects and the level's
+        placements, read from memory (cached half a second)."""
+        now = time.monotonic()
+        hit = getattr(self, "_pads_cache", None)
+        if hit is not None and now - hit[0] < 0.5 and hit[1] == self._area:
+            return hit[2]
+        classes = set(PAD_CLASSES) | {
+            int(c) for c in tuning.get("nav.pad_classes", [])
+            if isinstance(c, (int, float))}
+        pts: List[Tuple[float, float]] = []
+        try:
+            pts += [(u.x, u.y) for u in self.r.units((UNIT_OBJECT,),
+                                                      with_stats=False)
+                    if u.cls in classes]
+        except Exception:
+            pass
+        find = getattr(getattr(self, "maps", None), "find_presets", None)
+        if callable(find):
+            try:
+                pts += [(pr.x, pr.y) for pr in find(classes, 2)]
+            except Exception:
+                pass
+        self._pads_cache = (now, self._area, pts)
+        return pts
+
+    def _walk_grid(self, m: LocalMap, start: Cell) -> np.ndarray:
         safe = erode(m.walk)
+        # teleport pads: their cells are not walked on (the stairs are)
+        r = int(math.ceil(PAD_CLEARANCE))
+        for wx, wy in self._pad_positions():
+            c = m.cell(wx, wy)
+            if c is None:
+                continue
+            cx, cy = c
+            yy0, yy1 = max(0, cy - r), min(m.h, cy + r + 1)
+            xx0, xx1 = max(0, cx - r), min(m.w, cx + r + 1)
+            ys, xs = np.ogrid[yy0:yy1, xx0:xx1]
+            disk = (xs - cx) ** 2 + (ys - cy) ** 2 <= PAD_CLEARANCE ** 2
+            safe[yy0:yy1, xx0:xx1] &= ~disk
         # Hugging a wall: let the first steps use the unshrunk grid.
         sx, sy = start
         y0, y1 = max(0, sy - 2), min(m.h, sy + 3)
@@ -2211,6 +2364,7 @@ class MemNavigator:
         reach = REACH_TELE if teleport else REACH_WALK
         start = path[0]
         npcs = self._npc_positions() if self._area in TOWNS else []
+        pads = [] if teleport else self._pad_positions()
         w, h = self.cfg.screen_width, self.cfg.screen_height
         y_max = int(h * HUD_TOP_FRACTION)
         best = path[min(2, len(path) - 1)]
@@ -2225,6 +2379,9 @@ class MemNavigator:
             if any(math.hypot(wx - nx, wy - ny) < NPC_CLEARANCE
                    for nx, ny in npcs):
                 continue
+            if any(math.hypot(wx - ax, wy - ay) < PAD_CLEARANCE
+                   for ax, ay in pads):
+                continue                 # a click there takes the pad
             if teleport or line_walkable(m.walk, start, c):
                 best = c
         return m.world(*best)
