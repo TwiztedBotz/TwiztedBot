@@ -35,11 +35,19 @@ def test_unvisited_levels_use_the_suggestions():
     assert all(s == "suggested" for _b, _k, s in N.links_of(40))
 
 
-def test_memory_replaces_the_suggestions_for_a_visited_level():
+def test_memory_adds_links_and_keeps_the_suggested_ones():
     fresh()
     read_twice(40, {41: "walk", 47: "warp"})          # no Harem in memory
     got = {b: (k, s) for b, k, s in N.links_of(40)}
-    assert got == {41: ("walk", "memory"), 47: ("warp", "memory")}
+    assert got == {41: ("walk", "memory"), 47: ("warp", "memory"),
+                   50: ("warp", "suggested")}
+
+
+def test_an_entrance_not_set_up_yet_keeps_its_suggested_link():
+    """2026-11-26 16:47: Harem Level 1 read only its town link."""
+    fresh()
+    read_twice(50, {40: "warp"})
+    assert N.route_hop(50, 51) == (51, "warp")
 
 
 def test_one_read_keeps_the_suggestions_it_did_not_see_yet():
@@ -89,12 +97,10 @@ def test_suggested_next_level_is_taken_when_memory_links_it():
     assert nav()._next_level_after(41, None) == 42      # NEXT_LEVEL 41 -> 42
 
 
-def test_suggested_next_level_memory_does_not_link_is_dropped():
+def test_a_suggested_next_level_memory_has_not_shown_is_still_taken():
     fresh()
-    read_twice(41, {40: "walk", 55: "warp"})            # no Dry Hills
-    n = nav()
-    assert n._next_level_after(41, 41) is None          # farming: done
-    assert n._next_level_after(41, None) == 55          # exploring: onward
+    read_twice(41, {40: "walk", 55: "warp"})            # Dry Hills not read
+    assert nav()._next_level_after(41, None) == 42      # still suggested
 
 
 def test_level_links_are_read_from_room_neighbours():

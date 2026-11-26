@@ -428,12 +428,13 @@ def links_of(a: int) -> List[Tuple[int, str, str]]:
     mem = _mem_links.get(a)
     out: List[Tuple[int, str, str]] = []
     if mem:
+        # memory adds links; it never removes a suggested one: the level
+        # past an entrance is set up only when the character comes near
+        # (2026-11-26 16:47: Harem Level 1 read only its town link, the
+        # suggested Harem Level 2 was dropped and the bot wandered)
         out = [(b, k, "memory") for b, k in mem.items()]
-        complete = _mem_reads.get(a, 0) >= LINK_READS_COMPLETE
         for b, k in _suggested_links(a):
-            if b in mem:
-                continue
-            if _memory_blind(a, b) or not complete:
+            if b not in mem:
                 out.append((b, k, "suggested"))
     else:
         out = [(b, k, "suggested") for b, k in _suggested_links(a)]
