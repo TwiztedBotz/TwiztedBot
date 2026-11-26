@@ -91,6 +91,7 @@ class RemoteChannel(threading.Thread):
         self.last_command = ""
         self.commands: Dict[str, Callable[[dict, str], dict]] = {
             "ping": self.c_ping,
+            "stacks": self.c_stacks,
             "help": self.c_help,
             "status": self.c_status,
             "diagnose": self.c_diagnose,
@@ -246,6 +247,21 @@ class RemoteChannel(threading.Thread):
 
     def c_ping(self, args, rid):
         return {"pong": True}
+
+    def c_stacks(self, args, rid):
+        """Where every thread of the app is in the code right now (file,
+        line, function) -- to find a stall that logs nothing (2026-11-24/26:
+        the bot froze in Tal Rasha's tombs without a line). Read only."""
+        import sys
+        import threading
+        names = {t.ident: t.name for t in threading.enumerate()}
+        out = {}
+        for ident, frame in sys._current_frames().items():
+            stack = traceback.extract_stack(frame)[-14:]
+            out[names.get(ident, str(ident))] = [
+                f"{os.path.basename(f.filename)}:{f.lineno} {f.name}"
+                for f in stack]
+        return {"threads": out}
 
     def c_help(self, args, rid):
         return {"commands": {k: (v.__doc__ or "").strip()
