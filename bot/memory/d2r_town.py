@@ -743,10 +743,34 @@ class MemTown:
                           int(fy + SPRITE_FOOT * k)))
         return boxes
 
+    def _settle(self, timeout: float = 1.2) -> None:
+        """Wait until the character stands still: memory runs ahead of the
+        picture while running (2026-11-26 16:39-16:43: up to 7 units between
+        a memory read and the screen), so a click point worked out from a
+        moving character lands where the NPC is drawn a moment later."""
+        end = time.monotonic() + timeout
+        last = self.r.player()
+        while time.monotonic() < end:
+            self.sleep(0.08)
+            q = self.r.player()
+            if q is None or last is None:
+                return
+            if math.hypot(q.x - last.x, q.y - last.y) < 0.2:
+                return
+            last = q
+
     def _npc_click_point(self, u, p, attempt: int = 0):
         """((x, y), covered): where to click NPC `u`, the first spot on it,
         starting from this attempt's, that no character in front of it
-        covers. covered is True when every spot is covered."""
+        covers. covered is True when every spot is covered. Waits for the
+        character to stand still and reads both positions again first."""
+        if hasattr(self.r, "units"):
+            self._settle()
+            p = self.r.player() or p
+            fresh = [x for x in self._units_of(UNIT_MONSTER, {u.cls})
+                     if getattr(x, "id", None) == getattr(u, "id", None)]
+            if fresh:
+                u = fresh[0]
         k = self.k
         sx, sy = self.r.world_to_screen(u.x, u.y, p.x, p.y)
         n = len(NPC_CLICK_SPOTS)

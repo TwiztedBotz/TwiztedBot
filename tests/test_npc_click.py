@@ -20,6 +20,7 @@ def w2s(wx, wy, px, py):
 def town(player, units=()):
     t = MemTown.__new__(MemTown)
     t.k = 1.0
+    t.sleep = lambda s: None
     t.r = types.SimpleNamespace(world_to_screen=w2s,
                                 player=lambda: player,
                                 units=lambda types_, with_stats=False:
@@ -27,7 +28,7 @@ def town(player, units=()):
     return t
 
 
-FARA = types.SimpleNamespace(x=100.0, y=100.0, addr=0x10, id=1)
+FARA = types.SimpleNamespace(x=100.0, y=100.0, addr=0x10, id=1, cls=178)
 
 
 def test_nothing_in_front_clicks_the_body():

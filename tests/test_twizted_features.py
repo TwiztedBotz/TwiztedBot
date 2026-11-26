@@ -1155,7 +1155,8 @@ def test_objective_first_quest_navigation():
     r_exp = q._explore_memory(Step(Kind.EXPLORE, "wander", timeout_sec=1.6))
     check("QuestRunner skips _do_clear/_do_loot, takes opportunistic drive-by shot, and keeps moving to objective",
           r_clr.outcome is Outcome.OK and "skipping clear" in r_clr.detail
-          and r_loot.outcome is Outcome.OK and "skipping loot" in r_loot.detail
+          and r_loot.outcome is Outcome.OK
+          and "on the way to the objective" in r_loot.detail
           and "explored" in r_exp.detail
           and 1 <= combat_ticks[0] <= 2 and opened_objs[0] == 0,
           (r_clr.detail, r_loot.detail, r_exp.detail, combat_ticks[0], opened_objs[0]))
