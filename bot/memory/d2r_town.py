@@ -2564,6 +2564,22 @@ class MemTown:
             self._clear_cursor()
             return 0
 
+    def _merc_revive_step(self, rep) -> None:
+        """Resurrect the merc when it is dead and the gold -- bag and stash
+        together, as the rest of the town code counts it -- covers it."""
+        if not self.merc_needed():
+            return
+        inv_m = self.inv()
+        min_gold = self.merc_revive_cost(inv_m)
+        have = inv_m.total_gold if inv_m is not None else 0
+        if have >= min_gold and time.monotonic() >= getattr(
+                self, "_merc_cooldown_until", 0.0):
+            if not self.revive_merc(rep):
+                self._merc_cooldown_until = time.monotonic() + 300.0
+        else:
+            logger.info("TOWN: skipping merc resurrect (gold %d in bag and "
+                        "stash < %d needed)", have, min_gold)
+
     def run(self) -> TownReport:
         """In town: sell loot first, identify/equip, restock within gold,
         repair, merc (if affordable), shop, cube, stash, drop."""
@@ -2613,6 +2629,15 @@ class MemTown:
         if need is not None and need.drink:
             self.drink_strays(need.drink, rep)
             inv, plan, need = self.plan("town")
+
+        # 2b. Mercenary first, before supplies spend the gold (2026-11-26
+        #     18:04: tomes and potions left 843 gold in the bag and the
+        #     merc was not revived for 1035, with ~9000 in the stash)
+        if not self.interrupted() and self._in_town() is not False:
+            try:
+                self._merc_revive_step(rep)
+            except Exception as exc:
+                logger.error("TOWN: merc revive failed: %s", exc)
 
         # 3. Supply/scroll/potion vendors: sell loot FIRST to raise gold,
         #    buy ID scrolls if needed (and identify/equip), then buy scrolls
@@ -2822,18 +2847,7 @@ class MemTown:
         if self.interrupted() or self._in_town() is False:
             return rep
         try:
-            if self.merc_needed():
-                inv_m = self.inv()
-                min_gold = self.merc_revive_cost(inv_m)
-                if inv_m is not None and inv_m.gold >= min_gold \
-                        and time.monotonic() >= getattr(
-                            self, "_merc_cooldown_until", 0.0):
-                    if not self.revive_merc(rep):
-                        self._merc_cooldown_until = time.monotonic() + 300.0
-                else:
-                    logger.info("TOWN: skipping merc resurrect (gold %d < "
-                                "%d needed)", inv_m.gold if inv_m else 0,
-                                min_gold)
+            self._merc_revive_step(rep)
             self.merc_gear(rep)
         except Exception as exc:
             logger.error("TOWN: merc step failed: %s", exc)
