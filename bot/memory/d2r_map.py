@@ -345,6 +345,25 @@ class MapReader:
             self._rooms_cache[level_addr] = out
         return out
 
+    # The act's misc data: Room1 +0x48 -> Act, Act +0x70 -> ActMisc, whose
+    # +0x874 holds the true Tal Rasha tomb (the "staff tomb" the quest log
+    # draws the symbol for). Found 2026-11-26 17:1x: read 68 (Tomb 3) in the
+    # game where the user's quest log showed Tomb 3; the only 68 in 4 KB.
+    # One game only so far -- checked against the Orifice each game.
+    ACT_MISC, MISC_STAFF_TOMB = 0x70, 0x874
+
+    def staff_tomb(self) -> Optional[int]:
+        """The true Tal Rasha tomb named by the game's act data, or None."""
+        try:
+            from .d2r import R1_ACT
+            room1 = self.player_room1()
+            act = self.src.pointer(room1 + R1_ACT) if room1 else None
+            misc = self.src.pointer(act + self.ACT_MISC) if act else None
+            v = self.src.u32(misc + self.MISC_STAFF_TOMB) if misc else None
+        except Exception:
+            return None
+        return v if v is not None and 66 <= v <= 72 else None
+
     def room_piece(self, room: RoomRect) -> Optional[int]:
         """The layout piece (LvlPrest def) the room is built from."""
         ptr = self.src.pointer(room.addr + R2_PIECE)

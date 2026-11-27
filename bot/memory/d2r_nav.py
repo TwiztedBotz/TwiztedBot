@@ -848,6 +848,19 @@ class MemNavigator:
         if now - getattr(self, "_tomb_checked_at", 0.0) < 2.0:
             return
         self._tomb_checked_at = now
+        named = None
+        fn = getattr(self.maps, "staff_tomb", None)
+        if callable(fn):
+            try:
+                named = fn()
+            except Exception:
+                named = None
+        if named is not None:
+            set_true_tomb(named)
+            logger.info("TOMB: the game's act data names %s as the true tomb",
+                        level_name(named))
+            self._tomb_named = named
+            return
         if area in TAL_RASHA_TOMBS:
             # only the true tomb has the Orifice (object 152): its unit or
             # its placement in memory names this tomb (2026-11-24 18:11:
@@ -862,6 +875,11 @@ class MemNavigator:
             if not orifice:
                 orifice = self.maps.find_presets({152})                     if hasattr(self.maps, "find_presets") else []
             if orifice:
+                named = getattr(self, "_tomb_named", None)
+                if named is not None and named != area:
+                    logger.warning("TOMB: the act data named %s but the "
+                                   "Orifice is in %s -- going by the Orifice",
+                                   level_name(named), level_name(area))
                 set_true_tomb(area)
                 logger.info("TOMB: the Orifice is in %s -- the true tomb",
                             level_name(area))
