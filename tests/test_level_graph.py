@@ -163,19 +163,29 @@ def test_true_tomb_found_from_the_lair_or_the_tomb_rooms():
     assert N.find_true_tomb(m) is None          # not visible yet
 
 
-def test_navigator_rules_out_a_wrong_tomb_after_two_reads():
+def test_navigator_rules_out_a_tomb_only_by_its_ends_without_the_orifice():
+    """2026-11-26 17:08: 'no lair as a neighbour twice' ruled out all seven
+    tombs -- the lair is not in memory before the staff goes in."""
     try:
         N.reset_tombs()
         m = FakeMaps({66: {46}}, present=[46, 66])
         m.here = 66
+        end = types.SimpleNamespace(addr=2066)
+        m.dead_end_rooms = lambda lvl: [end]
+        m.level_presets = lambda lvl: []                # end not seen yet
+        m.find_presets = lambda classes, ptype=2: []
         nav = types.SimpleNamespace(
-            TOMB_AREAS=N.MemNavigator.TOMB_AREAS, maps=m,
+            TOMB_AREAS=N.MemNavigator.TOMB_AREAS, maps=m, objects=None,
             _known_levels=m.levels, _tomb_checked_at=-10.0)
         N.MemNavigator._resolve_true_tomb(nav, 66)
-        assert N.route_hop(66, 73) is None           # one read: not yet
         nav._tomb_checked_at = -10.0
         N.MemNavigator._resolve_true_tomb(nav, 66)
-        assert N.route_hop(66, 73) == (46, "warp")   # ruled out
+        assert N.route_hop(66, 73) is None           # reads alone: not out
+        m.level_presets = lambda lvl: [types.SimpleNamespace(room=2066,
+                                                             cls=5)]
+        nav._tomb_checked_at = -10.0
+        N.MemNavigator._resolve_true_tomb(nav, 66)
+        assert N.route_hop(66, 73) == (46, "warp")   # end seen, no Orifice
         m2 = FakeMaps({69: {46, 73}}, present=[46, 69])
         m2.here = 69
         nav.maps, nav._known_levels = m2, m2.levels
