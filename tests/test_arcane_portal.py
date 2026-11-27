@@ -249,6 +249,34 @@ def test_a_pad_that_leads_away_is_not_taken_again():
     assert nav.pad_step((1300.0, 1000.0), "journal") is None
 
 
+
+# ---- a tomb is ruled out by the Orifice, not by the lair (2026-11-26) ----
+
+def test_a_tomb_is_ruled_out_only_when_its_ends_are_seen_without_the_orifice():
+    import bot.memory.d2r_nav as N
+    from bot.memory.d2r_map import Preset
+    N.reset_tombs()
+    nav, _p = cellar()
+    nav.here = nav._area = 67                          # Tal Rasha's Tomb 2
+    nav.objects = TombObjs(orifice=None)
+    end_a = RoomRect(1, 67, 1000, 1000, 40, 40)
+    end_b = RoomRect(9, 67, 1080, 1080, 40, 40)
+    nav.maps.dead_end_rooms = lambda lvl: [end_a, end_b]
+    placed = [Preset(2, 5, 1010.0, 1010.0, 1)]          # only end A seen
+    nav.maps.level_presets = lambda lvl: list(placed)
+    nav.maps.find_presets = lambda classes, ptype=2: [
+        x for x in placed if x.cls in set(classes)]
+    nav._known_levels = lambda: {}
+    nav._tomb_checked_at = 0.0
+    nav._resolve_true_tomb(67)
+    assert 67 not in N._tombs_ruled_out                 # end B not seen yet
+    placed.append(Preset(2, 5, 1090.0, 1090.0, 9))      # end B: no Orifice
+    nav._tomb_checked_at = 0.0
+    nav._resolve_true_tomb(67)
+    assert 67 in N._tombs_ruled_out
+    N.reset_tombs()
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

@@ -877,18 +877,24 @@ class MemNavigator:
                         "Duriel's Lair", level_name(t), t)
             return
         if area in TAL_RASHA_TOMBS:
-            # Inside a tomb its whole layout is in memory; two reads a few
-            # seconds apart without the lair as a neighbour rule it out.
+            # A tomb is ruled out only when the ends of its branches are in
+            # memory with their placements and none holds the Orifice (152).
+            # The lair is NOT in memory before the staff goes in, so "no lair
+            # as a neighbour" ruled out every tomb, the true one too
+            # (2026-11-26 17:08: all seven ruled out).
             lvl = self.maps.level_addr()
-            if lvl and self.maps.level_rooms(lvl):
-                misses = getattr(self, "_tomb_misses", None)
-                if misses is None:
-                    misses = self._tomb_misses = Counter()
-                misses[area] += 1
-                if misses[area] >= 2:
+            try:
+                ends = self.maps.dead_end_rooms(lvl) if lvl else []
+                placed = self.maps.level_presets(lvl) if lvl else []
+            except Exception:
+                ends, placed = [], []
+            if ends:
+                filled = {pr.room for pr in placed}
+                if all(r.addr in filled for r in ends) and                         not any(pr.cls == 152 for pr in placed):
                     rule_out_tomb(area)
-                    logger.info("TOMB: %s does not lead to Duriel's Lair",
-                                level_name(area))
+                    logger.info("TOMB: %s does not hold the Orifice (all %d "
+                                "branch ends seen) -- not the true tomb",
+                                level_name(area), len(ends))
 
     def _check_new_game(self) -> None:
         try:
