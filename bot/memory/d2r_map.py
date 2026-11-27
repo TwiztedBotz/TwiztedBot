@@ -345,24 +345,38 @@ class MapReader:
             self._rooms_cache[level_addr] = out
         return out
 
-    # The act's misc data: Room1 +0x48 -> Act, Act +0x70 -> ActMisc, whose
-    # +0x874 holds the true Tal Rasha tomb (the "staff tomb" the quest log
-    # draws the symbol for). Found 2026-11-26 17:1x: read 68 (Tomb 3) in the
-    # game where the user's quest log showed Tomb 3; the only 68 in 4 KB.
-    # One game only so far -- checked against the Orifice each game.
-    ACT_MISC, MISC_STAFF_TOMB = 0x70, 0x874
+    # The act's misc data: Room1 +0x48 -> Act, Act +0x70 -> act misc data.
+    # 2026-11-26 17:1x, standing in Tal Rasha's Tomb 4 (the true tomb per the
+    # user's quest log): +0x120 read 69 (Tomb 4) and +0x874 read 68. +0x120
+    # is the candidate for the true tomb, but read inside Tomb 4 it may just
+    # be the current level -- so it is trusted only while the character is
+    # outside the tombs (a current-level field cannot read 66..72 there),
+    # and the Orifice still confirms it. +0x874 is logged alongside.
+    ACT_MISC, MISC_STAFF_TOMB, MISC_ALT = 0x70, 0x120, 0x874
+    TOMBS = range(66, 73)
 
     def staff_tomb(self) -> Optional[int]:
-        """The true Tal Rasha tomb named by the game's act data, or None."""
+        """The true Tal Rasha tomb named by the game's act data, or None
+        (also None while standing in a tomb: not provable there)."""
         try:
             from .d2r import R1_ACT
+            here = self.area()
+            if here is None or here in self.TOMBS:
+                return None
             room1 = self.player_room1()
             act = self.src.pointer(room1 + R1_ACT) if room1 else None
             misc = self.src.pointer(act + self.ACT_MISC) if act else None
-            v = self.src.u32(misc + self.MISC_STAFF_TOMB) if misc else None
+            if not misc:
+                return None
+            v = self.src.u32(misc + self.MISC_STAFF_TOMB)
+            alt = self.src.u32(misc + self.MISC_ALT)
         except Exception:
             return None
-        return v if v is not None and 66 <= v <= 72 else None
+        if v is None or v not in self.TOMBS:
+            return None
+        logger.info("TOMB: act data +0x120 = %s, +0x874 = %s (in %s)", v,
+                    alt, level_name(here))
+        return v
 
     def room_piece(self, room: RoomRect) -> Optional[int]:
         """The layout piece (LvlPrest def) the room is built from."""
