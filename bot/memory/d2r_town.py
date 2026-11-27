@@ -685,7 +685,7 @@ class MemTown:
     MISS_SHOTS = 4
 
     def _miss_evidence(self, npc: str, u, cx: int, cy: int, fx: int,
-                       fy: int) -> None:
+                       fy: int, img=None) -> None:
         """A few times a session: save the frame right after a missed NPC
         click with the click point (red circle) and the NPC's feet as the
         bot computed them (green cross) drawn on it, and log both world
@@ -702,7 +702,8 @@ class MemTown:
                     p.y if p else -1, npc, getattr(u, "id", "?"), u.x, u.y)
         try:
             import cv2
-            img = self._grab()
+            if img is None:             # the frame right after the click
+                img = self._grab()
             if img is None:
                 return
             img = img.copy()
@@ -849,11 +850,14 @@ class MemTown:
             menu = None
             t_click = time.monotonic()
             end = t_click + 2.5
+            first_img = None
             while time.monotonic() < end and menu is None:
                 self.sleep(0.06)
                 img = self._grab()
                 if img is None:
                     continue
+                if first_img is None:
+                    first_img = img
                 u_now, p_now = self._nearest(UNIT_MONSTER, cls_set)
                 if u_now is not None and p_now is not None:
                     nsx, nsy = self.r.world_to_screen(
@@ -884,7 +888,8 @@ class MemTown:
                         self._menu_unseen_shot = True
                         self._save_shot(f"menu_unseen_{npc}")
             if menu is None:
-                self._miss_evidence(npc, u, cx_click, cy_click, sx, sy)
+                self._miss_evidence(npc, u, cx_click, cy_click, sx, sy,
+                                    first_img)
                 logger.info("TOWN: no menu after clicking %s (try %d) at "
                             "(%d,%d), its feet at (%d,%d)%s -- %s", npc,
                             attempt + 1, cx_click, cy_click, sx, sy,
