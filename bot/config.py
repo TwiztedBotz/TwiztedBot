@@ -178,6 +178,12 @@ class SurvivalConfig:
     # has already come in; 80% keeps a buffer for the gap between the read
     # and the heal taking effect.
     chicken_hp_pct: float = 28.0
+    # Town-portal chicken: below this the character reads a town portal and
+    # steps through it -- the game, the merc and the way back are kept
+    # (user, 2026-11-26: "I kind of want a chicken that uses town portal
+    # instead of exit game"). Save & Exit (chicken_hp_pct) stays as the last
+    # resort. 0 turns it off. Live: tuning.json "survival.tp_chicken_hp".
+    tp_chicken_hp_pct: float = 45.0
     rejuv_hp_pct: float = 47.0
     heal_hp_pct: float = 60.0
     mana_pot_pct: float = 40.0

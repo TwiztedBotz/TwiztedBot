@@ -289,6 +289,7 @@ class BotEngine:
             self.survival.is_player_dead = _is_player_dead
             self.survival.threats_near = \
                 lambda: bool(reader.hostiles(max_dist=30.0))
+            self.survival.tp_escape = self._tp_escape
             # belt from memory: the survival thread drinks the right
             # column (strays first) and knows when a kind is really out
             from .belt_plan import BeltLayout, CachedBelt
@@ -1706,6 +1707,29 @@ class BotEngine:
         "anya": ("malah", "talk"),
         "nihlathak": ("anya", "talk"),
     }
+
+    def _tp_escape(self) -> bool:
+        """The town-portal chicken (survival thread): normal input stands
+        down, a town portal is read and taken, and the runner remembers
+        where it leads for the way back. True once in town."""
+        town = getattr(self, "mem_town", None)
+        nav = getattr(self, "mem_nav", None)
+        if town is None or nav is None:
+            return False
+        try:
+            if nav.in_town():
+                return False
+            area = nav.area()
+        except Exception:
+            return False
+        self.input.begin_emergency()
+        try:
+            ok = bool(town.portal_to_town())
+        finally:
+            self.input.priority_pending.clear()
+        if ok and getattr(self, "runner", None) is not None:
+            self.runner.portal_from = area
+        return ok
 
     def _open_quest_log(self, why: str) -> bool:
         """Open and close the quest log. D2R marks a finished quest done in

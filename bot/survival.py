@@ -285,6 +285,43 @@ class SurvivalMonitor(threading.Thread):
         except Exception:
             return False
 
+    TP_CHICKEN_EVERY = 20.0       # s between town-portal chickens
+
+    def _tp_chicken(self, hp: float, now: float) -> bool:
+        """Below survival.tp_chicken_hp (but above the exit chicken): read
+        a town portal and step through it. True when the character got to
+        town (the tick ends); False leaves the other rules to run -- the
+        Save & Exit chicken stays armed below chicken_hp_pct."""
+        escape = getattr(self, "tp_escape", None)
+        if not callable(escape):
+            return False
+        cfg = self.cfg.survival
+        from . import tuning
+        pct = tuning.get("survival.tp_chicken_hp",
+                         float(getattr(cfg, "tp_chicken_hp_pct", 0.0)))
+        if pct <= 0 or hp >= pct or hp < cfg.chicken_hp_pct:
+            return False
+        last = getattr(self, "_last_tp_chicken", 0.0)
+        if now - last < self.TP_CHICKEN_EVERY:
+            return False
+        if self._safe_in_town(fresh=True):
+            return False
+        self._last_tp_chicken = now
+        logger.warning("TP CHICKEN: HP %.1f%% < %.0f%% -- town portal out%s",
+                       hp, pct, self._age())
+        try:
+            ok = bool(escape())
+        except Exception as exc:
+            logger.error("TP CHICKEN failed: %s", exc)
+            ok = False
+        if ok:
+            logger.warning("TP CHICKEN: in town -- the game, the merc and the "
+                           "portal back are kept")
+        else:
+            logger.warning("TP CHICKEN: no way out by portal -- the exit "
+                           "chicken stays armed at %.0f%%", cfg.chicken_hp_pct)
+        return ok
+
     def trigger_chicken(self, reason: str) -> None:
         self.state.chicken_count += 1
         logger.critical("CHICKEN (%s)", reason)
@@ -538,6 +575,10 @@ class SurvivalMonitor(threading.Thread):
                 f"({'whole HUD dark' if whole_hud_dark else 'mana still visible'})")
             return
         self._zero_reads = 0
+
+        # --- Rule 0: town-portal chicken --------------------------------
+        if self._tp_chicken(hp, now):
+            return
 
         # --- Rule 1: emergency chicken ---------------------------------
         if hp < cfg.chicken_hp_pct:

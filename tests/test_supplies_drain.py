@@ -117,6 +117,27 @@ def test_loot_close_by_is_picked_up_on_the_way_to_an_objective():
     assert seen == {"only": None, "radius": 30.0}
     assert "2 item(s) picked up" in res.detail and r.stats.items_picked == 2
 
+
+def test_tp_chicken_between_the_two_thresholds():
+    """User, 2026-11-26: a chicken that uses the town portal instead of
+    exiting the game; Save & Exit stays the last resort."""
+    import types
+    from bot.config import BotConfig
+    from bot.survival import SurvivalMonitor
+    m = SurvivalMonitor.__new__(SurvivalMonitor)
+    m.cfg = BotConfig()
+    m._age = lambda: ""
+    m._safe_in_town = lambda fresh=False: False
+    calls = []
+    m.tp_escape = lambda: calls.append(1) or True
+    assert m._tp_chicken(60.0, 100.0) is False and not calls   # healthy
+    assert m._tp_chicken(20.0, 100.0) is False and not calls   # exit's job
+    assert m._tp_chicken(40.0, 100.0) is True and calls == [1]
+    assert m._tp_chicken(40.0, 105.0) is False                  # cooldown
+    m._safe_in_town = lambda fresh=False: True
+    assert m._tp_chicken(40.0, 200.0) is False                  # in town
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))
