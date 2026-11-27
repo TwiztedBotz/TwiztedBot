@@ -287,19 +287,52 @@ class SurvivalMonitor(threading.Thread):
 
     TP_CHICKEN_EVERY = 20.0       # s between town-portal chickens
 
-    def _tp_chicken(self, hp: float, now: float) -> bool:
-        """Below survival.tp_chicken_hp (but above the exit chicken): read
-        a town portal and step through it. True when the character got to
-        town (the tick ends); False leaves the other rules to run -- the
-        Save & Exit chicken stays armed below chicken_hp_pct."""
+    MERC_DEAD_READS = 3          # merc reads (0.5 s apart) at 0 = dead
+
+    def _tp_reason(self, hp: float, mana: float, merc: float
+                   ) -> Optional[str]:
+        """Why to take a town portal out now, in the user's order: mana
+        (low with no mana potion left), merc dead (both while fighting),
+        then life. None: no reason."""
+        cfg = self.cfg.survival
+        from . import tuning
+        fighting = self._fight_on()
+        mana_pct = tuning.get("survival.tp_chicken_mana",
+                              float(getattr(cfg, "tp_chicken_mana_pct", 0.0)))
+        if fighting and mana_pct > 0 and 0 <= mana < mana_pct \
+                and self._empty_warned.get("mana"):
+            return (f"mana {mana:.0f}% < {mana_pct:.0f}% and no mana potion "
+                    "left")
+        # the merc: seen alive this game, now 0 for a few reads
+        if merc > 0.5:
+            self._merc_alive_seen = True
+            self._merc_dead_reads = 0
+        elif getattr(self, "_merc_alive_seen", False):
+            self._merc_dead_reads = getattr(self, "_merc_dead_reads", 0) + 1
+            if fighting and self._merc_dead_reads >= self.MERC_DEAD_READS:
+                # once: it must be seen alive again (revived) to re-arm
+                self._merc_alive_seen = False
+                return "the merc is dead"
+        hp_pct = tuning.get("survival.tp_chicken_hp",
+                            float(getattr(cfg, "tp_chicken_hp_pct", 0.0)))
+        if hp_pct > 0 and cfg.chicken_hp_pct <= hp < hp_pct:
+            return f"HP {hp:.1f}% < {hp_pct:.0f}%"
+        return None
+
+    def _tp_chicken(self, hp: float, now: float, mana: float = 100.0,
+                    merc: float = 100.0) -> bool:
+        """Read a town portal and step through it when _tp_reason says so
+        (mana, merc dead, life -- in that order). True when the character
+        got to town (the tick ends); False leaves the other rules to run --
+        the Save & Exit chicken stays armed below chicken_hp_pct."""
         escape = getattr(self, "tp_escape", None)
         if not callable(escape):
             return False
         cfg = self.cfg.survival
-        from . import tuning
-        pct = tuning.get("survival.tp_chicken_hp",
-                         float(getattr(cfg, "tp_chicken_hp_pct", 0.0)))
-        if pct <= 0 or hp >= pct or hp < cfg.chicken_hp_pct:
+        if hp < cfg.chicken_hp_pct:
+            return False                 # the exit chicken's job
+        reason = self._tp_reason(hp, mana, merc)
+        if reason is None:
             return False
         last = getattr(self, "_last_tp_chicken", 0.0)
         if now - last < self.TP_CHICKEN_EVERY:
@@ -307,8 +340,8 @@ class SurvivalMonitor(threading.Thread):
         if self._safe_in_town(fresh=True):
             return False
         self._last_tp_chicken = now
-        logger.warning("TP CHICKEN: HP %.1f%% < %.0f%% -- town portal out%s",
-                       hp, pct, self._age())
+        logger.warning("TP CHICKEN: %s -- town portal out%s", reason,
+                       self._age())
         try:
             ok = bool(escape())
         except Exception as exc:
@@ -577,7 +610,7 @@ class SurvivalMonitor(threading.Thread):
         self._zero_reads = 0
 
         # --- Rule 0: town-portal chicken --------------------------------
-        if self._tp_chicken(hp, now):
+        if self._tp_chicken(hp, now, mana=mana, merc=merc):
             return
 
         # --- Rule 1: emergency chicken ---------------------------------

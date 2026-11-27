@@ -184,6 +184,11 @@ class SurvivalConfig:
     # instead of exit game"). Save & Exit (chicken_hp_pct) stays as the last
     # resort. 0 turns it off. Live: tuning.json "survival.tp_chicken_hp".
     tp_chicken_hp_pct: float = 45.0
+    # ... and, first, when mana is this low with no mana potion left in the
+    # belt, or the merc has died, while fighting (user, 2026-11-26:
+    # "primarily a mana chicken secondly a merc dead chicken and lastly a
+    # health chicken"). Live: "survival.tp_chicken_mana".
+    tp_chicken_mana_pct: float = 20.0
     rejuv_hp_pct: float = 47.0
     heal_hp_pct: float = 60.0
     mana_pot_pct: float = 40.0
