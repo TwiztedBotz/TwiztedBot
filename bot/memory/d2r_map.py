@@ -204,6 +204,7 @@ class MapReader:
     MAX_ROOMS = 2000
     MAX_LEVELS = 256
     MAX_PRESETS = 128         # per room
+    LOCAL_REACH = 200         # world units from the player's room: the map
     PRESET_TTL = 1.0          # s: rooms' lists fill in as the level loads
 
     def __init__(self, reader: D2RReader):
@@ -544,6 +545,7 @@ class MapReader:
                 if room1 not in rooms:
                     rooms.append(room1)
         parts = []
+        mine = None
         for r1 in rooms:
             raw1 = self.src.read_or_none(r1, R1_RECT + 16)
             if raw1 is None or len(raw1) < R1_RECT + 16:
@@ -551,9 +553,23 @@ class MapReader:
             got = self._room1_collision(r1, raw1)
             if got:
                 parts.append(got)
+                if r1 == room1:
+                    mine = got[0]
         if not parts:
             self.last_error = "no collision maps"
             return None
+        # The near list also holds rooms across an entrance -- in a Tal
+        # Rasha tomb that is the Canyon, ~10000 units away: the map then was
+        # 10280 x 3000 cells and one distance field took 50 s (2026-11-26
+        # 16:57, the "frozen in the tomb" stalls). Only rooms close to ours.
+        if mine is None:
+            mine = parts[0][0]
+
+        def gap(r: RoomRect) -> float:
+            dx = max(mine.x - (r.x + r.w), r.x - (mine.x + mine.w), 0)
+            dy = max(mine.y - (r.y + r.h), r.y - (mine.y + mine.h), 0)
+            return max(dx, dy)
+        parts = [(r, g) for r, g in parts if gap(r) <= self.LOCAL_REACH]
         x0 = min(r.x for r, _ in parts)
         y0 = min(r.y for r, _ in parts)
         x1 = max(r.x + r.w for r, _ in parts)
