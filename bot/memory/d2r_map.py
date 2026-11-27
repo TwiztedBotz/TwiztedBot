@@ -345,24 +345,21 @@ class MapReader:
             self._rooms_cache[level_addr] = out
         return out
 
-    # The act's misc data: Room1 +0x48 -> Act, Act +0x70 -> act misc data.
-    # 2026-11-26 17:1x, standing in Tal Rasha's Tomb 4 (the true tomb per the
-    # user's quest log): +0x120 read 69 (Tomb 4) and +0x874 read 68. +0x120
-    # is the candidate for the true tomb, but read inside Tomb 4 it may just
-    # be the current level -- so it is trusted only while the character is
-    # outside the tombs (a current-level field cannot read 66..72 there),
-    # and the Orifice still confirms it. +0x874 is logged alongside.
+    # The act's misc data: Room1 +0x48 -> Act, Act +0x70 -> act misc data,
+    # +0x120 = the true Tal Rasha tomb (the one the quest log draws the
+    # symbol for). Verified live 2026-11-26: read 69 (Tomb 4, the true tomb
+    # per the user's quest log) both inside Tomb 4 and inside Tomb 3, so it
+    # is not the current level. (+0x874 read 68 in both: something else.)
     ACT_MISC, MISC_STAFF_TOMB, MISC_ALT = 0x70, 0x120, 0x874
     TOMBS = range(66, 73)
 
     def staff_tomb(self) -> Optional[int]:
-        """The true Tal Rasha tomb named by the game's act data, or None
-        (also None while standing in a tomb: not provable there)."""
+        """The true Tal Rasha tomb named by the game's act data, or None."""
         try:
             from .d2r import R1_ACT
             here = self.area()
-            if here is None or here in self.TOMBS:
-                return None
+            if here is None or not 40 <= here <= 74:
+                return None             # Act 2 only
             room1 = self.player_room1()
             act = self.src.pointer(room1 + R1_ACT) if room1 else None
             misc = self.src.pointer(act + self.ACT_MISC) if act else None
