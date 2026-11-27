@@ -138,6 +138,48 @@ def test_tp_chicken_between_the_two_thresholds():
     assert m._tp_chicken(40.0, 200.0) is False                  # in town
 
 
+
+def test_fast_portal_out_clicks_the_new_portal_at_once():
+    """User, 2026-11-26: 'cast to and click to right away to prevent death'."""
+    import types
+    import bot.fsm as F
+    from bot.fsm import BotEngine
+    e = BotEngine.__new__(BotEngine)
+    e.cfg = types.SimpleNamespace(
+        keys=types.SimpleNamespace(town_portal="f8"), player_center_x=960,
+        player_center_y=500, screen_height=1080)
+    state = {"cast": False, "town": False}
+    events = []
+    player = types.SimpleNamespace(x=100.0, y=100.0)
+    old_portal = types.SimpleNamespace(cls=59, id=1, x=300.0, y=300.0)
+    new_portal = types.SimpleNamespace(cls=59, id=2, x=102.0, y=100.0)
+    e.d2r = types.SimpleNamespace(
+        player=lambda: player,
+        units=lambda t, with_stats=False: [old_portal] + (
+            [new_portal] if state["cast"] else []),
+        world_to_screen=lambda wx, wy, px, py: (960 + (wx - px) * 28.5,
+                                                530 + (wy - py) * 14.25))
+    e.mem_nav = types.SimpleNamespace(in_town=lambda: state["town"])
+
+    def press(k):
+        events.append(("key", k))
+
+    def click(x, y, button="left"):
+        events.append(("click", button))
+        if button == "right":
+            state["cast"] = True
+        elif state["cast"]:
+            state["town"] = True
+    e.input = types.SimpleNamespace(press_key=press, click=click)
+    real = F.time.sleep
+    F.time.sleep = lambda s: None
+    try:
+        assert e._fast_portal_out() is True
+    finally:
+        F.time.sleep = real
+    assert events == [("key", "f8"), ("click", "right"), ("click", "left")]
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

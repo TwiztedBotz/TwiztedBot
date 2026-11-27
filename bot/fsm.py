@@ -1724,12 +1724,71 @@ class BotEngine:
             return False
         self.input.begin_emergency()
         try:
-            ok = bool(town.portal_to_town())
+            ok = self._fast_portal_out()
+            if not ok:
+                logger.warning("TP CHICKEN: the quick cast did not take us "
+                               "out -- reading the tome instead")
+                ok = bool(town.portal_to_town())
         finally:
             self.input.priority_pending.clear()
         if ok and getattr(self, "runner", None) is not None:
             self.runner.portal_from = area
+            self.runner.tp_chicken_pending = True
         return ok
+
+    def _fast_portal_out(self) -> bool:
+        """Town portal as fast as it goes: the Town Portal key, right-click
+        on the character, then click the portal the moment memory shows it
+        (polled every 30 ms) -- no clearing, no inventory (user, 2026-11-26:
+        "cast to and click to right away to prevent death"). True once in
+        town."""
+        import math
+        from .memory.d2r import UNIT_OBJECT
+        from .memory.d2r_town import TOWN_PORTAL
+        key = getattr(self.cfg.keys, "town_portal", "") or ""
+        r, nav = getattr(self, "d2r", None), getattr(self, "mem_nav", None)
+        if not key or r is None or nav is None:
+            return False
+
+        def portals():
+            try:
+                return [u for u in r.units((UNIT_OBJECT,), with_stats=False)
+                        if u.cls == TOWN_PORTAL]
+            except Exception:
+                return []
+        before = {u.id for u in portals()}
+        self.input.press_key(key)
+        self.input.click(self.cfg.player_center_x, self.cfg.player_center_y,
+                         "right")
+        mine = None
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end and mine is None:
+            time.sleep(0.03)
+            p = r.player()
+            new = [u for u in portals() if u.id not in before]
+            if new and p is not None:
+                mine = min(new, key=lambda u: math.hypot(u.x - p.x,
+                                                         u.y - p.y))
+        if mine is None:
+            logger.warning("TP CHICKEN: no portal appeared after the cast")
+            return False
+        k = self.cfg.screen_height / 1080.0
+        for lift in (45, 75, 20):
+            p = r.player()
+            if p is None:
+                return False
+            sx, sy = r.world_to_screen(mine.x, mine.y, p.x, p.y)
+            self.input.click(int(sx), int(sy - lift * k))
+            end = time.monotonic() + 0.9
+            while time.monotonic() < end:
+                time.sleep(0.03)
+                try:
+                    if nav.in_town():
+                        logger.warning("TP CHICKEN: in town (quick cast)")
+                        return True
+                except Exception:
+                    pass
+        return False
 
     def _open_quest_log(self, why: str) -> bool:
         """Open and close the quest log. D2R marks a finished quest done in

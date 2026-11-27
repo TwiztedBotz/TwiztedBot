@@ -364,6 +364,29 @@ class QuestRunner:
         return True
 
     portal_from = None          # level our last town portal was cast in
+    tp_chicken_pending = False  # set by the town-portal chicken (fsm)
+
+    def after_tp_chicken(self) -> bool:
+        """After the town-portal chicken: heal and restock, take the portal
+        straight back and fight on arrival (user, 2026-11-26: "Immediately
+        upon reentry to the boss area we should attack, and kite")."""
+        self.tp_chicken_pending = False
+        town = getattr(self, "mem_town", None)
+        nav = getattr(self, "mem_nav", None)
+        if town is None or nav is None or not nav.in_town():
+            return False
+        logger.info("TOWN TRIP: after the town-portal chicken -- restock, "
+                    "then straight back through the portal")
+        try:
+            town.run()
+        except Exception as exc:
+            logger.error("TOWN TRIP: restock after the TP chicken failed: %s",
+                         exc)
+        if self._interrupted():
+            return True
+        if self.use_open_portal():
+            self.secure_area("back through the portal")   # fight at once
+        return True
     wp_known = None             # () -> set of active waypoint levels
 
     def _portal_worth_it(self, nav, origin=None) -> bool:
@@ -741,6 +764,8 @@ class QuestRunner:
         town, sweep the level room by room, go to monsters. Ends as soon as
         something hostile is in range so the route's CLEAR step fights it."""
         nav = self.mem_nav
+        if self.tp_chicken_pending:
+            self.after_tp_chicken()
         budget = min(step.timeout_sec, 45.0)
         deadline = self._clock() + budget
         moves = blocked = 0
