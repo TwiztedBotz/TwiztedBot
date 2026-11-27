@@ -1307,12 +1307,79 @@ class MemTown:
         "mp1": 60, "mp2": 150, "mp3": 300, "mp4": 600, "mp5": 1000,
     }
 
+    def _shift_fill_belt(self, npc_addr: int, codes: Sequence[str]
+                         ) -> int:
+        """Shift + right-click on a potion fills every empty belt slot with
+        it in one click (user, 2026-11-26). Used only when all the empty
+        belt slots are in this potion's own columns -- otherwise it would
+        fill the other kind's columns too. Returns how many it bought."""
+        kind = str(codes[0])[:2] if codes else ""
+        if kind not in ("hp", "mp"):
+            return 0
+        inv = self.inv()
+        if inv is None:
+            return 0
+        rows = inv.belt_rows
+        cols = inv.belt_columns()
+        empty = [max(0, rows - len(c)) for c in cols]
+        mine = sum(e for c, e in enumerate(empty)
+                   if c < len(self.columns) and self.columns[c] == kind)
+        other = sum(e for c, e in enumerate(empty)
+                    if c >= len(self.columns) or self.columns[c] != kind)
+        if mine < 2 or other:
+            return 0
+        self._want_stock_codes = codes
+        try:
+            stock = [s for s in self.vendor_stock(npc_addr)
+                     if s.info.code in codes]
+        finally:
+            self._want_stock_codes = None
+        if not stock:
+            return 0
+        stock.sort(key=lambda s: codes.index(s.info.code))
+        gold = self._gold()
+        it = next((s for s in stock
+                   if gold >= self.MIN_VENDOR_GOLD.get(s.info.code, 25)
+                   * mine), None)
+        if it is None:
+            return 0
+        tab = VENDOR_TABS[self._vendor_tab(it)]
+        self.input.click(int(tab[0] * self.k), int(tab[1] * self.k))
+        self.sleep(0.12)
+        pt = grid_point(VENDOR_GRID, it.x, it.y, *it.size, k=self.k)
+        n0 = inv.potions("belt").get(kind, 0)
+        self.input.move_to(pt[0], pt[1])
+        self.sleep(0.12)
+        self._mod_click("shift", pt, "right")
+
+        def filled() -> bool:
+            now = self.inv()
+            return now is not None and \
+                now.potions("belt").get(kind, 0) >= n0 + mine
+        self.wait_until(filled, 2.5, 0.05)
+        now = self.inv()
+        got = (now.potions("belt").get(kind, 0) - n0) if now else 0
+        if got > 0:
+            logger.info("TOWN: shift-buy %s: %d belt slot(s) filled in one "
+                        "click", it.info.code, got)
+            self.log("buy_shift", code=it.info.code, count=got)
+        else:
+            logger.info("TOWN: shift-buy %s did nothing -- buying one at a "
+                        "time", it.info.code)
+        return max(0, got)
+
     def buy(self, npc_addr: int, codes: Sequence[str], count: int,
             report: TownReport) -> int:
         bought = 0
         last = codes[0]
         active_tab: Optional[int] = None
-        for idx in range(count):
+        if count >= 2:
+            try:
+                bought = self._shift_fill_belt(npc_addr, codes)
+            except Exception as exc:
+                logger.debug("shift-buy failed: %s", exc)
+                bought = 0
+        for idx in range(max(0, count - bought)):
             if self.interrupted():
                 break
             self._want_stock_codes = codes
