@@ -203,6 +203,216 @@ def test_fast_portal_out_clicks_the_new_portal_at_once():
     assert events == [("key", "f8"), ("click", "right"), ("click", "left")]
 
 
+def portal_engine(monster_at=None, abort_after=None):
+    """An engine for _fast_portal_out: a portal appears 2 world units east
+    of the character after the cast; `monster_at` puts a hostile there."""
+    import types
+    from bot.fsm import BotEngine
+    e = BotEngine.__new__(BotEngine)
+    e.cfg = types.SimpleNamespace(
+        keys=types.SimpleNamespace(town_portal="f8"), player_center_x=960,
+        player_center_y=500, screen_height=1080)
+    state = {"cast": False, "town": False}
+    events = []
+    player = types.SimpleNamespace(x=100.0, y=100.0)
+    new_portal = types.SimpleNamespace(cls=59, id=2, x=102.0, y=100.0)
+    mons = ([types.SimpleNamespace(x=monster_at[0], y=monster_at[1])]
+            if monster_at else [])
+    e.d2r = types.SimpleNamespace(
+        player=lambda: player,
+        units=lambda t, with_stats=False: [new_portal] if state["cast"] else [],
+        hostiles=lambda max_dist=60.0: list(mons),
+        world_to_screen=lambda wx, wy, px, py: (960 + (wx - px) * 28.5,
+                                                530 + (wy - py) * 14.25))
+    e.mem_nav = types.SimpleNamespace(in_town=lambda: state["town"],
+                                      area=lambda: 74)
+    e.mons = mons
+
+    def click(x, y, button="left"):
+        events.append(("click", button))
+        if button == "right":
+            state["cast"] = True
+        elif state["cast"]:
+            state["town"] = True
+    e.input = types.SimpleNamespace(press_key=lambda k: events.append(
+        ("key", k)), click=click)
+    calls = {"n": 0}
+
+    def abort():
+        calls["n"] += 1
+        if abort_after is not None and calls["n"] > abort_after:
+            return "HP 20.0% < 28% -- the exit chicken takes over"
+        return None
+    return e, events, abort, calls
+
+
+def no_sleep(fn):
+    import bot.fsm as F
+    real = F.time.sleep
+    F.time.sleep = lambda s: None
+    try:
+        return fn()
+    finally:
+        F.time.sleep = real
+
+
+def test_fast_portal_out_never_clicks_a_monster_on_the_portal():
+    """2026-11-26 18:21: Duriel charged onto the new portal and the three
+    clicks attacked him. A covered portal is not clicked; the abort check
+    (life under the exit chicken) ends the wait."""
+    e, events, abort, calls = portal_engine(monster_at=(102.0, 100.0),
+                                            abort_after=20)
+    assert no_sleep(lambda: e._fast_portal_out(abort=abort)) is False
+    assert ("click", "left") not in events
+    assert calls["n"] > 20                       # it stopped on the abort
+
+
+def test_fast_portal_out_clicks_once_the_monster_steps_off():
+    e, events, abort, _ = portal_engine(monster_at=(102.0, 100.0))
+    n = {"i": 0}
+    real = e.d2r.hostiles
+
+    def hostiles(max_dist=60.0):
+        n["i"] += 1
+        return real(max_dist) if n["i"] < 5 else []
+    e.d2r.hostiles = hostiles
+    assert no_sleep(lambda: e._fast_portal_out(abort=abort)) is True
+    assert events.count(("click", "left")) == 1
+
+
+def test_fast_portal_out_clicks_a_clear_part_of_the_portal():
+    """A monster beside the portal's foot: the click goes higher up."""
+    e, events, abort, _ = portal_engine(monster_at=(103.5, 101.5))
+    assert no_sleep(lambda: e._fast_portal_out(abort=abort)) is True
+    assert events.count(("click", "left")) == 1
+
+
+def test_tp_escape_skips_the_tome_next_to_monsters():
+    """The tome needs the inventory: seconds with no potion and no exit
+    chicken. With monsters close it is not read."""
+    import threading
+    import types
+    tome = []
+    e, events, abort, _ = portal_engine(monster_at=(102.0, 100.0),
+                                        abort_after=None)
+    e.mem_town = types.SimpleNamespace(
+        portal_to_town=lambda: tome.append(1) or True)
+    e.input.begin_emergency = lambda: None
+    e.input.priority_pending = threading.Event()
+    e._fast_portal_out = lambda abort=None: False
+    assert e._tp_escape(abort=abort) is False and not tome
+    e.mons.clear()
+    e.runner = None
+    assert e._tp_escape(abort=abort) is True and tome == [1]
+    # stopped by the abort check: no tome either
+    tome.clear()
+    assert e._tp_escape(abort=lambda: "the character died") is False
+    assert not tome
+
+
+def test_tp_chicken_hands_the_escape_a_life_check():
+    import types
+    m = tp_monitor()
+    life = {"hp": 40.0}
+    m.telemetry = types.SimpleNamespace(read_hp=lambda: life["hp"])
+    m._drink = lambda kind, with_shift=False: False
+    m._last_pot = {"heal": 0.0}
+    seen = []
+
+    def escape(abort=None):
+        seen.append(abort())
+        life["hp"] = 20.0
+        seen.append(abort())
+        life["hp"] = -1.0                    # loading: no verdict
+        seen.append(abort())
+        return False
+    m.tp_escape = escape
+    assert m._tp_chicken(40.0, 100.0) is False
+    assert seen[0] is None and "exit chicken" in seen[1] and seen[2] is None
+    m2 = tp_monitor()
+    m2.is_player_dead = lambda: True
+    m2.tp_escape = lambda abort: abort() == "the character died"
+    assert m2._tp_chicken(40.0, 100.0) is True
+
+
+def test_failed_tp_chicken_reads_life_again_before_the_exit_chicken():
+    """A failed escape took seconds: rule 1 must see the life now, not the
+    42.5% from the start of the tick."""
+    import threading
+    import types
+    from bot.config import BotConfig
+    from bot.survival import SurvivalMonitor, TelemetryState
+    cfg = BotConfig()
+    state = TelemetryState()
+    state.hp_pct, state.mana_pct, state.merc_hp_pct = 42.5, 80.0, 80.0
+    life = {"hp": 42.5}
+    tel = types.SimpleNamespace(read_hp=lambda: life["hp"],
+                                read_mana=lambda: 80.0,
+                                read_merc=lambda: 80.0)
+    inp = types.SimpleNamespace(begin_emergency=lambda: None,
+                                priority_pending=threading.Event(),
+                                emergency_abort=threading.Event())
+    mon = SurvivalMonitor(cfg, inp, state, capture=None, telemetry=tel)
+    chickens, drinks = [], []
+    mon.trigger_chicken = chickens.append
+    mon._drink = lambda kind, with_shift=False: drinks.append(kind) or True
+
+    def escape(abort=None):
+        life["hp"] = 20.0                    # Duriel hits during the escape
+        return False
+    mon.tp_escape = escape
+    mon._evaluate()
+    assert chickens and "20.0%" in chickens[0], chickens
+    assert not drinks
+
+
+def inventory_town(npc_menu=True, esc_menu_after_esc=False):
+    from bot.memory.d2r_town import MemTown
+
+    class Cfg:
+        screen_width, screen_height = 1920, 1080
+
+        class keys:
+            inventory = "i"
+    ui = {"inv": False, "npc_menu": npc_menu, "esc_menu": False}
+    keys = []
+
+    class Inp:
+        def press_key(self, k, with_shift=False):
+            keys.append(k)
+            if k == "esc":
+                if ui["npc_menu"]:
+                    ui["npc_menu"] = False
+                    ui["esc_menu"] = esc_menu_after_esc
+                else:
+                    ui["esc_menu"] = not ui["esc_menu"]
+            elif k == "i" and not ui["npc_menu"] and not ui["esc_menu"]:
+                ui["inv"] = True
+    t = MemTown(Cfg(), reader=None, input_ctl=Inp(), capture=None,
+                sleep=lambda s: None, log_path="/tmp/town_test.jsonl")
+    t.panels = lambda: dict(ui, known=True)
+    t.wait_until = lambda cond, timeout, step=0.05: bool(cond())
+    t._wait_loaded = lambda timeout=5.0: None
+    t._save_shot = lambda name: None
+    t._focus = lambda: None
+    return t, keys
+
+
+def test_inventory_opens_with_an_npc_menu_up():
+    """2026-11-26 run: three inventory failures with Cain's TALK/CANCEL
+    menu up (npc_menu True) -- Space does not close it, Esc does."""
+    t, keys = inventory_town()
+    assert t.open_inventory() is True
+    assert keys.index("esc") < len(keys) - 1 and keys[-1] == "i"
+    # an Esc that lands on the game menu closes that too
+    t, keys = inventory_town(esc_menu_after_esc=True)
+    assert t.open_inventory() is True
+    assert keys.count("esc") == 2
+    # no menu up: no Esc (it would open the game menu)
+    t, keys = inventory_town(npc_menu=False)
+    assert t.open_inventory() is True and "esc" not in keys
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

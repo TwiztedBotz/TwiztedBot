@@ -385,6 +385,8 @@ class MemTown:
             return True
         key = getattr(self.cfg.keys, "inventory", "i")
         self._focus()
+        if p.get("npc_menu") or p.get("esc_menu"):
+            self._dismiss_blockers(p)    # the key does nothing behind them
         for attempt in range(3):
             self.input.press_key(key)
             if self.wait_until(lambda: self.panels().get("inv"), 2.5, 0.06):
@@ -397,9 +399,30 @@ class MemTown:
                 self._save_shot("inventory_not_seen")
             # Dismiss any blocking panel or NPC menu (e.g. Cain TALK/CANCEL)
             # before retrying the inventory hotkey.
-            self.close_panels()
+            self._dismiss_blockers(p)
             self.sleep(0.8)                  # e.g. still loading after a portal
         return False
+
+    def _dismiss_blockers(self, p: Optional[Dict[str, bool]] = None) -> None:
+        """Close what keeps the inventory from opening. Space closes the
+        big panels but not an NPC's TALK/CANCEL menu (2026-11-26 run: the
+        inventory failed three times with Cain's menu up, npc_menu True);
+        Esc does. Esc on a bare screen opens the game menu instead, so Esc
+        is pressed only for a menu seen up, and a game menu is closed."""
+        p = p if p is not None else self.panels()
+        if "npc_menu" in p:
+            npc_up = bool(p.get("npc_menu"))
+        else:                            # screen fallback: ask the reader
+            npc_up = self.npc_menu() is not None
+        if npc_up:
+            logger.info("TOWN: an NPC menu is up -- Esc")
+            self.input.press_key("esc")
+            self.sleep(0.25)
+            p = self.panels()
+        if p.get("esc_menu"):
+            self.input.press_key("esc")
+            self.sleep(0.25)
+        self.close_panels()
 
     # ------------------------------------------------------------ clicks
     def _bag_point(self, it: OwnedItem) -> Tuple[int, int]:

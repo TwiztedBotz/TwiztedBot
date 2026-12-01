@@ -1708,10 +1708,14 @@ class BotEngine:
         "nihlathak": ("anya", "talk"),
     }
 
-    def _tp_escape(self) -> bool:
+    def _tp_escape(self, abort=None) -> bool:
         """The town-portal chicken (survival thread): normal input stands
         down, a town portal is read and taken, and the runner remembers
-        where it leads for the way back. True once in town."""
+        where it leads for the way back. True once in town.
+
+        `abort` (from the survival monitor) is checked between steps: life
+        under the exit chicken, death or the time budget end the escape so
+        Save & Exit and the potions get their turn."""
         town = getattr(self, "mem_town", None)
         nav = getattr(self, "mem_nav", None)
         if town is None or nav is None:
@@ -1724,11 +1728,22 @@ class BotEngine:
             return False
         self.input.begin_emergency()
         try:
-            ok = self._fast_portal_out()
+            ok = self._fast_portal_out(abort=abort)
             if not ok:
-                logger.warning("TP CHICKEN: the quick cast did not take us "
-                               "out -- reading the tome instead")
-                ok = bool(town.portal_to_town())
+                why = abort() if callable(abort) else None
+                if why:
+                    logger.warning("TP CHICKEN: stopped -- %s", why)
+                elif self._monsters_close(12.0):
+                    # 18:21 Duriel: the tome needs the inventory, seconds
+                    # with no potion and no exit chicken, next to him.
+                    logger.warning("TP CHICKEN: the quick cast did not take "
+                                   "us out and monsters are close -- no "
+                                   "tome; potions and the exit chicken "
+                                   "stay in charge")
+                else:
+                    logger.warning("TP CHICKEN: the quick cast did not take "
+                                   "us out -- reading the tome instead")
+                    ok = bool(town.portal_to_town())
         finally:
             self.input.priority_pending.clear()
         if ok and getattr(self, "runner", None) is not None:
@@ -1736,12 +1751,55 @@ class BotEngine:
             self.runner.tp_chicken_pending = True
         return ok
 
-    def _fast_portal_out(self) -> bool:
+    def _monsters_close(self, dist: float) -> bool:
+        """A live hostile monster within `dist` (world units) of the
+        character. False when memory cannot tell."""
+        r = getattr(self, "d2r", None)
+        if r is None or not hasattr(r, "hostiles"):
+            return False
+        try:
+            return bool(r.hostiles(max_dist=dist))
+        except Exception:
+            return False
+
+    # Screen pixels (at 1080p) around a monster's body that a click would
+    # land on it rather than on the portal behind it. The body sits about
+    # BODY_LIFT px above its feet (the world position).
+    PORTAL_CLEAR_PX = 60
+    BODY_LIFT_PX = 40
+
+    def _clear_portal_spot(self, r, portal, player, k: float):
+        """A point on the portal that no monster covers: (x, y), or None.
+        2026-11-26 18:21: Duriel charged onto the new portal and the three
+        clicks attacked him instead of entering it."""
+        sx, sy = r.world_to_screen(portal.x, portal.y, player.x, player.y)
+        try:
+            mons = list(r.hostiles(max_dist=25.0)) \
+                if hasattr(r, "hostiles") else []
+        except Exception:
+            mons = []
+        bodies = []
+        for m in mons:
+            try:
+                mx, my = r.world_to_screen(m.x, m.y, player.x, player.y)
+            except Exception:
+                continue
+            bodies.append((mx, my - self.BODY_LIFT_PX * k))
+        for lift in (45, 75, 20, 100):
+            x, y = sx, sy - lift * k
+            if all((x - bx) ** 2 + (y - by) ** 2
+                   > (self.PORTAL_CLEAR_PX * k) ** 2 for bx, by in bodies):
+                return int(x), int(y)
+        return None
+
+    def _fast_portal_out(self, abort=None) -> bool:
         """Town portal as fast as it goes: the Town Portal key, right-click
         on the character, then click the portal the moment memory shows it
         (polled every 30 ms) -- no clearing, no inventory (user, 2026-11-26:
-        "cast to and click to right away to prevent death"). True once in
-        town."""
+        "cast to and click to right away to prevent death"). A portal a
+        monster stands on is not clicked (that attacks the monster); the
+        click waits for a clear spot. `abort()` returning a reason stops it.
+        True once in town."""
         import math
         from .memory.d2r import UNIT_OBJECT
         from .memory.d2r_town import TOWN_PORTAL
@@ -1749,6 +1807,14 @@ class BotEngine:
         r, nav = getattr(self, "d2r", None), getattr(self, "mem_nav", None)
         if not key or r is None or nav is None:
             return False
+
+        def stop() -> bool:
+            if not callable(abort):
+                return False
+            try:
+                return bool(abort())
+            except Exception:
+                return False
 
         def portals():
             try:
@@ -1764,6 +1830,8 @@ class BotEngine:
         end = time.monotonic() + 1.5
         while time.monotonic() < end and mine is None:
             time.sleep(0.03)
+            if stop():
+                return False
             p = r.player()
             new = [u for u in portals() if u.id not in before]
             if new and p is not None:
@@ -1773,14 +1841,27 @@ class BotEngine:
             logger.warning("TP CHICKEN: no portal appeared after the cast")
             return False
         k = self.cfg.screen_height / 1080.0
-        for lift in (45, 75, 20):
+        clicks = 0
+        blocked_logged = False
+        end = time.monotonic() + 3.0
+        while clicks < 3 and time.monotonic() < end:
+            if stop():
+                return False
             p = r.player()
             if p is None:
                 return False
-            sx, sy = r.world_to_screen(mine.x, mine.y, p.x, p.y)
-            self.input.click(int(sx), int(sy - lift * k))
-            end = time.monotonic() + 0.9
-            while time.monotonic() < end:
+            spot = self._clear_portal_spot(r, mine, p, k)
+            if spot is None:
+                if not blocked_logged:
+                    blocked_logged = True
+                    logger.warning("TP CHICKEN: a monster stands on the "
+                                   "portal -- not clicking it")
+                time.sleep(0.03)
+                continue
+            self.input.click(*spot)
+            clicks += 1
+            wait = time.monotonic() + 0.9
+            while time.monotonic() < wait:
                 time.sleep(0.03)
                 try:
                     if nav.in_town():
@@ -1788,6 +1869,10 @@ class BotEngine:
                         return True
                 except Exception:
                     pass
+                if stop():
+                    return False
+        if clicks == 0:
+            logger.warning("TP CHICKEN: the portal stayed covered -- gave up")
         return False
 
     def _open_quest_log(self, why: str) -> bool:

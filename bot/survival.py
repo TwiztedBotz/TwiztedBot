@@ -342,8 +342,9 @@ class SurvivalMonitor(threading.Thread):
         self._last_tp_chicken = now
         logger.warning("TP CHICKEN: %s -- town portal out%s", reason,
                        self._age())
+        abort = self._tp_abort_check(time.monotonic())
         try:
-            ok = bool(escape())
+            ok = bool(self._call_escape(escape, abort))
         except Exception as exc:
             logger.error("TP CHICKEN failed: %s", exc)
             ok = False
@@ -354,6 +355,62 @@ class SurvivalMonitor(threading.Thread):
             logger.warning("TP CHICKEN: no way out by portal -- the exit "
                            "chicken stays armed at %.0f%%", cfg.chicken_hp_pct)
         return ok
+
+    # The escape runs on this thread, so nothing else is watched while it
+    # runs. 2026-11-26 18:21 at Duriel: he charged onto the portal, the
+    # clicks hit him, then the tome fallback tried to open the inventory --
+    # about 7 s with no potion and no Save & Exit, and the character died.
+    TP_ESCAPE_BUDGET = 6.0        # s before the escape gives up
+
+    def _tp_abort_check(self, start: float) -> Callable[[], Optional[str]]:
+        """A check the escape calls between its steps: a reason to stop
+        (life under the exit chicken, dead, out of time) or None. While it
+        runs it also drinks a healing potion when life calls for one."""
+        cfg = self.cfg.survival
+
+        def abort() -> Optional[str]:
+            if time.monotonic() - start > self.TP_ESCAPE_BUDGET:
+                return f"no town after {self.TP_ESCAPE_BUDGET:.0f} s"
+            dead = getattr(self, "is_player_dead", None)
+            try:
+                if callable(dead) and dead():
+                    return "the character died"
+            except Exception:
+                pass
+            try:
+                hp = float(self.telemetry.read_hp())
+            except Exception:
+                return None
+            if hp <= 0.5:
+                return None              # unknown or loading: no verdict
+            if hp < cfg.chicken_hp_pct:
+                return (f"HP {hp:.1f}% < {cfg.chicken_hp_pct:.0f}% -- the "
+                        "exit chicken takes over")
+            try:
+                now = time.monotonic()
+                if hp < cfg.heal_hp_pct and \
+                        now - self._last_pot["heal"] > cfg.heal_cooldown_sec \
+                        and self._drink("heal"):
+                    self._last_pot["heal"] = now
+                    logger.info("HP %.1f%% -> healing potion (during the TP "
+                                "chicken)", hp)
+            except Exception:
+                pass
+            return None
+        return abort
+
+    @staticmethod
+    def _call_escape(escape: Callable, abort: Callable) -> bool:
+        """escape(abort=...) when it takes the check, else escape()."""
+        import inspect
+        try:
+            params = inspect.signature(escape).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if "abort" in params or any(
+                p.kind == p.VAR_KEYWORD for p in params.values()):
+            return escape(abort=abort)
+        return escape()
 
     def trigger_chicken(self, reason: str) -> None:
         self.state.chicken_count += 1
@@ -612,6 +669,20 @@ class SurvivalMonitor(threading.Thread):
         # --- Rule 0: town-portal chicken --------------------------------
         if self._tp_chicken(hp, now, mana=mana, merc=merc):
             return
+        if getattr(self, "_last_tp_chicken", None) == now:
+            # The escape ran and failed: seconds went by. The readings from
+            # the start of the tick are stale (18:21: a potion was drunk on
+            # the 42.5% read after the character had died).
+            try:
+                self._sample()
+            except Exception:
+                pass
+            hp, mana, merc = (self.state.hp_pct, self.state.mana_pct,
+                              self.state.merc_hp_pct)
+            if callable(self.is_player_dead) and self.is_player_dead():
+                return                   # the dead-read count takes it
+            if hp < 0.0:
+                return
 
         # --- Rule 1: emergency chicken ---------------------------------
         if hp < cfg.chicken_hp_pct:
