@@ -1461,6 +1461,42 @@ class BotEngine:
                             seg.items, " CHICKEN" if seg.chickened else "", r)
             except Exception as exc:
                 logger.debug("area credit failed: %s", exc)
+            try:
+                self._note_farm_yield(seg)
+            except Exception as exc:
+                logger.debug("farm yield note failed: %s", exc)
+
+    FARM_EMPTY_RUNS = 3
+
+    def _note_farm_yield(self, seg) -> None:
+        """Runs in the farm level that gave no kill and no experience, in a
+        row: at FARM_EMPTY_RUNS the level counts as swept for this game
+        (runner.level_cleared), so _farm_level_emptied can start a new
+        game. 2026-12-14 09:38-09:43 MT, River of Flame: 288 rooms in
+        memory, 31 visited (lava between them), five empty runs in a row
+        and the bot still exploring for rooms it could not reach."""
+        from .memory.d2r_map import level_name
+        obj = getattr(self, "objective", None)
+        if obj is None or getattr(obj, "kind", None) != "farm" \
+                or seg.area is None or seg.area != getattr(obj, "area", None):
+            return
+        nav = getattr(self, "mem_nav", None)
+        key = (getattr(nav, "_game", None), seg.area)
+        counts = self.__dict__.setdefault("_farm_empty", {})
+        if seg.xp is None or seg.chickened:
+            return                       # nothing known either way
+        if seg.kills or seg.xp:
+            counts[key] = 0
+            return
+        counts[key] = counts.get(key, 0) + 1
+        if counts[key] >= self.FARM_EMPTY_RUNS:
+            counts[key] = 0
+            logger.info("FARM: %s -- %d runs in a row with no kill and no "
+                        "experience: counting it as swept",
+                        level_name(seg.area), self.FARM_EMPTY_RUNS)
+            runner = getattr(self, "runner", None)
+            if runner is not None:
+                runner.level_cleared = seg.area
 
     def _finish_learning_session(self) -> None:
         """Close the open area and fight, log the scoreboard, save it."""
