@@ -112,6 +112,11 @@ class Hotkeys:
     frozen_armor: str = "f5"
     energy_shield: str = "f6"
     battle_orders: str = "f7"       # on the CTA weapon set
+    # cheap one-target spell (Fire Bolt for fire, Ice Bolt for cold): cast
+    # instead of the main spell on a lone or nearly dead monster and when
+    # mana runs low (2026-12-13: 699 Fire Balls, 214 mana potions). Shares
+    # F7 with Battle Orders, which is only used with a CTA.
+    single_target: str = "f7"
     battle_command: str = "f8"      # on the CTA weapon set
 
     weapon_swap: str = "w"          # CTA switch
@@ -792,7 +797,7 @@ def duplicate_skill_keys(keys: "Hotkeys", ignore=()) -> List[str]:
     Command both on F8)."""
     jobs = ("primary_aoe", "secondary_aoe", "static_field", "teleport",
             "frozen_armor", "energy_shield", "battle_orders",
-            "battle_command", "town_portal")
+            "battle_command", "town_portal", "single_target")
     seen: Dict[str, str] = {}
     out = []
     for j in jobs:

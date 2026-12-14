@@ -145,6 +145,9 @@ class RolePlan:
                          for r, s in self.roles.items())
 
 
+CHEAP_SINGLE = {"fire": 36, "cold": 39}      # Fire Bolt, Ice Bolt
+
+
 def plan_roles(learned: Sequence[int], build: Sequence[int] = (),
                profile=None) -> RolePlan:
     """Which learned skill each combat role should cast."""
@@ -181,6 +184,14 @@ def plan_roles(learned: Sequence[int], build: Sequence[int] = (),
             plan.roles["secondary_aoe"] = other[0]
         elif attacks:
             plan.roles["secondary_aoe"] = attacks[0]
+
+    # the cheap one-target spell of the main element (Fire Bolt 2.5 mana
+    # against Fire Ball's 9 at level 9; Ice Bolt for cold)
+    prim = plan.roles.get("primary_aoe")
+    cheap = CHEAP_SINGLE.get(ELEMENT.get(prim, ""))
+    if cheap is not None and cheap in have and cheap != prim \
+            and cheap != plan.roles.get("secondary_aoe"):
+        plan.roles["single_target"] = cheap
 
     if 42 in have:
         plan.roles["static_field"] = 42
@@ -358,6 +369,10 @@ class SkillBinder:
         if plan.roles.get("primary_aoe") is not None and \
                 getattr(self.keys, "primary_aoe", None):
             self.selects(self.keys.primary_aoe)
+        # roles whose key now casts their skill (combat asks: is the cheap
+        # one-target spell really on its key?)
+        self.bound = {r: plan.roles[r] for r, v in out.items()
+                      if v.endswith("(already)") or v.endswith(" bound")}
         if all(not v.endswith("FAILED") for v in out.values()):
             self.done_for = learned
         logger.info("SKILL KEYS: %s", "; ".join(out.values()) or "nothing "

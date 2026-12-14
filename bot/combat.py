@@ -677,6 +677,14 @@ class SorceressCombat:
         mana = self._mana()
         if mana is not None and self.cfg.combat.melee_when_oom:
             need = max(self.cfg.combat.min_cast_mana, self._cast_cost)
+            ready = getattr(self, "cheap_ready", None)
+            try:
+                if callable(ready) and ready():
+                    # Fire Bolt still flies at 2.5 mana: no waiting until
+                    # there is not even that (the cast picks it, low mana)
+                    need = max(self.cfg.combat.min_cast_mana, 3.0)
+            except Exception:
+                pass
             char_lvl = int(getattr(getattr(self, "character", None),
                                    "level", 0)
                            or getattr(self.cfg, "character_level", 1) or 1)
@@ -810,6 +818,55 @@ class SorceressCombat:
                                   float(self.cfg.combat.min_cast_mana))
         return True
 
+    # ---- mana: the cheap one-target spell --------------------------------
+    SPLASH = 6.0               # world units: another monster this near the
+                               # target is worth the main spell's blast
+    CHEAP_BELOW = 70.0         # % mana: lone monsters get the cheap spell
+    SAVE_BELOW = 30.0          # % mana: everything but elites does
+    ELITE_SAVE_BELOW = 20.0    # % mana: elites too
+    FINISH_LIFE = 30.0         # % life: a nearly dead monster gets it
+
+    def _cheap_cast(self, t, choice) -> Optional[Tuple[str, str]]:
+        """(key, why) to cast the cheap one-target spell (Fire Bolt) at `t`
+        instead of the main one, or None. 2026-12-13: Sparky cast Fire Ball
+        (9 mana) 699 times, a median of once per monster, and drank 214
+        mana potions; Fire Bolt costs 2.5."""
+        key = getattr(self.cfg.keys, "single_target", "")
+        ready = getattr(self, "cheap_ready", None)
+        if not key or self.engage.using_secondary or not callable(ready):
+            return None
+        try:
+            if not ready():
+                return None
+        except Exception:
+            return None
+        mp = None
+        if callable(self.mana_pct_now):
+            try:
+                mp = float(self.mana_pct_now())
+            except Exception:
+                mp = None
+        if mp is None or mp < 0:
+            mp = 100.0
+        elite = getattr(choice, "tier", 0) >= 2
+        if elite:
+            return (key, f"cheap spell to save mana ({mp:.0f}%)") \
+                if mp < self.ELITE_SAVE_BELOW else None
+        life = getattr(t, "life_pct", -1.0)
+        if life is not None and 0 <= life <= self.FINISH_LIFE:
+            return key, f"cheap spell to finish it (life {life:.0f}%)"
+        if mp < self.SAVE_BELOW:
+            return key, f"cheap spell to save mana ({mp:.0f}%)"
+        w = getattr(t, "world", None)
+        if mp < self.CHEAP_BELOW and w is not None:
+            others = [o for o in (getattr(self, "_targets", None) or [])
+                      if o is not t and getattr(o, "world", None)
+                      and math.hypot(o.world[0] - w[0], o.world[1] - w[1])
+                      <= self.SPLASH]
+            if not others:
+                return key, f"cheap spell, it is alone (mana {mp:.0f}%)"
+        return None
+
     def _tactical_tick(self, tactics) -> bool:
         """One tick against the target tactics picks. False = fall back to
         the cluster logic below."""
@@ -872,12 +929,18 @@ class SorceressCombat:
             self.input.cast_at(self.cfg.keys.static_field, t.x, t.y)
             time.sleep(self.cfg.timing.spell_sec())
         key = self.attack_key()
+        cheap = self._cheap_cast(t, choice)
+        if cheap is not None:
+            key = cheap[0]
+            choice_reason = f"{choice.reason}; {cheap[1]}"
+        else:
+            choice_reason = choice.reason
         life = getattr(t, "life", -1)
         logger.info("CAST [%s] at %s target %d (%d,%d) %.0fpx -- %s "
                     "[class %s, life %s]", key,
                     "summoner" if choice.tier >= 3 else
                     "elite" if choice.tier >= 2 else "normal",
-                    t.unit_id, t.x, t.y, t.distance_px, choice.reason,
+                    t.unit_id, t.x, t.y, t.distance_px, choice_reason,
                     getattr(t, "type_id", "?"),
                     life if life is not None and life >= 0 else
                     (f"{t.life_pct:.0f}%" if t.life_pct >= 0 else "unread"))

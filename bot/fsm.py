@@ -157,6 +157,10 @@ class BotEngine:
         self.progression = ProgressionManager(
             self.cfg, self.input, UICoords.load(ui_path), StatPlan())
 
+        # combat casts the cheap one-target spell only once the skill binder
+        # has put it on its key (skill_keys: role "single_target")
+        self.combat.cheap_ready = lambda: "single_target" in (
+            getattr(getattr(self, "skill_binder", None), "bound", None) or {})
         self.runner = QuestRunner(
             self.cfg, self.input, self.capture, self.nav, self.combat,
             self.pickit, self.progression, self.templates,
