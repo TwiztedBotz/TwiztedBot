@@ -1814,8 +1814,18 @@ class MemTown:
             self.sell(Decision(wrong, "sell", "bought by mistake"), report)
         return False
 
+    def _merc_is_dead(self) -> bool:
+        """The hired mercenary is dead or missing (merc_needed, set by the
+        engine: hired, and not alive in memory). False when unknown."""
+        try:
+            return bool(self.merc_needed())
+        except Exception:
+            return False
+
     def _wants_shop(self, inv: Optional[Inventory]) -> bool:
         if inv is None or self.hands_off:
+            return False
+        if self._merc_is_dead():
             return False
         if self.capture is None or self.templates is None:
             return False
@@ -1837,6 +1847,12 @@ class MemTown:
             return
         spare = budget(inv)
         if spare < self.SHOP_MIN_BUDGET:
+            return
+        if self._merc_is_dead():
+            # 2026-12-14 06:18 ET: the revive failed, then a 5517-gold
+            # scepter left 439 of 5956; the revive cost 5460 on screen
+            logger.info("TOWN: not shopping %s for gear -- the mercenary is "
+                        "dead and the gold is kept for the resurrect", npc)
             return
         self.__dict__.setdefault("_shopped_this_trip", set()).add(npc)
         stock = self.vendor_stock(addr)

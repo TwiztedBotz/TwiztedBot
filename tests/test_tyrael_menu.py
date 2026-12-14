@@ -99,6 +99,37 @@ def test_revive_merc_at_tyrael_clicks_resurrect():
     assert time.monotonic() - t0 < 10
 
 
+def test_no_gear_shopping_while_the_merc_is_dead():
+    # 06:18 ET: the revive failed, then a 5517-gold scepter left 439 of 5956
+    t = MemTown.__new__(MemTown)
+    t.hands_off = False
+    t.capture = t.templates = object()
+    inv = types.SimpleNamespace(level=27, total_gold=5956, gold=0,
+                                gold_stash=5956)
+    t.inv = lambda: inv
+    stock_read = []
+    t.vendor_stock = lambda addr: stock_read.append(addr) or []
+    t.merc_needed = lambda: True
+    assert t._wants_shop(inv) is False
+    t._shop_open_vendor("jamella", 1, d2r_town.TownReport())
+    assert stock_read == []
+    t.merc_needed = lambda: False
+    assert t._wants_shop(inv) is True
+
+    class Reached(Exception):
+        pass
+
+    def stock(addr):
+        stock_read.append(addr)
+        raise Reached
+    t.vendor_stock = stock
+    try:
+        t._shop_open_vendor("jamella", 1, d2r_town.TownReport())
+    except Reached:
+        pass
+    assert stock_read == [1]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
