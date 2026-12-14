@@ -83,6 +83,9 @@ NPCS = {
     # Tyrael in Duriel's Lair (monstats tyrael1: between the Summoner, 250,
     # and Asheara, 252 -- TODO verify live). Not a town NPC.
     "tyrael_lair": {"cls": 251, "sells": set()},
+    # Izual's spirit (monstats 406 "izualghost", npc): talked to where
+    # Izual died, before Tyrael gives the reward
+    "izual_ghost": {"cls": 406, "sells": set()},
     # Act 3 (Kurast Docks)
     "ormus": {"cls": 255, "sells": {"hp", "mp", "tsc", "isc", "tbk", "ibk"}},
     "hratli": {"cls": 253, "repair": True, "sells": {"belt"}},

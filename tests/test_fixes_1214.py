@@ -198,6 +198,26 @@ def test_healing_held_back_while_a_mana_column_is_empty():
         BeltView.from_inventory = orig
 
 
+
+# ---- The Fallen Angel: Izual seen, his spirit talked to, then Tyrael -------
+def test_izual_is_recognised_without_the_super_unique_flag():
+    from bot.memory.d2r_bosses import QUEST_BOSSES, BossWatch
+    spec = QUEST_BOSSES["izual"]
+    w = BossWatch.__new__(BossWatch)
+    w.flags = lambda uid, addr=None: 0           # no super unique bit
+    u = NS(cls=256, id=7, addr=0x1)
+    assert w._is_boss(spec, u, 105)
+    assert not w._is_boss(spec, NS(cls=706, id=8, addr=0x2), 105)
+
+
+def test_after_izual_his_spirit_then_tyrael():
+    from bot.fsm import BotEngine
+    from bot.memory.d2r_town import NPCS
+    assert BotEngine.AFTER_BOSS_TALK["izual"] == "izual_ghost"
+    assert NPCS["izual_ghost"]["cls"] == 406
+    assert BotEngine.QUEST_CLAIMS["izual"] == ("tyrael", "skill_point")
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

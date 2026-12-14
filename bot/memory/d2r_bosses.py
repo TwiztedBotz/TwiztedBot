@@ -53,8 +53,11 @@ QUEST_BOSSES: Dict[str, BossSpec] = {
                          super_unique=True, any_super_in_area=True),
     "duriel": BossSpec("Duriel", 73, frozenset({211})),
     "mephisto": BossSpec("Mephisto", 102, frozenset({242})),
-    "izual": BossSpec("Izual", 105, frozenset({256}),
-                      super_unique=True, any_super_in_area=True),
+    # Izual is no super unique (not in superuniques.txt; monstats 256
+    # "izual", boss=1): with the super unique flag required he was never
+    # seen, alive or dead (2026-12-14 02:47: killed, no BOSS line at all).
+    # Class 256 is only him (Uber Izual is 706).
+    "izual": BossSpec("Izual", 105, frozenset({256})),
     "diablo": BossSpec("Diablo", 108, frozenset({243})),
     # Shenk is super unique "Siege Boss" on overseer1 (479); 437 was
     # reanimatedhorde2 (Bonesaw Breaker's class). Dac Farren is a second

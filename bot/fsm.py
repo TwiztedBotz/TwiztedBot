@@ -3267,8 +3267,10 @@ class BotEngine:
         return True
 
     # who to talk to where the boss died, once per game: Tyrael in
-    # Duriel's Lair (best effort -- the quest reward is Jerhyn's)
-    AFTER_BOSS_TALK = {"duriel": "tyrael_lair"}
+    # Duriel's Lair (best effort -- the quest reward is Jerhyn's); Izual's
+    # spirit (the Fallen Angel is finished by talking to him, then Tyrael
+    # gives the 2 skill points -- user 2026-12-14: the bot did not)
+    AFTER_BOSS_TALK = {"duriel": "tyrael_lair", "izual": "izual_ghost"}
 
     def _after_boss_talk(self, quest, nav) -> None:
         game = getattr(nav, "_game", None)
