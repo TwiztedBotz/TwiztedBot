@@ -81,6 +81,39 @@ def test_the_profiler_finds_where_the_thread_is():
     assert "busy_waiting_here" in line and "samples of the bot thread" in line
 
 
+
+def test_memory_reads_are_put_on_the_code_that_asked():
+    """A sample inside the read plumbing names its caller."""
+    import importlib.util
+    import tempfile
+    from bot.profiler import Sampler
+    d = tempfile.mkdtemp()
+    path = os.path.join(d, "process.py")         # stands in for the reader
+    with open(path, "w") as f:
+        f.write("import time\n"
+                "def read(stop):\n"
+                "    while not stop.is_set():\n"
+                "        time.sleep(0.001)\n")
+    spec = importlib.util.spec_from_file_location("fake_process", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    stop = threading.Event()
+
+    def scan_the_units():
+        mod.read(stop)
+    th = threading.Thread(target=scan_the_units, daemon=True)
+    th.start()
+    s = Sampler(th.ident)
+    try:
+        for _ in range(15):
+            s.sample_once()
+            time.sleep(0.002)
+    finally:
+        stop.set()
+    line = s.report()
+    assert "memory reads from:" in line and "scan_the_units" in line, line
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

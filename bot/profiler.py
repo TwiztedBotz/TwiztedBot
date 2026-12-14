@@ -23,6 +23,11 @@ from .logkit import get_logger
 logger = get_logger("profile")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# memory-read plumbing: a sample inside these is put on the code that asked
+# (2026-12-14 02:41-02:46: 42-47% of fights and exploring was in
+# ProcessHandle.read, with no word on who reads)
+READ_FUNCS = {"read", "read_or_none", "u8", "u16", "u32", "u64", "i32",
+              "f32", "pointer", "read_struct", "_read"}
 
 
 def _where(code, lineno=None) -> str:
@@ -53,6 +58,7 @@ class Sampler(threading.Thread):
     def _reset(self) -> None:
         self.self_lines: Counter = Counter()
         self.total_funcs: Counter = Counter()
+        self.read_from: Counter = Counter()
         self.samples = 0
         self.started = time.monotonic()
 
@@ -61,6 +67,18 @@ class Sampler(threading.Thread):
         if frame is None:
             return False
         self.self_lines[_where(frame.f_code, frame.f_lineno)] += 1
+        if frame.f_code.co_filename.endswith("process.py"):
+            f = frame
+            while f is not None and (
+                    f.f_code.co_filename.endswith("process.py")
+                    or f.f_code.co_name in READ_FUNCS):
+                f = f.f_back
+            if f is not None:
+                up = f.f_back
+                key = _where(f.f_code, f.f_lineno)
+                if up is not None:
+                    key += f" < {up.f_code.co_name}"
+                self.read_from[key] += 1
         seen = set()
         f = frame
         while f is not None:
@@ -81,7 +99,9 @@ class Sampler(threading.Thread):
                              for k, c in counter.most_common(self.top))
         line = (f"PROFILE ({secs:.0f} s, {self.samples} samples of the bot "
                 f"thread) -- lines: {fmt(self.self_lines)} || inside: "
-                f"{fmt(self.total_funcs)}")
+                f"{fmt(self.total_funcs)}"
+                + (f" || memory reads from: {fmt(self.read_from)}"
+                   if self.read_from else ""))
         logger.info(line)
         self._reset()
         return line
