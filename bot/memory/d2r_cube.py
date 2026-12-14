@@ -402,6 +402,31 @@ def wield(town, code: str) -> Tuple[bool, Optional[int]]:
     return True, before.id if before is not None else None
 
 
+def use_item(town, code: str) -> bool:
+    """Right-click the bag item with `code` (the Scroll of Resistance from
+    Malah): True once it is gone from the bag. Nothing is done if it is
+    not in the bag."""
+    inv = town.inv()
+    if inv is None:
+        return False
+    it = next((i for i in inv.items if i.info.code == code
+               and i.location == "bag"), None)
+    if it is None:
+        return False
+    if not town.panels().get("inv") and not town.open_inventory():
+        return False
+    pt = town._bag_point(it)
+    town.input.click(pt[0], pt[1], button="right")
+    ok = town.wait_until(lambda: town._item(it.id) is None, 2.0)
+    town.close_panels()
+    if ok:
+        logger.info("USE: %s read", it.describe())
+    else:
+        logger.warning("USE: %s still in the bag after a right-click",
+                       it.describe())
+    return ok
+
+
 def rewield(town, item_id: Optional[int]) -> bool:
     """Put the weapon `wield` replaced back in hand."""
     from .d2r_items import MODE_EQUIP

@@ -56,8 +56,12 @@ QUEST_BOSSES: Dict[str, BossSpec] = {
     "izual": BossSpec("Izual", 105, frozenset({256}),
                       super_unique=True, any_super_in_area=True),
     "diablo": BossSpec("Diablo", 108, frozenset({243})),
-    "shenk": BossSpec("Shenk the Overseer", 110, frozenset({437}),
-                      super_unique=True, any_super_in_area=True),
+    # Shenk is super unique "Siege Boss" on overseer1 (479); 437 was
+    # reanimatedhorde2 (Bonesaw Breaker's class). Dac Farren is a second
+    # super unique in the Bloody Foothills, so "any super unique there"
+    # would have counted him as Shenk.
+    "shenk": BossSpec("Shenk the Overseer", 110, frozenset({479}),
+                      super_unique=True),
     "nihlathak": BossSpec("Nihlathak", 124, frozenset({526}),
                           super_unique=True, any_super_in_area=True),
     "baal": BossSpec("Baal", 132, frozenset({544})),

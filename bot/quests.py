@@ -12,6 +12,12 @@ kept in progress_<name>.json) -- and returns the stage to work on. The FSM
   kind "talk"    go to town and talk to `npc`
   kind "cube"    in town: transmute `recipe` (bot/cube_recipes.py) in the
                  Horadric Cube; `item` is what it makes
+  kind "use"     right-click `item` in the bag (the Scroll of Resistance)
+  kind "hold"    stay by `anchor` and fight what comes until the stage
+                 function moves on (Baal's waves, the Ancients, a seal
+                 boss); gives up after `hold_sec`
+  kind "boss"    nothing to click: go to `area`, explore and fight; the
+                 boss watch (memory/d2r_bosses.py) sees the boss die
   `wield`        an object stage that needs this item in hand (Khalim's
                  Will on the Compelling Orb): it is wielded first and the
                  old weapon put back after
@@ -78,6 +84,22 @@ class Stage:
     boss_first: Tuple[int, ...] = ()  # monster classes to kill before the
                                     # object is used (the Summoner before
                                     # his Journal)
+    # where to look for `objects` when they are not loaded: preset classes
+    # of the level (Frozen Anya stands on preset 460, not on her own class)
+    preset: Tuple[int, ...] = ()
+    # after the click a text box opens that has to be closed (the Altar of
+    # the Heavens); success is then judged by `hold` monsters appearing
+    dismiss: bool = False
+    # kind "hold": stay near `anchor` (an object or monster class) and
+    # fight until the stage function moves on (Baal's waves, the Ancients,
+    # a seal boss). `hold` are the monsters it is waiting for or on.
+    hold: Tuple[int, ...] = ()
+    anchor: Tuple[int, ...] = ()
+    anchor_is_monster: bool = False
+    hold_sec: float = 0.0           # give up waiting after this long (0: 240)
+    # record the step after one click even if the object does not change
+    # (Frozen Anya: the first click only tells the game she was found)
+    step_on_click: bool = False
 
 
 @dataclass
@@ -88,6 +110,14 @@ class QuestFacts:
     # Tal Rasha's tomb that leads to Duriel this game (d2r_nav.true_tomb),
     # None until memory has shown it
     true_tomb: Optional[int] = None
+    # this game only (the FSM keeps them per game; see WATCH_OBJECTS /
+    # WATCH_MONSTERS): object classes seen used (mode != 0), monster
+    # classes seen dead, monster classes alive in the loaded rooms now and
+    # object classes loaded now
+    opened: Set[int] = field(default_factory=set)
+    dead: Set[int] = field(default_factory=set)
+    alive: Set[int] = field(default_factory=set)
+    loaded: Set[int] = field(default_factory=set)
 
 
 def cain_stage(f: QuestFacts) -> Optional[Stage]:
@@ -270,10 +300,16 @@ OBJ_KHALIM_HEART_CHEST = 405
 OBJ_KHALIM_BRAIN_CHEST = 406
 OBJ_KHALIM_EYE_CHEST = 407
 OBJ_HELLFORGE = 376
-OBJ_FROZEN_ANYA = 460
+# Frozen Anya is object 558 ("fana", OperateFn 67). 460 is the dummy
+# preset "Drehya Start Outside Town" that marks where she stands -- not
+# clickable, but it says where to go. (objects.txt *ID column; the d2data
+# row keys are one off past row 410.)
+OBJ_FROZEN_ANYA = 558
+PRESET_ANYA = 460
 OBJ_ANCIENTS_ALTAR = 546
 
-ITEM_GIDBINN = "g34"
+# The Gidbinn is weapon g33; g34 is The Golden Bird (misc.txt).
+ITEM_GIDBINN = "g33"
 ITEM_TOME = "bbb"
 ITEM_KHALIM_EYE = "qey"
 ITEM_KHALIM_BRAIN = "qbr"
@@ -360,21 +396,160 @@ def hellforge_stage(f: QuestFacts) -> Optional[Stage]:
                  seek="center", note="smash Mephisto's Soulstone at the Hellforge")
 
 
+ITEM_MALAH_POTION = "ice"        # Malah's Potion (thaws Anya)
+ITEM_RESIST_SCROLL = "tr2"       # Scroll of Resistance (+10 all res, read)
+
+
 def anya_stage(f: QuestFacts) -> Optional[Stage]:
+    """Act 5, Prison of Ice, as a player does it:
+      1. Frozen River: click Anya, frozen on her platform (preset 460) --
+         nothing thaws yet, the game now wants Malah.
+      2. Harrogath: Malah gives Malah's Potion (ice).
+      3. Frozen River: click Anya with the potion in the bag: she thaws.
+      4. Harrogath: Malah gives the Scroll of Resistance (tr2), which is
+         read (right-click) for +10 to all resistances.
+    The game's quest log (word 37) says when the quest itself is done."""
+    if ITEM_RESIST_SCROLL in f.codes:
+        return Stage("scroll", TOWN_ACT5, "use", item=ITEM_RESIST_SCROLL,
+                     note="read the Scroll of Resistance")
     if "reward" in f.steps:
         return None
-    if "anya" in f.steps:
+    if "thaw" in f.steps:
         return Stage("reward", TOWN_ACT5, "talk", npc="malah",
-                     note="talk to Malah for the Scroll of Resistance")
-    return Stage("anya", FROZEN_RIVER, "object", (OBJ_FROZEN_ANYA,),
-                 note="free Anya in the Frozen River")
+                     note="Malah's reward: the Scroll of Resistance")
+    if ITEM_MALAH_POTION in f.codes:
+        return Stage("thaw", FROZEN_RIVER, "object", (OBJ_FROZEN_ANYA,),
+                     preset=(PRESET_ANYA,),
+                     note="thaw Anya with Malah's Potion")
+    if "found" in f.steps:
+        return Stage("potion", TOWN_ACT5, "talk", npc="malah",
+                     note="Malah's Potion, to thaw Anya")
+    return Stage("found", FROZEN_RIVER, "object", (OBJ_FROZEN_ANYA,),
+                 preset=(PRESET_ANYA,), step_on_click=True,
+                 note="find Anya frozen in the Frozen River")
+
+
+# Act 5, Betrayal of Harrogath: once Anya is back in town she opens a red
+# portal (object 60) to Nihlathak's Temple; Nihlathak waits at the end of
+# the Halls of Vaught. Halls of Pain has a waypoint for later trips.
+NIHLATHAKS_TEMPLE, HALLS_OF_ANGUISH, HALLS_OF_PAIN, HALLS_OF_VAUGHT = \
+    121, 122, 123, 124
+TEMPLE_LEVELS = frozenset({NIHLATHAKS_TEMPLE, HALLS_OF_ANGUISH,
+                           HALLS_OF_PAIN, HALLS_OF_VAUGHT})
+
+
+def nihlathak_stage(f: QuestFacts) -> Optional[Stage]:
+    if "reward" in f.steps:
+        return None
+    if f.area in TEMPLE_LEVELS:
+        # in the temple: the router walks the halls (or takes the Halls of
+        # Pain waypoint on a later trip), the boss watch sees him die
+        return Stage("nihlathak", HALLS_OF_VAUGHT, "boss",
+                     note="kill Nihlathak in the Halls of Vaught")
+    if "anya_talk" not in f.steps:
+        return Stage("anya_talk", TOWN_ACT5, "talk", npc="anya",
+                     note="Anya opens the portal to Nihlathak's Temple")
+    return Stage("temple", TOWN_ACT5, "object", (OBJ_RED_PORTAL,),
+                 portal=OBJ_RED_PORTAL, portal_to=NIHLATHAKS_TEMPLE,
+                 note="Anya's portal to Nihlathak's Temple")
+
+
+# Act 5, Rite of Passage: the Altar of the Heavens on Arreat Summit calls
+# the three Ancients (the statues 537-539 come alive as 540-542: Talic,
+# Madawc, Korlic). Clicking it opens a text box that has to be closed.
+# Kill all three and the door to the Worldstone Keep (object 547) opens.
+# They reset if the character leaves, so this is all one visit.
+MON_ANCIENTS = (540, 541, 542)
+OBJ_KEEP_DOOR = 547
+WORLDSTONE_KEEP_1 = 128
 
 
 def ancients_stage(f: QuestFacts) -> Optional[Stage]:
     if "reward" in f.steps:
         return None
+    if f.area == ARREAT_SUMMIT:
+        if set(MON_ANCIENTS) & f.alive:
+            return Stage("fight", ARREAT_SUMMIT, "hold", hold=MON_ANCIENTS,
+                         anchor=(OBJ_ANCIENTS_ALTAR,), hold_sec=300.0,
+                         note="kill the three Ancients")
+        if set(MON_ANCIENTS) <= f.dead:
+            return None              # the game's log marks it done
+        if OBJ_ANCIENTS_ALTAR in f.opened:
+            # called: they come out of their statues
+            return Stage("wake", ARREAT_SUMMIT, "hold", hold=MON_ANCIENTS,
+                         anchor=(OBJ_ANCIENTS_ALTAR,), hold_sec=20.0,
+                         note="the Ancients are waking")
     return Stage("altar", ARREAT_SUMMIT, "object", (OBJ_ANCIENTS_ALTAR,),
-                 seek="center", note="the Altar of the Heavens on Arreat Summit")
+                 preset=(OBJ_ANCIENTS_ALTAR,), seek="center", dismiss=True,
+                 hold=MON_ANCIENTS,
+                 note="the Altar of the Heavens: call the Ancients")
+
+
+# Act 5, Eve of Destruction. Baal sits on his throne (monster 543) in the
+# Throne of Destruction and sends five waves (Colenzo's Warped Fallen and
+# Shamans, Achmel's mummies, Bartuc's council, Ventar's Venom Lords,
+# Lister's minions). After the fifth he walks into his portal (object 563)
+# to the Worldstone Chamber, where Baal himself (544) is fought.
+THRONE_OF_DESTRUCTION, WORLDSTONE_CHAMBER = 131, 132
+MON_BAAL_THRONE = 543
+MON_BAAL_CRAB = 544             # Baal himself, in the Worldstone Chamber
+OBJ_BAAL_PORTAL = 563
+WAVE_MONSTERS = (23, 62, 105, 381, 557, 558, 571)
+
+
+def baal_stage(f: QuestFacts) -> Optional[Stage]:
+    if MON_BAAL_CRAB in f.dead:
+        return None
+    if f.area == WORLDSTONE_CHAMBER:
+        return Stage("baal", WORLDSTONE_CHAMBER, "boss",
+                     note="kill Baal in the Worldstone Chamber")
+    if f.area == THRONE_OF_DESTRUCTION and OBJ_BAAL_PORTAL in f.loaded:
+        return Stage("portal", THRONE_OF_DESTRUCTION, "object",
+                     (OBJ_BAAL_PORTAL,), portal=OBJ_BAAL_PORTAL,
+                     portal_to=WORLDSTONE_CHAMBER,
+                     note="Baal's portal to the Worldstone Chamber")
+    return Stage("waves", THRONE_OF_DESTRUCTION, "hold",
+                 hold=WAVE_MONSTERS, anchor=(MON_BAAL_THRONE,),
+                 anchor_is_monster=True, hold_sec=420.0,
+                 note="clear the throne room and Baal's five waves")
+
+
+# Act 4, Terror's End. The five seals of the Chaos Sanctuary (objects.txt
+# 392-396). Three of them call a seal boss when opened (OperateFn 54/55/56):
+# 396 the Grand Vizier of Chaos (super unique on fingermage3, 306), 394
+# Lord De Seis (doomknight3, 312), 392 the Infector of Souls (megademon3,
+# 362). 395 and 393 are the plain halves of the Vizier and Infector pairs.
+# With all five open and the three dead, Diablo (243) comes to the star.
+CHAOS_SANCTUARY = 108
+SEAL_GROUPS = (
+    ("vizier", (395, 396), 306, "the Grand Vizier of Chaos"),
+    ("seis", (394,), 312, "Lord De Seis"),
+    ("infector", (393, 392), 362, "the Infector of Souls"),
+)
+ALL_SEALS = tuple(s for _n, seals, _b, _t in SEAL_GROUPS for s in seals)
+SEAL_BOSSES = tuple(b for _n, _s, b, _t in SEAL_GROUPS)
+MON_DIABLO = 243
+
+
+def diablo_stage(f: QuestFacts) -> Optional[Stage]:
+    if MON_DIABLO in f.dead:
+        return None
+    if f.area != CHAOS_SANCTUARY:
+        return Stage("sanctuary", CHAOS_SANCTUARY, "boss",
+                     note="to the Chaos Sanctuary")
+    for name, seals, boss, title in SEAL_GROUPS:
+        shut = tuple(s for s in seals if s not in f.opened)
+        if shut:
+            return Stage(f"seal_{name}", CHAOS_SANCTUARY, "object", shut,
+                         preset=shut, boss_first=SEAL_BOSSES,
+                         note=f"open the {title} seal"
+                              + ("s" if len(shut) > 1 else ""))
+        if boss not in f.dead:
+            return Stage(name, CHAOS_SANCTUARY, "hold", hold=(boss,),
+                         anchor=(seals[-1],), hold_sec=90.0,
+                         note=f"kill {title} at the seal")
+    return Stage("diablo", CHAOS_SANCTUARY, "boss", seek="center",
+                 note="Diablo comes to the star")
 
 
 SCRIPTS: Dict[str, Callable[[QuestFacts], Optional[Stage]]] = {
@@ -390,8 +565,22 @@ SCRIPTS: Dict[str, Callable[[QuestFacts], Optional[Stage]]] = {
     "blackened_temple": blackened_temple_stage,
     "hellforge": hellforge_stage,
     "anya": anya_stage,
+    "nihlathak": nihlathak_stage,
     "ancients": ancients_stage,
+    "baal": baal_stage,
+    "diablo": diablo_stage,
 }
+
+# What the FSM watches per game for QuestFacts.opened / dead / alive /
+# loaded, and in which levels (reading every unit everywhere would cost a
+# memory pass per quest step for nothing).
+WATCH_AREAS = frozenset({TOWN_ACT5, FROZEN_RIVER, ARREAT_SUMMIT,
+                         THRONE_OF_DESTRUCTION, WORLDSTONE_CHAMBER,
+                         CHAOS_SANCTUARY})
+WATCH_OBJECTS = frozenset(ALL_SEALS + (OBJ_ANCIENTS_ALTAR, OBJ_BAAL_PORTAL,
+                                       OBJ_RED_PORTAL, OBJ_FROZEN_ANYA))
+WATCH_MONSTERS = frozenset(MON_ANCIENTS + SEAL_BOSSES + WAVE_MONSTERS
+                           + (MON_BAAL_THRONE, MON_BAAL_CRAB, MON_DIABLO))
 
 
 def stage_for(quest: str, facts: QuestFacts) -> Optional[Stage]:
@@ -414,6 +603,14 @@ def talk_result(quest: str, stage: Stage, before: QuestFacts,
             return "reward", ("Charsi has the Malus -- her imbue is yours "
                               "to choose (talk to her: Imbue)")
         return None, "the Malus is still in the bag"
+    if quest == "anya" and stage.name == "potion":
+        if ITEM_MALAH_POTION in after.codes:
+            return "potion", "Malah gave her potion"
+        return None, "no potion from Malah (Anya not found frozen yet?)"
+    if quest == "anya" and stage.name == "reward":
+        if ITEM_RESIST_SCROLL in after.codes:
+            return "reward", "Malah gave the Scroll of Resistance"
+        return "reward", "talked to Malah (no scroll seen in the bag)"
     if stage.name == "reward":
         return "reward", f"talked to {stage.npc}"
     return stage.name, f"talked to {stage.npc}"

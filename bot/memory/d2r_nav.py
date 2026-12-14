@@ -31,7 +31,7 @@ import random
 import time
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Set, Tuple
+from typing import Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -142,7 +142,29 @@ PORTAL_LINKS = {4: [38], 38: [4], 109: [121], 121: [109]}
 # 74 is taken too, see _object_entrance). 2026-11-24 15:25: with no
 # entry here the bot clicked the stairs back to Palace Cellar 2 "for the
 # Arcane Sanctuary" and then wandered the level.
-OBJECT_ENTRANCES = {73: frozenset({100}), 74: frozenset({298})}
+OBJECT_ENTRANCES = {73: frozenset({100}), 74: frozenset({298}),
+                    # Act 5: the door Arreat Summit opens once the Ancients
+                    # are dead ("To The Worldstone Keep Level 1", 547), and
+                    # Baal's portal from his throne room after the waves
+                    # (563, "The Worldstone Chamber")
+                    128: frozenset({547}), 132: frozenset({563})}
+# Object entrances that are the way in from these levels only: Worldstone
+# Keep 1 is entered by stairs from Keep 2, by the door only from the
+# Summit.
+OBJECT_ENTRANCE_FROM = {128: frozenset({120}), 132: frozenset({131})}
+
+
+def entrance_object_classes(here: Optional[int], target: int
+                            ) -> Optional[FrozenSet[int]]:
+    """The object classes that are the way from `here` into `target`, or
+    None when that way is an ordinary entrance tile or border."""
+    classes = OBJECT_ENTRANCES.get(target)
+    if not classes:
+        return None
+    via = OBJECT_ENTRANCE_FROM.get(target)
+    if via is not None and here not in via:
+        return None
+    return classes
 # Where in the level to look for such an object first: the Arcane portal
 # stands in the middle of Palace Cellar 3; the hole into Duriel's Lair
 # opens beside the Orifice (object 152).
@@ -150,7 +172,7 @@ OBJECT_ENTRANCE_SEEK = {74: "center", 73: ("object", 152)}
 
 # Links whose way back is not the same way: the Summoner's portal only goes
 # to the Canyon; the true tomb -> Duriel's Lair link is added per game.
-ONE_WAY = {(74, 46)}
+ONE_WAY = {(74, 46), (131, 132)}
 
 # The true tomb of this game (set_true_tomb), or None while unknown, and the
 # tombs already looked into and found not to lead to the lair.
@@ -317,7 +339,7 @@ def _suggested_links(a: int) -> List[Tuple[int, str]]:
 def _memory_blind(a: int, b: int) -> bool:
     """Links room memory does not show: an object entrance or a one-way
     portal (the Arcane Sanctuary portal, the Summoner's red portal)."""
-    return b in OBJECT_ENTRANCES or (a, b) in ONE_WAY
+    return entrance_object_classes(a, b) is not None or (a, b) in ONE_WAY
 
 
 def note_crossing(a: int, b: int) -> None:
@@ -1593,7 +1615,11 @@ class MemNavigator:
         """An entrance that is an object (OBJECT_ENTRANCES): walk to it and
         click it. None when there is none, or it is not loaded yet (the
         tile search then sweeps the level, which loads it)."""
-        classes = OBJECT_ENTRANCES.get(target)
+        try:
+            here = self.area()
+        except Exception:
+            here = None
+        classes = entrance_object_classes(here, target)
         objs = getattr(self, "objects", None)
         if not classes or objs is None:
             return None
@@ -2029,7 +2055,7 @@ class MemNavigator:
         res = self._object_entrance(target, p)
         if res is not None:
             return res
-        if target in OBJECT_ENTRANCES:
+        if entrance_object_classes(here, target) is not None:
             return self._seek_object_entrance(here, target, p)
         rooms = self.warp_rooms(target)
 

@@ -1933,7 +1933,8 @@ class BotEngine:
             # (a scripted quest logs its own line, with the stage: logging
             # both made them alternate -- two lines every run, 19:01)
             if obj.describe() != getattr(self, "_last_objective", None) \
-                    and not (obj.kind == "quest" and obj.quest in SCRIPTS):
+                    and not (obj.kind in ("quest", "boss")
+                             and obj.quest in SCRIPTS):
                 logger.info("OBJECTIVE: %s", obj.describe())
                 self._last_objective = obj.describe()
             # a quest with a boss is in the boss's level, whatever a saved
@@ -1942,8 +1943,9 @@ class BotEngine:
             if obj.quest in QUEST_BOSSES:
                 obj.area = QUEST_BOSSES[obj.quest].area
             # a scripted quest: where its current stage happens, or a talk
-            # in town (handled like collecting a reward)
-            if obj.kind == "quest" and obj.quest in SCRIPTS:
+            # in town (handled like collecting a reward). Act bosses with a
+            # script (Diablo's seals, Baal's waves) go this way too.
+            if obj.kind in ("quest", "boss") and obj.quest in SCRIPTS:
                 scripted = self._scripted_objective(obj, nav)
                 if scripted == "done":
                     if _depth < 5:
@@ -2088,8 +2090,51 @@ class BotEngine:
             tomb = true_tomb()
         except Exception:
             tomb = None
+        opened, dead, alive, loaded = self._quest_world(area)
         return QuestFacts(area, codes, self._progress().quest_steps(quest),
-                          true_tomb=tomb)
+                          true_tomb=tomb, opened=opened, dead=dead,
+                          alive=alive, loaded=loaded)
+
+    def _quest_world(self, area):
+        """(opened, dead, alive, loaded) for QuestFacts: what this game has
+        shown of the watched objects and monsters (quests.WATCH_*). Seals
+        and corpses unload when the character walks away, so what was seen
+        opened or dead is kept until the next game."""
+        from .quests import WATCH_AREAS, WATCH_MONSTERS, WATCH_OBJECTS
+        nav = getattr(self, "mem_nav", None)
+        game = getattr(nav, "_game", None)
+        mem = self.__dict__.setdefault("_qworld", {})
+        if mem.get("game") != game:
+            mem.clear()
+            mem.update(game=game, opened=set(), dead=set())
+        alive, loaded = set(), set()
+        if area in WATCH_AREAS and getattr(self, "d2r", None) is not None:
+            now = time.monotonic()
+            cached = mem.get("cache")
+            if cached is not None and cached[0] == area \
+                    and now - cached[1] < 0.5:
+                return (set(mem["opened"]), set(mem["dead"]),
+                        set(cached[2]), set(cached[3]))
+            from .memory.d2r import UNIT_MONSTER, UNIT_OBJECT
+            try:
+                for u in self.d2r.units((UNIT_OBJECT,), with_stats=False):
+                    loaded.add(u.cls)
+                    if u.cls in WATCH_OBJECTS and u.mode != 0:
+                        mem["opened"].add(u.cls)
+            except Exception as exc:
+                logger.debug("quest world: objects not read: %s", exc)
+            try:
+                for u in self.d2r.units((UNIT_MONSTER,)):
+                    if u.cls not in WATCH_MONSTERS:
+                        continue
+                    if u.dead or u.stats.get(6, 1) <= 0:
+                        mem["dead"].add(u.cls)
+                    else:
+                        alive.add(u.cls)
+            except Exception as exc:
+                logger.debug("quest world: monsters not read: %s", exc)
+            mem["cache"] = (area, now, set(alive), set(loaded))
+        return set(mem["opened"]), set(mem["dead"]), alive, loaded
 
     def _quest_stage(self, quest: str):
         from .quests import stage_for
@@ -2118,8 +2163,9 @@ class BotEngine:
                             "Orifice waits for the Summoner")
                 self._last_objective = None
                 return "done"
-        if stage.kind in ("talk", "cube"):
+        if stage.kind in ("talk", "cube", "use"):
             how = (f"talk to {stage.npc}" if stage.kind == "talk"
+                   else f"right-click {stage.item}" if stage.kind == "use"
                    else "Horadric Cube, at the stash")
             out = Objective("claim", None, f"{obj.quest}: {stage.note} "
                             f"({how})", obj.quest)
@@ -2171,7 +2217,7 @@ class BotEngine:
         obj = getattr(self, "objective", None)
         from .quests import SCRIPTS
         if obj is None or obj.quest not in SCRIPTS \
-                or obj.kind not in ("quest", "claim"):
+                or obj.kind not in ("quest", "claim", "boss"):
             return False
         nav = getattr(self, "mem_nav", None)
         objs = getattr(self, "mem_objects", None)
@@ -2181,6 +2227,12 @@ class BotEngine:
         if stage is None:
             self._plan_objective()
             return False
+        if stage.kind == "use":
+            # a scroll to read: wherever the character is (no fight here --
+            # the explore loop only asks when nothing is in range)
+            self._quest_errand(obj.quest, stage)
+            self._plan_objective()
+            return True
         if stage.kind in ("talk", "cube"):
             if nav.in_town():
                 self._quest_errand(obj.quest, stage)
@@ -2204,6 +2256,14 @@ class BotEngine:
         if p is None:
             return False
         import math
+        if stage.kind == "boss":
+            # nothing to click: explore and fight, the boss watch decides.
+            # Diablo comes to the star in the middle of the Sanctuary.
+            if stage.seek == "center":
+                return self._quest_seek_center(obj.quest, stage, p)
+            return False
+        if stage.kind == "hold":
+            return self._quest_hold(obj.quest, stage, p)
         if stage.item and self._quest_pick(obj.quest, stage, p):
             return True
         seen = objs.find(stage.objects + ((stage.portal,)
@@ -2253,6 +2313,8 @@ class BotEngine:
                                "(%d/%d)", obj.quest, stage.wield,
                                tries[1][o.id], self.QUEST_OBJECT_TRIES)
                 return True
+        if stage.dismiss:
+            return self._quest_call(obj.quest, stage, o, tries)
         ok = objs.operate(o)
         if stage.wield:
             from .memory.d2r_cube import rewield
@@ -2262,6 +2324,16 @@ class BotEngine:
                 cp = self._char_progress
                 cp.mark_step(obj.quest, stage.name)
                 cp.save(self._progress_path)
+        if stage.step_on_click:
+            # Frozen Anya: the click tells the game she was found; she does
+            # not change until she is thawed, so the mode cannot say
+            self._close_quest_text()
+            cp = self._char_progress
+            cp.mark_step(obj.quest, stage.name)
+            cp.save(self._progress_path)
+            logger.info("QUEST: %s -- %s (clicked)", obj.quest, stage.note)
+            self._plan_objective()
+            return True
         if not ok:
             tries[1][o.id] = tries[1].get(o.id, 0) + 1
             logger.warning("QUEST: %s -- clicking object %d did nothing "
@@ -2269,6 +2341,16 @@ class BotEngine:
                            self.QUEST_OBJECT_TRIES)
             return True
         self._quest_used(obj.quest, stage, o)
+        if not (stage.loot or stage.portal or stage.wield):
+            # a step done by the click itself (Anya thawed, a seal opened):
+            # recorded, so the script moves on even when the object unloads
+            cp = self._char_progress
+            if stage.name not in cp.quest_steps(obj.quest):
+                cp.mark_step(obj.quest, stage.name)
+                cp.save(self._progress_path)
+            qw = self.__dict__.get("_qworld")
+            if qw is not None and "opened" in qw:
+                qw["opened"].add(o.cls)
         if stage.loot:
             # the tree drops the scroll after its animation: wait for it
             loot = getattr(self, "mem_loot", None)
@@ -2444,6 +2526,161 @@ class BotEngine:
                                      "the boss first")
         return True
 
+    HOLD_RANGE = 18.0          # world units from the anchor counted as "at"
+    HOLD_CHASE = 45.0          # a held-for monster this near is gone after
+    HOLD_SEC = 240.0           # default patience of a hold stage
+
+    def _hold_anchor(self, stage, p):
+        """(x, y) of the hold stage's anchor: a loaded object or monster
+        of stage.anchor, else its placement in the level; None if unknown."""
+        import math
+        pts = []
+        try:
+            if stage.anchor_is_monster:
+                from .memory.d2r import UNIT_MONSTER
+                pts = [(u.x, u.y) for u in self.d2r.units((UNIT_MONSTER,),
+                                                         with_stats=False)
+                       if u.cls in stage.anchor]
+            else:
+                pts = [(o.x, o.y) for o in self.mem_objects.find(stage.anchor)]
+        except Exception as exc:
+            logger.debug("hold anchor not read: %s", exc)
+        if not pts and not stage.anchor_is_monster:
+            goal_fn = getattr(self.mem_nav, "preset_goal", None)
+            pr = goal_fn(stage.anchor, why=f"{stage.note} (anchor)") \
+                if callable(goal_fn) else None
+            if pr is not None:
+                pts = [(pr.x, pr.y)]
+        if not pts:
+            return None
+        return min(pts, key=lambda q: math.hypot(q[0] - p.x, q[1] - p.y))
+
+    def _quest_hold(self, quest, stage, p) -> bool:
+        """Kind "hold": go to the anchor (Baal on his throne, the altar, the
+        seal) and stay there; a held-for monster in sight is walked at (the
+        fight takes over in range); otherwise wait. After stage.hold_sec the
+        stage is given up for this game. True while holding."""
+        import math
+        nav = self.mem_nav
+        game = getattr(nav, "_game", None)
+        key = (game, quest, stage.name)
+        starts = self.__dict__.setdefault("_hold_since", {})
+        off = self.__dict__.setdefault("_hold_off", set())
+        if key in off:
+            return False
+        now = time.monotonic()
+        t0 = starts.setdefault(key, now)
+        limit = stage.hold_sec or self.HOLD_SEC
+        if now - t0 > limit:
+            off.add(key)
+            self._hold_gave_up(quest, stage, limit)
+            return False
+        try:
+            alive = [u for u in self.d2r.hostiles(max_dist=self.HOLD_CHASE)
+                     if u.cls in stage.hold]
+        except Exception:
+            alive = []
+        if alive:
+            b = min(alive, key=lambda u: math.hypot(u.x - p.x, u.y - p.y))
+            if math.hypot(b.x - p.x, b.y - p.y) > 12.0:
+                nav.move_toward((b.x, b.y), why=f"quest: {stage.note}")
+            else:
+                time.sleep(0.2)      # in range: the fight loop takes it
+            return True
+        at = self._hold_anchor(stage, p)
+        if at is None:
+            # not loaded yet: the level is explored until it is
+            return self._quest_seek_center(quest, stage, p) \
+                if stage.seek == "center" else False
+        d = math.hypot(at[0] - p.x, at[1] - p.y)
+        if d > self.HOLD_RANGE:
+            move = getattr(nav, "move_far", nav.move_toward) \
+                if d > 60 else nav.move_toward
+            res = move(at, why=f"quest: {stage.note}")
+            return bool(getattr(res, "moved", False)) or d < 60
+        said = self.__dict__.setdefault("_hold_said", set())
+        if key not in said:
+            said.add(key)
+            logger.info("QUEST: %s -- %s: holding here (up to %.0f s)",
+                        quest, stage.note, limit)
+        time.sleep(0.4)
+        return True
+
+    def _hold_gave_up(self, quest, stage, limit) -> None:
+        """A hold stage waited `limit` seconds without the stage moving on."""
+        qw = self.__dict__.get("_qworld") or {}
+        if stage.name == "wake":
+            # the Ancients never came out: call them again
+            qw.get("opened", set()).difference_update(stage.anchor)
+            logger.warning("QUEST: %s -- %s: nothing after %.0f s; clicking "
+                           "the altar again", quest, stage.note, limit)
+            self.__dict__.get("_hold_off", set()).discard(
+                (getattr(self.mem_nav, "_game", None), quest, stage.name))
+            self.__dict__.get("_hold_since", {}).pop(
+                (getattr(self.mem_nav, "_game", None), quest, stage.name),
+                None)
+            return
+        if len(stage.hold) == 1:
+            # a seal boss never seen: killed out of sight or never called;
+            # go on with the next seal rather than wait here all game
+            qw.setdefault("dead", set()).update(stage.hold)
+            logger.warning("QUEST: %s -- %s: not seen in %.0f s; going on",
+                           quest, stage.note, limit)
+            return
+        cp = self._char_progress
+        cp.failed[cp.key(quest)] = cp.failed.get(cp.key(quest), 0) + 1
+        cp.save(self._progress_path)
+        logger.warning("QUEST: %s -- %s: still going after %.0f s; exploring "
+                       "instead this game (failure %d/3)", quest, stage.note,
+                       limit, cp.failed[cp.key(quest)])
+
+    def _close_quest_text(self) -> None:
+        """Close a quest text box (the altar's, Anya's) the safe way: Esc
+        only when the game shows a menu up, then Space for panels."""
+        town = getattr(self, "mem_town", None)
+        if town is None:
+            return
+        try:
+            time.sleep(0.6)
+            town._dismiss_blockers()
+        except Exception as exc:
+            logger.debug("closing the quest text failed: %s", exc)
+
+    CALL_WAIT = 6.0            # seconds for the Ancients to appear
+
+    def _quest_call(self, quest, stage, o, tries) -> bool:
+        """An object that calls monsters (the Altar of the Heavens): click
+        it, close the text box it opens, and count it used once one of
+        stage.hold is alive -- its mode may not change."""
+        objs = self.mem_objects
+        for up in objs.QUEST_CLICK_UPS:
+            changed = objs.operate_once(o, up, wait=1.5)
+            self._close_quest_text()
+            end = time.monotonic() + self.CALL_WAIT
+            while time.monotonic() < end:
+                try:
+                    if any(u.cls in stage.hold
+                           for u in self.d2r.hostiles(max_dist=120.0)):
+                        changed = True
+                        break
+                except Exception:
+                    break
+                if changed:
+                    break
+                time.sleep(0.3)
+            if changed:
+                qw = self.__dict__.get("_qworld")
+                if qw is not None and "opened" in qw:
+                    qw["opened"].add(o.cls)
+                logger.info("QUEST: %s -- %s: done, waiting for them",
+                            quest, stage.note)
+                self._plan_objective()
+                return True
+        tries[1][o.id] = tries[1].get(o.id, 0) + 1
+        logger.warning("QUEST: %s -- %s: nothing came (%d/%d)", quest,
+                       stage.note, tries[1][o.id], self.QUEST_OBJECT_TRIES)
+        return True
+
     def _quest_locate(self, quest, stage, p) -> bool:
         """The stage's object is not loaded: find it from memory. Its
         placement in the level first; then the stage's hint (the middle of
@@ -2454,7 +2691,9 @@ class BotEngine:
         placed = None
         goal_fn = getattr(nav, "preset_goal", None)
         if callable(goal_fn):
-            placed = goal_fn(stage.objects, why=f"{quest}: {stage.note}")
+            placed = goal_fn(tuple(getattr(stage, "preset", ()) or ())
+                             + tuple(stage.objects),
+                             why=f"{quest}: {stage.note}")
         if placed is not None:
             if math.hypot(placed.x - p.x, placed.y - p.y) > 8.0:
                 move = getattr(nav, "move_far", nav.move_toward)
@@ -2524,7 +2763,8 @@ class BotEngine:
         self._quest_near_at = now
         obj = getattr(self, "objective", None)
         from .quests import SCRIPTS
-        if obj is None or obj.kind != "quest" or obj.quest not in SCRIPTS:
+        if obj is None or obj.kind not in ("quest", "boss") \
+                or obj.quest not in SCRIPTS:
             return False
         nav = getattr(self, "mem_nav", None)
         objs = getattr(self, "mem_objects", None)
@@ -2686,7 +2926,34 @@ class BotEngine:
         stage = stage or self._quest_stage(quest)
         if stage is not None and stage.kind == "cube":
             return self._quest_cube(quest, stage)
+        if stage is not None and stage.kind == "use":
+            return self._quest_use(quest, stage)
         return self._quest_talk(quest, stage)
+
+    def _quest_use(self, quest: str, stage) -> bool:
+        """Right-click stage.item in the bag (the Scroll of Resistance) and
+        record the step once it is gone."""
+        from .memory.d2r_cube import use_item
+        town = getattr(self, "mem_town", None)
+        ok = False
+        if town is not None:
+            try:
+                ok = use_item(town, stage.item)
+            except Exception as exc:
+                logger.error("QUEST: %s -- using %s failed: %s", quest,
+                             stage.item, exc)
+        self._quest_inv = None
+        cp = self._char_progress
+        if ok:
+            cp.mark_step(quest, "reward")
+            cp.mark_claimed(quest)
+            logger.info("QUEST: %s -- %s", quest, stage.note)
+        else:
+            cp.failed[cp.key(quest)] = cp.failed.get(cp.key(quest), 0) + 1
+            logger.warning("QUEST: %s -- could not %s (failure %d/3)", quest,
+                           stage.note, cp.failed[cp.key(quest)])
+        cp.save(self._progress_path)
+        return ok
 
     def _quest_cube(self, quest: str, stage) -> bool:
         """In town: transmute the stage's recipe at the stash's cube
