@@ -26,8 +26,9 @@ def _engine(area=107):
     return e
 
 
-def seg(area=107, xp=0, kills=0, chickened=False):
-    return NS(area=area, xp=xp, kills=kills, chickened=chickened)
+def seg(area=107, xp=0, kills=0, chickened=False, seconds=1.0):
+    return NS(area=area, xp=xp, kills=kills, chickened=chickened,
+              seconds=seconds)
 
 
 def _quiet():
@@ -81,6 +82,55 @@ def test_other_levels_unknown_experience_and_chickens_do_not_count():
             BotEngine._note_farm_yield(e, seg())
         assert e.runner.level_cleared is None
     finally:
+        fsm.logger.setLevel(old)
+
+
+def _windowed(kills_per_run, secs=45.0, hostiles=()):
+    from bot.fsm import BotEngine
+    e = _engine()
+    e.d2r = NS(hostiles=lambda max_dist=40.0: list(hostiles))
+    fired = []
+    for k in kills_per_run:
+        e.runner.level_cleared = None
+        BotEngine._note_farm_yield(e, NS(area=107, xp=k * 100, kills=k,
+                                          chickened=False, seconds=secs))
+        fired.append(e.runner.level_cleared == 107)
+    return e, fired
+
+
+def test_too_few_kills_in_three_minutes_starts_a_new_game():
+    from bot.fsm import BotEngine
+    fsm, old = _quiet()
+    try:
+        # 45 s runs: the window is 4 runs. 2 kills now and then never let
+        # the empty-run count reach three (09:45-09:49 MT).
+        e, fired = _windowed([20, 15, 3, 2, 0, 2], hostiles=[NS(id=1)])
+        assert fired == [False, False, False, False, False, True], fired
+        # a monster near that is not dying does not hold the restart up
+        assert BotEngine._farm_level_emptied(e) is True
+    finally:
+        fsm.logger.setLevel(old)
+
+
+def test_a_good_kill_rate_never_restarts():
+    fsm, old = _quiet()
+    try:
+        _e, fired = _windowed([20, 15, 9, 14, 30, 11, 12, 10])
+        assert not any(fired), fired
+    finally:
+        fsm.logger.setLevel(old)
+
+
+def test_the_rate_check_can_be_turned_off_in_tuning():
+    from bot import tuning
+    fsm, old = _quiet()
+    real = tuning.get
+    tuning.get = lambda k, d=None: 0 if k == "farm.min_kills" else real(k, d)
+    try:
+        _e, fired = _windowed([3, 2, 4, 2, 3, 2])
+        assert not any(fired), fired
+    finally:
+        tuning.get = real
         fsm.logger.setLevel(old)
 
 

@@ -1482,6 +1482,8 @@ class BotEngine:
             return
         nav = getattr(self, "mem_nav", None)
         key = (getattr(nav, "_game", None), seg.area)
+        if not seg.chickened and self._farm_too_slow(key, seg):
+            return
         counts = self.__dict__.setdefault("_farm_empty", {})
         if seg.xp is None or seg.chickened:
             return                       # nothing known either way
@@ -4277,6 +4279,52 @@ class BotEngine:
             return
         self._transition(State.BETWEEN_RUNS)
 
+    FARM_MIN_KILLS = 10          # dist/tuning.json "farm.min_kills"
+    FARM_KILL_WINDOW = 180.0     # s in the farm level, "farm.kill_window_sec"
+
+    def _farm_too_slow(self, key, seg) -> bool:
+        """Fewer than FARM_MIN_KILLS kills in the last FARM_KILL_WINDOW s
+        spent in the farm level: start a new game, monsters near or not
+        (user, 2026-12-14: "start a new game if we dont kill (X) amount of
+        enemies within (X) amount of time"). River of Flame that morning,
+        180 s windows: 14-90 kills while farming, 0-5 when dry -- and a
+        stray kill now and then (09:45-09:49 MT, 2 kills) kept the
+        empty-run count from ever reaching three."""
+        from . import tuning
+        from .memory.d2r_map import level_name
+        need = int(tuning.get("farm.min_kills", self.FARM_MIN_KILLS))
+        span = float(tuning.get("farm.kill_window_sec",
+                                self.FARM_KILL_WINDOW))
+        if need <= 0 or span <= 0:
+            return False
+        wins = self.__dict__.setdefault("_farm_window", {})
+        for k in [k for k in wins if k[0] != key[0]]:
+            del wins[k]                  # an older game's runs
+        win = wins.setdefault(key, [])
+        win.append((float(seg.seconds or 0.0), int(seg.kills or 0)))
+        # keep the newest runs that cover the window
+        total, keep = 0.0, 0
+        for secs, _k in reversed(win):
+            keep += 1
+            total += secs
+            if total >= span:
+                break
+        del win[:len(win) - keep]
+        if total < span:
+            return False
+        kills = sum(k for _s, k in win)
+        if kills >= need:
+            return False
+        win.clear()
+        logger.info("FARM: %s -- %d kill(s) in the last %.0f s there (want "
+                    "%d): starting a new game", level_name(seg.area), kills,
+                    total, need)
+        runner = getattr(self, "runner", None)
+        if runner is not None:
+            runner.level_cleared = seg.area
+            self._farm_force_restart = True
+        return True
+
     def _farm_level_emptied(self) -> bool:
         """grind_here farming: every room of the farm level seen and
         nothing hostile left near -- a new game brings the monsters back
@@ -4284,6 +4332,8 @@ class BotEngine:
         a restart cycle"). Before, the visited rooms were forgotten and the
         cleared level swept again."""
         from .memory.d2r_map import level_name
+        force = bool(getattr(self, "_farm_force_restart", False))
+        self._farm_force_restart = False
         area = getattr(self.runner, "level_cleared", None)
         if area is None:
             return False
@@ -4299,10 +4349,15 @@ class BotEngine:
         except Exception as exc:
             logger.debug("farm level check failed: %s", exc)
             return False
-        if left:
+        if left and not force:
             logger.info("FARM: %s swept, %d monster(s) still near -- "
                         "not restarting yet", level_name(area), len(left))
             return False
+        if force:
+            logger.info("FARM: %s -- too few kills; %d monster(s) near are "
+                        "not dying -- starting a new game", level_name(area),
+                        len(left))
+            return True
         logger.info("FARM: %s swept and empty -- starting a new game",
                     level_name(area))
         return True
