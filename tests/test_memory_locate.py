@@ -87,10 +87,11 @@ def nav_with(presets=(), ends=(), player=(0.0, 0.0)):
     n.r = types.SimpleNamespace(player=lambda: p)
     n._area, n._game = 74, 1
     n.maps = types.SimpleNamespace(
-        find_presets=lambda classes, ptype=2: [pr for pr in presets
-                                                if pr.cls in set(classes)
-                                                and pr.type == ptype],
+        find_presets=lambda classes, ptype=2, level_addr=None: [
+            pr for pr in presets if pr.cls in set(classes)
+            and pr.type == ptype],
         level_addr=lambda: 0x74,
+        level_no=lambda lvl: 74,
         dead_end_rooms=lambda lvl: list(ends))
     n.moves = []
 

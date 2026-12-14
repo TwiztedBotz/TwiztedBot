@@ -25,6 +25,9 @@ from ..logkit import get_logger
 logger = get_logger("memory.border_stats")
 
 FILE = "border_stats.json"
+# 2: walks only. The first build (2026-12-13) also logged town portal trips
+# as crossings, so a file without this version is dropped.
+VERSION = 2
 EDGES = ("top", "bottom", "left", "right")
 
 
@@ -67,7 +70,14 @@ class BorderStats:
         try:
             if os.path.exists(path):
                 with open(path, "r", encoding="utf-8") as f:
-                    self.data = json.load(f) or {}
+                    raw = json.load(f) or {}
+                if raw.get("_version") == VERSION:
+                    self.data = {k: v for k, v in raw.items()
+                                 if not k.startswith("_")}
+                else:
+                    logger.info("border stats: %s is from an older build "
+                                "(portal trips counted as crossings) -- "
+                                "starting empty", path)
         except Exception as exc:
             logger.warning("border stats not read (%s): starting empty", exc)
             self.data = {}
@@ -97,6 +107,7 @@ class BorderStats:
     def save(self) -> None:
         try:
             with open(self.path, "w", encoding="utf-8") as f:
-                json.dump(self.data, f, indent=1, sort_keys=True)
+                json.dump({"_version": VERSION, **self.data}, f, indent=1,
+                          sort_keys=True)
         except Exception as exc:
             logger.warning("border stats not saved: %s", exc)

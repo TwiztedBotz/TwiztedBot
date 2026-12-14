@@ -1052,9 +1052,13 @@ class MemNavigator:
                 # by hand, the bot then clicked the exit instead of the
                 # stairs -- it only learned arrivals after its own clicks.
                 self._arrival = (a, self._area, time.monotonic(), 0.0)
-            elif self._area is not None and self._last_pos is not None:
+            elif self._area is not None and self._last_pos is not None \
+                    and self._walked_across():
                 # Walked across: remember where, for next time (after a
                 # death or a town visit the gate is then found at once).
+                # Only when the position carries on from the last one: a
+                # town portal or a waypoint jumps far (22:41 live: the
+                # portal out of Spider Forest was logged as its exit).
                 self.exits[(self._area, a)] = self._last_pos
                 self._record_crossing(self._area, a, self._last_pos)
             self._warp_click_lift = None
@@ -1080,6 +1084,26 @@ class MemNavigator:
         return a
 
     # ---- border crossings, learned (memory/border_stats.py) ------------
+
+    WALK_JUMP = 25.0             # world units between two reads, walking
+
+    def _walked_across(self) -> bool:
+        p = self.r.player()
+        if p is None or self._last_pos is None:
+            return False
+        return math.hypot(p.x - self._last_pos[0],
+                          p.y - self._last_pos[1]) <= self.WALK_JUMP
+
+    def _level_is_here(self, lvl) -> bool:
+        """The level the character stands in now is the one the bot thinks
+        it is in. Right at a border the fresh read can already be the next
+        level (22:33 live: Kurast Docks' town waypoint was taken as Spider
+        Forest's, one second before the area change was seen)."""
+        try:
+            no = self.maps.level_no(lvl) if lvl else None
+        except Exception:
+            return False
+        return no is not None and no == self._area
 
     def _border_stats(self):
         bs = getattr(self, "_bstats", None)
@@ -1983,7 +2007,10 @@ class MemNavigator:
         if not callable(find) or p is None or not classes:
             return None
         try:
-            found = find(classes, ptype)
+            lvl = maps.level_addr()
+            if not self._level_is_here(lvl):
+                return None
+            found = find(classes, ptype, level_addr=lvl)
         except Exception as exc:
             logger.debug("preset lookup failed: %s", exc)
             return None
@@ -2009,6 +2036,8 @@ class MemNavigator:
             return
         try:
             lvl = maps.level_addr()
+            if not self._level_is_here(lvl):
+                return
             room = next((r for r in maps.level_rooms(lvl)
                          if r.addr == room_addr), None)
             piece = piece_fn(room) if room is not None else None

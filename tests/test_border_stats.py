@@ -12,7 +12,7 @@ import types
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from bot.memory.border_stats import BorderStats, edge_of, on_edge   # noqa
+from bot.memory.border_stats import BorderStats, edge_of         # noqa
 from bot.memory.d2r_map import RoomRect                             # noqa
 from bot.memory.d2r_nav import MemNavigator                         # noqa
 
@@ -70,6 +70,39 @@ def test_nothing_learned_keeps_all_edge_rooms():
     n = _nav(os.path.join(tempfile.mkdtemp(), "b.json"))
     rooms = [RoomRect(1, 76, 1000, 2000, 40, 40)]
     assert n._likely_edge_first(9, rooms, 76, 77) == rooms
+
+
+def test_a_portal_trip_is_not_a_crossing():
+    """22:41 live: the town portal out of Spider Forest was logged as a
+    crossing on its left edge, and taken as the way to Kurast Docks."""
+    n = _nav(os.path.join(tempfile.mkdtemp(), "b.json"))
+    n._last_pos = (1100.0, 2002.0)
+    n.r = NS(player=lambda: NS(x=5158.0, y=5068.0))      # in town now
+    assert not n._walked_across()
+    n.r = NS(player=lambda: NS(x=1101.0, y=1996.0))      # just over the edge
+    assert n._walked_across()
+
+
+def test_objects_of_the_next_level_are_not_this_levels():
+    """22:33 live: at the Docks border the fresh read was already Kurast
+    Docks, and its town waypoint was taken for Spider Forest's."""
+    n = _nav(os.path.join(tempfile.mkdtemp(), "b.json"))
+    docks_wp = NS(cls=237, type=2, x=5159.0, y=5049.0, room=7)
+    n._area = 76
+    n.r = NS(player=lambda: NS(x=5150.0, y=5000.0))
+    n.maps = NS(level_addr=lambda: 0x75, level_no=lambda a: {0x75: 75,
+                                                             0x76: 76}[a],
+                find_presets=lambda c, t=2, level_addr=None: [docks_wp])
+    assert n.preset_goal({237}) is None
+    n._area = 75
+    assert n.preset_goal({237}) is docks_wp
+
+
+def test_a_file_from_the_first_build_is_dropped():
+    path = os.path.join(tempfile.mkdtemp(), "border_stats.json")
+    with open(path, "w") as f:
+        f.write('{"76>75": {"edges": {"left": 1}, "fracs": [0.62]}}')
+    assert BorderStats(path).data == {}
 
 
 if __name__ == "__main__":
