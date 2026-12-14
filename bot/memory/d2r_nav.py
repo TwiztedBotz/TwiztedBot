@@ -1066,6 +1066,12 @@ class MemNavigator:
         if links:
             reads[key] = (n + 1, now)
             record_level_links(a, links)
+        else:
+            # empty: look again in LINK_READ_EVERY s, not on the next call.
+            # 2026-12-14 09:00-09:01 MT, River of Flame (links never found
+            # in memory): every area() call re-read all its rooms' near
+            # lists -- 65% of the bot thread for a minute, mid-fight.
+            reads[key] = (n, now)
 
     def area(self) -> Optional[int]:
         self._check_new_game()
