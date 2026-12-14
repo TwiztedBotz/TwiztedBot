@@ -1619,9 +1619,35 @@ class BotEngine:
                 else:
                     time.sleep(0.1)
             except Exception as exc:
-                logger.error("FSM tick failed: %s", exc)
+                self._note_tick_failure(exc)
                 time.sleep(0.5)
+            else:
+                self._tick_fail = None
             time.sleep(tick)
+
+    # 2026-12-14 04:18-04:30 MT: the same AttributeError 1256 times in a row
+    # in TOWN_PREP (12 minutes) before anyone saw it. The only such streak in
+    # the logs back to 2026-11-24.
+    TICK_FAIL_PAUSE_AFTER = 20
+
+    def _note_tick_failure(self, exc: BaseException) -> None:
+        """Log a failed FSM tick (with the traceback the first time) and
+        pause the bot when the same error repeats TICK_FAIL_PAUSE_AFTER times
+        in a row."""
+        msg = "%s: %s" % (type(exc).__name__, exc)
+        last = getattr(self, "_tick_fail", None)
+        n = last[1] + 1 if last is not None and last[0] == msg else 1
+        self._tick_fail = (msg, n)
+        if n == 1:
+            logger.exception("FSM tick failed: %s", exc)
+        else:
+            logger.error("FSM tick failed: %s", exc)
+        if n >= self.TICK_FAIL_PAUSE_AFTER and not self.is_paused:
+            state = getattr(getattr(self, "state", None), "name", "?")
+            logger.error("PAUSED: the same error %d times in a row in %s "
+                         "-- %s", n, state, msg)
+            self._tick_fail = None
+            self.pause()
 
     INVENTORY_RECHECK_SEC = 600.0
 
@@ -4340,7 +4366,12 @@ class BotEngine:
         self._transition(State.CHICKEN_RECOVERY)
 
     def _collect_corpse_if_needed(self) -> bool:
-        """Pick up the player's corpse in town after a death + rejoin."""
+        """Pick up the player's corpse in town after a death + rejoin.
+
+        Only after a death this session: on 2026-12-14 04:18 MT, with no
+        death logged (the mercenary had died), memory showed a player-type
+        unit in a dead mode where the portal had dropped the character, and
+        the pickup ran on every town tick."""
         d2r = getattr(self, "d2r", None)
         nav = getattr(self, "mem_nav", None)
         if d2r is None:
@@ -4348,6 +4379,15 @@ class BotEngine:
         corpse = d2r.corpse()
         if corpse is None:
             self._needs_corpse_pickup = False
+            return False
+        if not getattr(self, "_needs_corpse_pickup", False):
+            key = (round(corpse.x), round(corpse.y))
+            if getattr(self, "_corpse_ignored", None) != key:
+                self._corpse_ignored = key
+                logger.info("TOWN: memory shows a dead player unit at "
+                            "(%.1f, %.1f), mode %s, but the character has not "
+                            "died this session -- leaving it",
+                            corpse.x, corpse.y, getattr(corpse, "mode", "?"))
             return False
         logger.info("TOWN: corpse detected at (%.1f, %.1f) -- collecting body",
                     corpse.x, corpse.y)
@@ -4359,7 +4399,11 @@ class BotEngine:
                 return False
             dist = ((corpse.x - p.x) ** 2 + (corpse.y - p.y) ** 2) ** 0.5
             if dist > 6.0 and nav is not None:
-                nav.step_toward(corpse.x, corpse.y)
+                try:
+                    nav.move_toward((corpse.x, corpse.y), why="corpse")
+                except Exception as exc:
+                    logger.warning("TOWN: walking to the corpse failed: %s",
+                                   exc)
                 time.sleep(0.35)
                 p = d2r.player()
                 if p is None:
