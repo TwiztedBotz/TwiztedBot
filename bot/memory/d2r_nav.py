@@ -2364,6 +2364,37 @@ class MemNavigator:
                         else "stood at it, no way across")
         return res
 
+    def _edge_rooms(self, lvl, rooms, here) -> list:
+        """Rooms on the edge of the level's rectangle that do not already
+        meet a level we know (the side we came in by)."""
+        try:
+            rect = self.maps.level_rect(lvl) if lvl else None
+        except Exception:
+            rect = None
+        if rect is None or not rooms:
+            return []
+        x0, y0, w, h = rect
+        x1, y1 = x0 + w, y0 + h
+        t = 1.0
+        out = []
+        for r in rooms:
+            if not (r.x <= x0 + t or r.y <= y0 + t or r.x + r.w >= x1 - t
+                    or r.y + r.h >= y1 - t):
+                continue
+            known = False
+            try:
+                for n2 in self.maps._near_room2(r.addr):
+                    lv = self.maps._room2_level(n2)
+                    no = self.maps.level_no(lv) if lv else None
+                    if no and no != here:
+                        known = True
+                        break
+            except Exception:
+                pass
+            if not known:
+                out.append(r)
+        return out
+
     def _room_chain_len(self, goal: Tuple[float, float]) -> int:
         """Rooms in the chain from ours to the one at `goal` (0 when the
         layout gives none)."""
@@ -2443,6 +2474,31 @@ class MemNavigator:
                                  or level_no == TOWN_EXIT.get(here)):
             lvl = self.maps.level_addr()
             rooms = self.maps.level_rooms(lvl) if lvl else []
+            # A border with another level can only be on the edge of this
+            # level's rectangle: look there first, not on the side that
+            # already meets a known level. 2026-12-13 22:19 Spider Forest:
+            # the game had not built the next level yet ("levels [75, 76]"),
+            # and the sweep went nearest-first through all 192 rooms (18
+            # seen), logging nothing.
+            edge = self._edge_rooms(lvl, rooms, here)
+            seen = self.visited.get(here, set())
+            left = [r for r in edge if r.addr not in seen
+                    and self.room_fail[r.addr] < ROOM_FAIL_LIMIT]
+            if left:
+                res = self._walk_to_rooms(
+                    m, p, walk, dist, start, here, left,
+                    why=f"looking for {level_name(level_no)} along the edge")
+                if res is not None:
+                    key = (getattr(self, "_game", None), here, level_no,
+                           len(left))
+                    said = self.__dict__.setdefault("_edge_said", set())
+                    if key not in said:
+                        said.add(key)
+                        logger.info("nav: looking for %s -- %d of %d edge "
+                                    "rooms of %s left to check",
+                                    level_name(level_no), len(left),
+                                    len(edge), level_name(here))
+                    return res
             # 2026-11-23 Lost City: the nearest unvisited room could not be
             # reached and the sweep tried it again for an hour. Rooms that
             # make no progress are given up like border rooms are.

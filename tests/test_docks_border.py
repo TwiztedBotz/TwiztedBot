@@ -91,6 +91,26 @@ def test_where_two_rooms_meet():
     assert contact(a, RoomRect(6, 76, 5100, 5000, 40, 40)) is None  # apart
 
 
+def test_the_next_level_is_looked_for_along_the_edge_first():
+    """2026-12-13 22:19 Spider Forest: the next level not built yet; the
+    sweep went through all 192 rooms nearest first. A border can only be
+    on the edge of the level's rectangle, and not on the side that meets
+    Kurast Docks."""
+    from bot.memory.d2r_map import RoomRect
+    n = MemNavigator.__new__(MemNavigator)
+    rooms = [RoomRect(1, 76, 0, 0, 40, 40),       # NW corner (edge)
+             RoomRect(2, 76, 40, 40, 40, 40),     # middle
+             RoomRect(3, 76, 80, 80, 40, 40),     # SE corner, meets Docks
+             RoomRect(4, 76, 80, 0, 40, 40)]      # NE corner (edge)
+    near = {3: [99]}
+    n.maps = NS(level_rect=lambda lvl: (0, 0, 120, 120),
+                _near_room2=lambda a: near.get(a, []),
+                _room2_level=lambda r2: 7 if r2 == 99 else None,
+                level_no=lambda lv: 75 if lv == 7 else 76)
+    edge = n._edge_rooms(1, rooms, 76)
+    assert [r.addr for r in edge] == [1, 4], [r.addr for r in edge]
+
+
 if __name__ == "__main__":
     from tests._selfrun import run as _run
     raise SystemExit(_run(globals()))
