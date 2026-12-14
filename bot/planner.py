@@ -476,18 +476,27 @@ class CharProgress:
         self.waypoints[DIFFICULTIES[self.difficulty]] = sorted(levels)
 
     def apply_quest_log(self, done: set, reward_waiting: set,
-                        known: set) -> bool:
+                        known: set, allow_unmark: bool = True) -> bool:
         """Make the record match the game's own quest log (read from memory,
         bot/memory/d2r_quests.py) for every quest in `known`: completed ->
         done and collected; reward waiting -> done, not collected; neither
         -> not done. The game is authoritative, so heuristic guesses from
         sync_for_character are overruled. Scripted-quest steps and failure
-        counts are left alone. Returns True if anything changed."""
+        counts are left alone. Returns True if anything changed.
+
+        allow_unmark False: only add (done, collected) -- nothing is taken
+        off the record. The caller passes False until the same log has been
+        read twice: 2026-12-14 10:43:39 MT, during a death, one read
+        (readable only that once) showed 4 quests done and un-marked Diablo,
+        Hell's Forge, the Gidbinn, Lam Esen and more."""
         before = (list(self.done), list(self.claimed))
         for q in known:
             k = self.key(q)
             if q in done:
                 self.mark_claimed(q)
+            elif not allow_unmark:
+                if q in reward_waiting and not self.is_done(q):
+                    self.mark_done(q)
             elif q in reward_waiting:
                 self.mark_done(q)
                 self.claimed = [x for x in self.claimed if x != k]

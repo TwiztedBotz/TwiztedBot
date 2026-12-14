@@ -3546,6 +3546,22 @@ class BotEngine:
                  cp.failed.get(cp.key(q.key), 0))
                 for q in self._progression.quests]
 
+    QUEST_LOG_STEADY_SEC = 2.0
+
+    def _quest_log_steady(self, done, waiting) -> bool:
+        """True when this quest log is the same as one read at least
+        QUEST_LOG_STEADY_SEC ago, with no other in between: only then may it
+        take quests off the record. One read at 10:43:39 MT (during a
+        death; "not readable" a second before and after) un-marked quests
+        that were done."""
+        sig = (frozenset(done), frozenset(waiting))
+        now = time.monotonic()
+        prev = getattr(self, "_quest_log_seen", None)
+        if prev is None or prev[0] != sig:
+            self._quest_log_seen = (sig, now)
+            return False
+        return now - prev[1] >= self.QUEST_LOG_STEADY_SEC
+
     def set_quest_done(self, quest: str, done: bool) -> None:
         """Setup tab: the user marks a quest done or not done."""
         from .planner import quest_title
@@ -3966,6 +3982,8 @@ class BotEngine:
             keep_q = getattr(self.cfg, "quest_choice", None)
             log = self._mem_quest_log(diff)
             self._log_quest_log(log, diff, here_act)
+            if log is None or log.empty():
+                self._quest_log_seen = None     # steady means unbroken
             if log is not None and not log.empty():
                 # The game's own quest log: no guessing from skill points,
                 # level or who stands in town (while respecting manual Setup
@@ -3974,8 +3992,10 @@ class BotEngine:
                 manual = getattr(self, "_manual_quests", None) or {}
                 known = {q for q in QUEST_WORD if cp.key(q) not in manual}
                 waiting = {q for q in QUEST_WORD if log.reward_waiting(q)}
-                if known and cp.apply_quest_log(log.done_quests(), waiting,
-                                                known):
+                if known and cp.apply_quest_log(
+                        log.done_quests(), waiting, known,
+                        allow_unmark=self._quest_log_steady(
+                            log.done_quests(), waiting)):
                     dirty = True
             elif cp.sync_for_character(
                     self._progression, char.level,
