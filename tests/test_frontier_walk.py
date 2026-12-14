@@ -54,9 +54,24 @@ def run(n, frontier):
     return n.chosen[-1]
 
 
-def test_without_it_the_corner_is_chosen():
-    x, y = run(nav(), frontier=False)
-    assert x <= 12 and y <= 21                 # the dead-end corner
+def test_without_it_standing_in_the_corner_is_blocked_not_a_click():
+    # the corner is where the character stands: no click (2026-12-14
+    # 09:26-09:31 MT, River of Flame: clicks 1-2 units away, 4.5 min)
+    n = nav()
+    m = corner_map()
+    dist = distance_field(m.walk, (12, 21))
+    res = n._toward(m, NS(x=12.5, y=21.5), m.walk, dist, (2.0, 2.0),
+                    "to the border")
+    assert n.chosen == [] and res.status == "blocked" and not res.moved
+
+
+def test_a_closest_point_further_away_is_still_walked_to():
+    n = nav()
+    m = corner_map()
+    dist = distance_field(m.walk, (25, 35))
+    n._toward(m, NS(x=25.5, y=35.5), m.walk, dist, (2.0, 2.0), "x")
+    x, y = n.chosen[-1]
+    assert x <= 12 and y <= 21                 # walks to the corner
 
 
 def test_a_cut_off_goal_heads_for_unloaded_ground():

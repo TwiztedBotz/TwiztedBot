@@ -660,6 +660,8 @@ HEAT_WEIGHT = 15.0
 HEAT_CAP = 90.0
 PATH_WEIGHT = 0.1
 STUCK_MOVE = 1.0
+CLOSEST_HERE = 3.0      # an unreachable goal's nearest reachable point this
+                        # close: nothing to walk to
 ROOM_FAIL_LIMIT = 6
 WARP_ROOMS_RETRY = 5.0  # s before an empty warp_rooms() is asked again
 SCREEN_MARGIN = 60
@@ -2861,6 +2863,21 @@ class MemNavigator:
                  + PATH_WEIGHT * dist[ys, xs] + pen)
         i = int(np.argmin(score))
         target = (int(xs[i]), int(ys[i]))
+        tx, ty = m.world(*target)
+        if math.hypot(tx - p.x, ty - p.y) < CLOSEST_HERE:
+            # the goal is not reachable and the nearest reachable point is
+            # where we stand: no click. 2026-12-14 09:26-09:31 MT, River of
+            # Flame, the middle of the level across the lava: clicks 1-2
+            # units away counted as moves, so the quest step's 8-fail
+            # give-up never came -- four and a half minutes in place.
+            if getattr(self, "_closest_here_goal", None) != goal:
+                self._closest_here_goal = goal
+                logger.info("nav: %s -- %.0f,%.0f cannot be reached on the "
+                            "ground loaded so far, and this is the closest "
+                            "point to it", why, goal[0], goal[1])
+            return NavResult("blocked", moved=False,
+                             detail=f"{why}: the closest reachable point to "
+                                    "the goal is here", target=goal)
         return self._follow(m, p, walk, dist, target, why)
 
     FRONTIER_NEAR = 3            # cells from ground not loaded yet
