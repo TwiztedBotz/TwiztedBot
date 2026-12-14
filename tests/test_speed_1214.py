@@ -186,6 +186,33 @@ def test_a_stat_list_header_is_one_read_with_the_same_result():
     assert _stat_entries(r, unit) == p1 and p1[0][105] == 20
 
 
+
+def test_monsters_are_read_once_per_game_frame():
+    from bot.memory import d2r as d2rmod
+    from bot.memory.d2r import D2RReader
+    r = D2RReader.__new__(D2RReader)
+    r.src = NS(pid=1234)                       # the live game
+    calls = []
+    r._units_read = lambda types=(1,), with_stats=True: calls.append(
+        (tuple(types), with_stats)) or [NS(id=1)]
+    clock = [100.0]
+    real = d2rmod.time.monotonic
+    d2rmod.time.monotonic = lambda: clock[0]
+    try:
+        a = r.units((1,))
+        b = r.units((1,))                      # same frame: same reading
+        c = r.units((1,), with_stats=False)    # the one with stats will do
+        assert len(calls) == 1 and a[0] is b[0] is c[0] and a is not b
+        clock[0] += 0.05                       # next frame
+        r.units((1,))
+        assert len(calls) == 2
+        r.src = NS(mem=b"")                    # a fake source: always fresh
+        r.units((1,)); r.units((1,))
+        assert len(calls) == 4
+    finally:
+        d2rmod.time.monotonic = real
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

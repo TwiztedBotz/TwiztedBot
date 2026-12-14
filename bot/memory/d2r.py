@@ -758,8 +758,33 @@ class D2RReader:
             return None                      # unknown: caller decides
         return sid in ids
 
+    UNITS_TTL = 0.04             # s: one game frame (the game runs at 25)
+
     def units(self, types=(UNIT_MONSTER,), with_stats: bool = True
               ) -> List[Unit]:
+        """Live units of the given types (see _units_read), read from memory
+        at most once per game frame: within UNITS_TTL every caller gets the
+        same reading. 2026-12-14 03:15 PROFILE: in fights ~15% of the bot
+        thread re-read the same monsters (rooms, stats, positions) several
+        times a tick. Fake sources (tests) are always read afresh."""
+        live = (getattr(self.src, "pid", None) is not None
+                and not hasattr(self.src, "mem"))
+        if not live:
+            return self._units_read(types, with_stats)
+        key = (tuple(types), bool(with_stats))
+        now = time.monotonic()
+        cache = self.__dict__.setdefault("_units_cache", {})
+        hit = cache.get(key)
+        if hit is None and not with_stats:
+            hit = cache.get((key[0], True))     # a reading with stats will do
+        if hit is not None and now - hit[0] < self.UNITS_TTL:
+            return list(hit[1])
+        out = self._units_read(types, with_stats)
+        cache[key] = (now, out)
+        return list(out)
+
+    def _units_read(self, types=(UNIT_MONSTER,), with_stats: bool = True
+                    ) -> List[Unit]:
         """Live units on the player's side (plus other-side / client-copy
         units validated via DynamicPath/Room1) of the given types."""
         if self._side is None and self.player() is None:
