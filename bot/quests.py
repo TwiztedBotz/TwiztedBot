@@ -318,6 +318,38 @@ ITEM_KHALIM_FLAIL = "qf1"
 ITEM_KHALIM_WILL = "qf2"
 
 
+# The Golden Bird (Act 3): the first unique monster killed in Act 3 drops a
+# Jade Figurine (j34). Meshif trades it for The Golden Bird (g34); Alkor
+# turns the bird into a Potion of Life (xyz), drunk for +20 life. It used
+# to be "sweep Spider Forest, then talk to Cain", which never had the
+# figurine to show and gave nothing.
+SPIDER_FOREST = 76
+ITEM_JADE_FIGURINE = "j34"
+ITEM_GOLDEN_BIRD = "g34"
+ITEM_POTION_OF_LIFE = "xyz"
+
+
+def golden_bird_stage(f: QuestFacts) -> Optional[Stage]:
+    if ITEM_POTION_OF_LIFE in f.codes:
+        return Stage("drink", TOWN_ACT3, "use", item=ITEM_POTION_OF_LIFE,
+                     note="drink the Potion of Life (+20 life)")
+    if "reward" in f.steps:
+        return None
+    if ITEM_GOLDEN_BIRD in f.codes:
+        return Stage("alkor", TOWN_ACT3, "talk", npc="alkor",
+                     note="give the Golden Bird to Alkor")
+    if "alkor" in f.steps:
+        # the bird is with Alkor and no potion came yet: ask again
+        return Stage("potion", TOWN_ACT3, "talk", npc="alkor",
+                     note="collect the Potion of Life from Alkor")
+    if ITEM_JADE_FIGURINE in f.codes:
+        return Stage("meshif", TOWN_ACT3, "talk", npc="meshif",
+                     note="show the Jade Figurine to Meshif")
+    return Stage("figurine", SPIDER_FOREST, "object", (), loot=True,
+                 item=ITEM_JADE_FIGURINE,
+                 note="kill a unique monster in Act 3 for the Jade Figurine")
+
+
 def gidbinn_stage(f: QuestFacts) -> Optional[Stage]:
     if "reward" in f.steps:
         return None
@@ -559,6 +591,7 @@ SCRIPTS: Dict[str, Callable[[QuestFacts], Optional[Stage]]] = {
     "horadric_staff": horadric_staff_stage,
     "tainted_sun": tainted_sun_stage,
     "arcane_sanctuary": arcane_sanctuary_stage,
+    "golden_bird": golden_bird_stage,
     "gidbinn": gidbinn_stage,
     "lam_esen": lam_esen_stage,
     "khalims_will": khalims_will_stage,
@@ -603,6 +636,18 @@ def talk_result(quest: str, stage: Stage, before: QuestFacts,
             return "reward", ("Charsi has the Malus -- her imbue is yours "
                               "to choose (talk to her: Imbue)")
         return None, "the Malus is still in the bag"
+    if quest == "golden_bird" and stage.name == "meshif":
+        if ITEM_GOLDEN_BIRD in after.codes:
+            return "meshif", "Meshif traded the figurine for the Golden Bird"
+        return None, "the Jade Figurine is still in the bag"
+    if quest == "golden_bird" and stage.name in ("alkor", "potion"):
+        if ITEM_POTION_OF_LIFE in after.codes:
+            return "alkor", "Alkor made the Potion of Life"
+        if stage.name == "alkor" and ITEM_GOLDEN_BIRD not in after.codes:
+            return "alkor", "Alkor has the bird (no potion yet)"
+        return None, ("the Golden Bird is still in the bag"
+                      if ITEM_GOLDEN_BIRD in after.codes
+                      else "no Potion of Life from Alkor")
     if quest == "anya" and stage.name == "potion":
         if ITEM_MALAH_POTION in after.codes:
             return "potion", "Malah gave her potion"

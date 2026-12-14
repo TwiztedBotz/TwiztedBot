@@ -196,6 +196,39 @@ def test_chaos_sanctuary_seals_in_order():
     check("Diablo dead: done", stage_for("diablo", f) is None)
 
 
+# ---- the Golden Bird (Act 3) --------------------------------------------------------
+
+def test_golden_bird():
+    s = stage_for("golden_bird", QuestFacts(75))
+    check("start: a unique in Spider Forest for the Jade Figurine",
+          s.area == 76 and s.loot and s.item == "j34" and s.objects == ())
+    s = stage_for("golden_bird", QuestFacts(76, {"j34"}))
+    check("figurine: Meshif", s.kind == "talk" and s.npc == "meshif")
+    s = stage_for("golden_bird", QuestFacts(75, {"g34"}, {"meshif"}))
+    check("the bird: Alkor", s.npc == "alkor" and s.name == "alkor")
+    s = stage_for("golden_bird", QuestFacts(75, {"xyz"}, {"meshif", "alkor"}))
+    check("the potion: drink it", s.kind == "use" and s.item == "xyz")
+    s = stage_for("golden_bird", QuestFacts(75, set(), {"meshif", "alkor"}))
+    check("bird given, no potion yet: ask Alkor again", s.name == "potion"
+          and s.npc == "alkor")
+    check("drunk: done", stage_for("golden_bird", QuestFacts(
+        75, set(), {"meshif", "alkor", "reward"})) is None)
+    st = stage_for("golden_bird", QuestFacts(75, {"j34"}))
+    check("Meshif's trade recorded only when the bird arrives",
+          talk_result("golden_bird", st, QuestFacts(75, {"j34"}),
+                      QuestFacts(75, {"g34"}))[0] == "meshif"
+          and talk_result("golden_bird", st, QuestFacts(75, {"j34"}),
+                          QuestFacts(75, {"j34"}))[0] is None)
+    st = stage_for("golden_bird", QuestFacts(75, set(), {"alkor"}))
+    check("asking Alkor again without a potion is a failed talk (counted)",
+          talk_result("golden_bird", st, QuestFacts(75),
+                      QuestFacts(75))[0] is None)
+    from bot.fsm import BotEngine
+    check("scripted: no longer just 'talk to Cain'",
+          "golden_bird" in Q.SCRIPTS
+          and "golden_bird" in BotEngine.QUESTS_POSSIBLE)
+
+
 # ---- the level graph ---------------------------------------------------------------
 
 def test_act5_object_entrances():
