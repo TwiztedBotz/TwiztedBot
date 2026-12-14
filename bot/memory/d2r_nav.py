@@ -342,6 +342,26 @@ def _memory_blind(a: int, b: int) -> bool:
     return entrance_object_classes(a, b) is not None or (a, b) in ONE_WAY
 
 
+def contact(a: "RoomRect", b: "RoomRect", touch: float = 5.0
+            ) -> Optional[Tuple[float, float, float, float]]:
+    """Where room `a` touches room `b` (their rectangles share part of an
+    edge, within `touch`): (x, y, nx, ny), the middle of the shared part and
+    the unit step from a into b. None when they do not touch."""
+    ox0, ox1 = max(a.x, b.x), min(a.x + a.w, b.x + b.w)
+    oy0, oy1 = max(a.y, b.y), min(a.y + a.h, b.y + b.h)
+    if oy1 - oy0 > 0:
+        if abs((a.x + a.w) - b.x) <= touch:
+            return (a.x + a.w, (oy0 + oy1) / 2.0, 1.0, 0.0)
+        if abs((b.x + b.w) - a.x) <= touch:
+            return (a.x, (oy0 + oy1) / 2.0, -1.0, 0.0)
+    if ox1 - ox0 > 0:
+        if abs((a.y + a.h) - b.y) <= touch:
+            return ((ox0 + ox1) / 2.0, a.y + a.h, 0.0, 1.0)
+        if abs((b.y + b.h) - a.y) <= touch:
+            return ((ox0 + ox1) / 2.0, a.y, 0.0, -1.0)
+    return None
+
+
 def note_crossing(a: int, b: int) -> None:
     """The character went from level a to level b (an entrance, a border
     or a portal): proof of a link both ways, unless one side is a town
@@ -2249,6 +2269,101 @@ class MemNavigator:
                         "no closer in 4 tries", *target.center, why)
         return res
 
+    # ---- level borders from memory ------------------------------------
+    EXIT_REACH = 8.0           # world units: at the contact, step across
+    EXIT_STEP = 6.0            # ... this far into the next level
+    EXIT_FAIL = 4              # tries at one contact before the next one
+
+    def walk_exits(self, target: int) -> List[Tuple[float, float, float,
+                                                    float]]:
+        """Where rooms of this level touch rooms of `target`, from the
+        level layout in memory: (x, y, nx, ny) -- the middle of the shared
+        edge and the unit step from our room into theirs. Nearest first.
+        2026-12-13 Kurast Docks: the bot walked to the centres of rooms
+        that merely list a Spider Forest room as a neighbour, and gave
+        both up; the contacts themselves were never tried."""
+        here = self.area()
+        key = (getattr(self, "_game", None), here, target)
+        cache = self.__dict__.setdefault("_exit_cache", {})
+        if key in cache:
+            pts = cache[key]
+        else:
+            pts = []
+            maps = self.maps
+            lvl = maps.level_addr()
+            rooms = maps.level_rooms(lvl) if lvl else []
+            other: Dict[int, RoomRect] = {}
+            for room in rooms:
+                for n2 in maps._near_room2(room.addr):
+                    lv = maps._room2_level(n2)
+                    if not lv or maps.level_no(lv) != target:
+                        continue
+                    if n2 not in other:
+                        for o in maps.level_rooms(lv):
+                            other[o.addr] = o
+                    o = other.get(n2)
+                    c = contact(room, o) if o is not None else None
+                    if c is not None and c not in pts:
+                        pts.append(c)
+            if pts:
+                cache[key] = pts
+                logger.info("EXIT: %s meets %s at %d place(s) in memory: %s",
+                            level_name(here), level_name(target), len(pts),
+                            ", ".join(f"{x:.0f},{y:.0f}"
+                                      for x, y, _a, _b in pts[:6]))
+        p = self.r.player()
+        if p is None:
+            return list(pts)
+        return sorted(pts, key=lambda c: math.hypot(c[0] - p.x,
+                                                    c[1] - p.y))
+
+    def _walk_to_exits(self, m, p, walk, dist, here: int,
+                       target: int) -> Optional[NavResult]:
+        """Walk to the nearest contact with `target` not given up yet
+        (through the room chain), then step across it. None when every
+        contact has been tried."""
+        try:
+            exits = self.walk_exits(target)
+        except Exception as exc:
+            logger.debug("exits from memory failed: %s", exc)
+            return None
+        fails = self.__dict__.setdefault("_exit_fail", {})
+        game = getattr(self, "_game", None)
+        todo = [c for c in exits
+                if fails.get((game, here, int(c[0]), int(c[1])), 0)
+                < self.EXIT_FAIL]
+        if not todo:
+            return None
+        x, y, nx, ny = todo[0]
+        k = (game, here, int(x), int(y))
+        why = f"the {level_name(target)} border at {x:.0f},{y:.0f}"
+        said = self.__dict__.setdefault("_exit_said", set())
+        if k not in said:
+            said.add(k)
+            logger.info("EXIT: heading for %s (where the rooms meet)", why)
+        d = math.hypot(x - p.x, y - p.y)
+        if d <= self.EXIT_REACH:
+            goal = (x + nx * self.EXIT_STEP, y + ny * self.EXIT_STEP)
+            res = self.move_toward(goal, why=f"across {why}")  # noqa
+            fails[k] = fails.get(k, 0) + 1
+        else:
+            d0 = self.far_dist((x, y)) or d
+            res = self.move_far((x, y), why=f"to {why}")
+            d1 = self.far_dist((x, y)) or d
+            prog = self.__dict__.setdefault("_exit_prog", {})
+            best, stalls = prog.get(k, (d0, 0))
+            if d1 < best - 3.0:
+                prog[k] = (d1, 0)
+            else:
+                prog[k] = (best, stalls + 1)
+                if stalls + 1 >= 4:
+                    fails[k] = self.EXIT_FAIL
+        if fails.get(k, 0) >= self.EXIT_FAIL:
+            logger.info("nav: giving up on %s -- not crossed (%s)", why,
+                        "no closer in 4 tries" if d > self.EXIT_REACH
+                        else "stood at it, no way across")
+        return res
+
     def _room_chain_len(self, goal: Tuple[float, float]) -> int:
         """Rooms in the chain from ours to the one at `goal` (0 when the
         layout gives none)."""
@@ -2299,6 +2414,13 @@ class MemNavigator:
         if known_exit is not None:
             return self._toward(m, p, walk, dist, known_exit,
                                 why=f"to the {level_name(level_no)} exit")
+        # Not loaded yet: where this level's rooms touch the next level's
+        # rooms (both rectangles are in memory, loaded or not) -- the
+        # walkable border is one of those contacts.
+        if here is not None:
+            res = self._walk_to_exits(m, p, walk, dist, here, level_no)
+            if res is not None:
+                return res
         # Not loaded yet: use map memory (Room2._near_room2) to find the exact
         # rooms of the current level that border `level_no`, instead of sweeping.
         border = self.warp_rooms(level_no) if here is not None else []

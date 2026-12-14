@@ -74,6 +74,23 @@ def test_without_a_chain_it_is_the_straight_walk_as_before():
     assert n.room_fail[2] >= 6                # no closer: given up, as before
 
 
+def test_where_two_rooms_meet():
+    """2026-12-13 22:18 live: from the room rectangles in memory, Kurast
+    Docks meets Spider Forest at 8 places along its north edge; the 4th
+    tried (5140,5000) crossed."""
+    from bot.memory.d2r_map import RoomRect
+    from bot.memory.d2r_nav import contact
+    a = RoomRect(1, 75, 5000, 5000, 40, 40)
+    assert contact(a, RoomRect(2, 76, 5040, 5010, 40, 40)) == \
+        (5040, 5025.0, 1.0, 0.0)                     # east edge
+    assert contact(a, RoomRect(3, 76, 4960, 4990, 40, 30)) == \
+        (5000, 5010.0, -1.0, 0.0)                    # west edge
+    assert contact(a, RoomRect(4, 76, 5010, 4960, 20, 40)) == \
+        (5020.0, 5000, 0.0, -1.0)                    # north edge
+    assert contact(a, RoomRect(5, 76, 5040, 5040, 40, 40)) is None  # corner
+    assert contact(a, RoomRect(6, 76, 5100, 5000, 40, 40)) is None  # apart
+
+
 if __name__ == "__main__":
     from tests._selfrun import run as _run
     raise SystemExit(_run(globals()))
