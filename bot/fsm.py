@@ -2973,6 +2973,8 @@ class BotEngine:
                 return True
             if n == 3:
                 cp = self._char_progress
+                if self._quest_done_in_memory(quest):
+                    return False
                 cp.failed[cp.key(quest)] = cp.failed.get(cp.key(quest), 0) + 1
                 cp.save(self._progress_path)
                 logger.warning("QUEST: %s -- %s used but nothing to pick up "
@@ -3836,6 +3838,7 @@ class BotEngine:
                 pass
             keep_q = getattr(self.cfg, "quest_choice", None)
             log = self._mem_quest_log(diff)
+            self._log_quest_log(log, diff, here_act)
             if log is not None and not log.empty():
                 # The game's own quest log: no guessing from skill points,
                 # level or who stands in town (while respecting manual Setup
@@ -3858,6 +3861,75 @@ class BotEngine:
         if dirty:
             cp.save(self._progress_path)
         return self._char_progress
+
+    ACT_WORDS = {1: range(1, 7), 2: range(9, 15), 3: range(17, 23),
+                 4: range(25, 28), 5: range(35, 41)}
+
+    def _log_quest_log(self, log, diff, act) -> None:
+        """Say what the game's quest log in memory holds, when it changes:
+        the user (2026-12-14) had to mark three quests by hand on the Setup
+        tab, and nothing in the log showed whether memory was being read."""
+        from .memory.d2r_quests import QUEST_WORD
+        if log is None or log.empty():
+            if not getattr(self, "_qlog_unread_said", False):
+                self._qlog_unread_said = True
+                logger.info("QUEST LOG (memory): not readable -- quest "
+                            "status comes from the bot's records and "
+                            "guesses (level, skill points, NPCs in town)")
+            return
+        self._qlog_unread_said = False
+        words = {q: log.word(q) for q in QUEST_WORD}
+        manual = sorted(getattr(self, "_manual_quests", None) or {})
+        sig = (diff, act, tuple(sorted(words.items())), tuple(manual))
+        if sig == getattr(self, "_qlog_sig", None):
+            return
+        self._qlog_sig = sig
+        in_act = self.ACT_WORDS.get(act or 0, ())
+        cur = ", ".join(f"{q} {w:#06x}" for q, w in words.items()
+                        if QUEST_WORD[q] in in_act)
+        logger.info("QUEST LOG (memory, %s): %d done, %d reward waiting; "
+                    "act %s words (bit 0 done, 1 reward waiting, 2 given): "
+                    "%s%s", ("normal", "nightmare", "hell")[diff]
+                    if diff in (0, 1, 2) else diff,
+                    len(log.done_quests()),
+                    sum(1 for q in QUEST_WORD if log.reward_waiting(q)),
+                    act or "?", cur or "-",
+                    f"; set by hand on the Setup tab (not synced): "
+                    f"{', '.join(manual)}" if manual else "")
+
+    def _quest_done_in_memory(self, quest: str) -> bool:
+        """Open the quest log (D2R marks a finished quest in its flags once
+        the log has been looked at), read it from memory again, and record
+        the quest as done when the game says so. True when it did."""
+        from .memory.d2r_quests import QUEST_WORD
+        if quest not in QUEST_WORD:
+            return False
+        cp = self._char_progress
+        diff = getattr(cp, "difficulty", 0) or 0
+        try:
+            self._open_quest_log(f"{quest}: checking whether it is done")
+        except Exception as exc:
+            logger.debug("quest log toggle failed: %s", exc)
+        log = self._mem_quest_log(diff)
+        if log is None:
+            logger.info("QUEST: %s -- the game's quest log could not be read "
+                        "from memory", quest)
+            return False
+        w = log.word(quest)
+        if log.done(quest):
+            cp.mark_claimed(quest)
+        elif log.reward_waiting(quest):
+            cp.mark_done(quest)
+        else:
+            logger.info("QUEST: %s -- the game's quest log says not done "
+                        "(word %#06x)", quest, w)
+            return False
+        cp.save(self._progress_path)
+        logger.info("QUEST: %s -- the game's quest log says %s (word %#06x): "
+                    "recorded, no failure counted", quest,
+                    "done" if log.done(quest) else "reward waiting", w)
+        self._last_objective = None
+        return True
 
     def _mem_quests(self):
         """QuestReader on the attached game, or None (no memory)."""

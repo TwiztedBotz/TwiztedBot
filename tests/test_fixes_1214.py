@@ -51,6 +51,77 @@ def test_a_needed_vendor_is_always_looked_for():
     assert t.walks == [[255], [255]]
 
 
+# ---- quest status from the game's quest log in memory ----------------------
+# 2026-12-14 01:48 and 01:54: Lam Esen's Tome "used but nothing to pick up"
+# twice in the right temple; the quest was finished (user) and had to be
+# marked done by hand on the Setup tab.
+
+def engine(words):
+    import tempfile
+    from bot.fsm import BotEngine
+    from bot.memory.d2r_quests import QuestLog
+    from bot.planner import CharProgress
+    e = BotEngine.__new__(BotEngine)
+    e._char_progress = CharProgress()
+    e._progress_path = os.path.join(tempfile.mkdtemp(), "progress.json")
+    e.opened = []
+    e._open_quest_log = lambda why: e.opened.append(why) or True
+    e._mem_quest_log = lambda diff: QuestLog(list(words))
+    return e
+
+
+def test_a_quest_the_game_says_is_done_is_recorded_not_failed():
+    words = [0] * 48
+    words[17] = 0x1001                       # Lam Esen: bit 0 done
+    e = engine(words)
+    assert e._quest_done_in_memory("lam_esen")
+    assert e._char_progress.is_claimed("lam_esen") and e.opened
+
+
+def test_reward_waiting_is_done_but_not_collected():
+    words = [0] * 48
+    words[17] = 0x0002
+    e = engine(words)
+    assert e._quest_done_in_memory("lam_esen")
+    cp = e._char_progress
+    assert cp.is_done("lam_esen") and not cp.is_claimed("lam_esen")
+
+
+def test_not_done_in_the_game_counts_as_before():
+    e = engine([0] * 48)
+    assert not e._quest_done_in_memory("lam_esen")
+    assert not e._char_progress.is_done("lam_esen")
+
+
+def test_the_quest_log_read_is_logged_when_it_changes():
+    import logging
+    from bot import fsm
+    seen = []
+
+    class H(logging.Handler):
+        def emit(self, rec):
+            seen.append(rec.getMessage())
+    words = [0] * 48
+    words[17] = 0x1001
+    e = engine(words)
+    e._manual_quests = {"normal:gidbinn": True}
+    h, old = H(), fsm.logger.level
+    fsm.logger.addHandler(h)
+    fsm.logger.setLevel(logging.INFO)
+    try:
+        log = e._mem_quest_log(0)
+        e._log_quest_log(log, 0, 3)
+        e._log_quest_log(log, 0, 3)          # unchanged: not again
+        e._log_quest_log(None, 0, 3)
+    finally:
+        fsm.logger.removeHandler(h)
+        fsm.logger.setLevel(old)
+    lines = [x for x in seen if x.startswith("QUEST LOG")]
+    assert len(lines) == 2, lines
+    assert "lam_esen 0x1001" in lines[0] and "normal:gidbinn" in lines[0]
+    assert "not readable" in lines[1]
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))
