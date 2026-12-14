@@ -1253,9 +1253,57 @@ class BotEngine:
         self._thread = threading.Thread(target=self._loop, name="FSMThread",
                                         daemon=True)
         self._thread.start()
+        self._start_profiler()
         self._start_hang_watch()
         self.start_ai_api()
         logger.info("Bot started (dry_run=%s)", self.cfg.dry_run)
+
+    def _start_profiler(self) -> None:
+        """PROFILE lines (bot/profiler.py): where the bot thread's time goes,
+        every minute it runs. tuning "profile.enabled" false turns it off."""
+        from . import tuning
+        if not tuning.get("profile.enabled", True):
+            return
+        old = getattr(self, "_profiler", None)
+        if old is not None:
+            old.stop_flag.set()
+        from .profiler import Sampler
+        self._profiler = Sampler(
+            self._thread.ident,
+            active=lambda: not self._pause_flag.is_set())
+        self._profiler.start()
+
+    def _sync_cast_timing(self) -> None:
+        """Waits after a cast from the gear's FCR, read from memory, and the
+        Sorceress table. The config's own table matched no Sorceress table
+        (19 frames at 0%), and its FCR is whatever the user typed (105 by
+        default). Other classes keep the config's timing."""
+        prof = getattr(self, "character", None)
+        reader = getattr(self, "d2r", None)
+        if prof is None or getattr(prof, "class_id", None) != 1 \
+                or reader is None:
+            return
+        try:
+            sheet = reader.character_stats_sheet()
+        except Exception as exc:
+            logger.debug("FCR read failed: %s", exc)
+            return
+        if not sheet.get("available"):
+            return
+        fcr = int((sheet.get("hidden") or {}).get("fcr", 0) or 0)
+        t = self.cfg.timing
+        if getattr(t, "_live_fcr", None) == fcr:
+            return
+        from .config import SORC_FCR_FRAMES, frames_for_fcr
+        before = t.spell_sec()
+        frames = frames_for_fcr(SORC_FCR_FRAMES, fcr)
+        t._live_fcr = fcr
+        t._live_spell_frames = frames
+        t._live_tele_frames = frames
+        logger.info("CAST TIMING: Sorceress with %d%% faster cast rate (read "
+                    "from memory) -- %d frames, %.2f s per cast and teleport "
+                    "(was %.2f s from the config's %d%% and its table)",
+                    fcr, frames, t.spell_sec(), before, t.faster_cast_rate)
 
     def _start_hang_watch(self) -> None:
         """Stop the bot when D2R stops responding (bot/hang_watch.py)."""
@@ -1923,6 +1971,7 @@ class BotEngine:
                 self._progression = Progression.load("progression.json")
             if _depth == 0:
                 self._progress()
+                self._sync_cast_timing()       # gear may have changed
             p = self.d2r.player()
             level = int(p.stats.get(12, 1)) if p else self.cfg.character_level
             obj = next_objective(level, self._progression,
@@ -3316,6 +3365,7 @@ class BotEngine:
             return
         old = self.character
         self.character = prof
+        self._sync_cast_timing()
         if getattr(self, "combat", None) is not None:
             self.combat.character = prof
         if getattr(self, "progression", None) is not None:

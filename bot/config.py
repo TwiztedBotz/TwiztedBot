@@ -67,6 +67,17 @@ SPELL_FCR_FRAMES: List[Tuple[int, int]] = [
     (63, 13), (78, 12), (99, 11), (125, 10), (163, 9), (200, 8),
 ]
 
+# Sorceress, every spell but Lightning / Chain Lightning (Teleport and Fire
+# Ball included), and Lightning / Chain Lightning: the standard D2/D2R tables
+# (almarsguides, icy-veins, purediablo; bot/memory/d2r.py _SORC_FCR_BPS).
+SORC_FCR_FRAMES: List[Tuple[int, int]] = [
+    (0, 13), (9, 12), (20, 11), (37, 10), (63, 9), (105, 8), (200, 7),
+]
+SORC_LIGHTNING_FCR_FRAMES: List[Tuple[int, int]] = [
+    (0, 19), (7, 18), (15, 17), (23, 16), (35, 15), (52, 14), (78, 13),
+    (117, 12), (194, 11),
+]
+
 GAME_FPS = 25.0
 
 
@@ -87,12 +98,16 @@ class TimingConfig:
     menu_animation_sec: float = 0.25     # ESC menu fade-in before clicking
     post_click_sec: float = 0.08
 
+    # Set at run time (BotEngine._sync_cast_timing) from the gear's FCR read
+    # from memory, with the class's table: not config fields, not saved.
     def teleport_sec(self) -> float:
-        f = frames_for_fcr(TELEPORT_FCR_FRAMES, self.faster_cast_rate)
+        f = getattr(self, "_live_tele_frames", None) or \
+            frames_for_fcr(TELEPORT_FCR_FRAMES, self.faster_cast_rate)
         return f / GAME_FPS + self.network_margin_sec
 
     def spell_sec(self) -> float:
-        f = frames_for_fcr(SPELL_FCR_FRAMES, self.faster_cast_rate)
+        f = getattr(self, "_live_spell_frames", None) or \
+            frames_for_fcr(SPELL_FCR_FRAMES, self.faster_cast_rate)
         return f / GAME_FPS + self.network_margin_sec
 
 

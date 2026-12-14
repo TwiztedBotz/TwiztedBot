@@ -27,10 +27,11 @@ click.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import math
 import random
 import time
-from collections import Counter
+from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
 from typing import Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 
@@ -714,12 +715,36 @@ _N8 = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
 def distance_field(walk: np.ndarray, start: Cell, limit: int = 4000
                    ) -> np.ndarray:
     """Steps from start (8-connected) to every reachable cell, -1 elsewhere.
-    start is (cx, cy). Timed (bot/looptime.py, "path")."""
+    start is (cx, cy). Timed (bot/looptime.py, "path"). The same ground
+    and start give the same answer: the last few are kept (read-only), so a
+    step that asks again gets it at once ("from cache" in TIMING lines)."""
     t0 = time.perf_counter()
     try:
-        return _distance_field(walk, start, limit)
+        try:
+            key = (walk.shape, (int(start[0]), int(start[1])), int(limit),
+                   hashlib.blake2b(np.packbits(walk).tobytes(),
+                                   digest_size=16).digest())
+        except Exception:
+            key = None
+        if key is not None:
+            hit = _DF_CACHE.get(key)
+            if hit is not None:
+                _DF_CACHE.move_to_end(key)
+                _looptime.add("path_hit", 0.0)
+                return hit
+        out = _distance_field(walk, start, limit)
+        if key is not None:
+            out.setflags(write=False)
+            _DF_CACHE[key] = out
+            while len(_DF_CACHE) > _DF_CACHE_MAX:
+                _DF_CACHE.popitem(last=False)
+        return out
     finally:
         _looptime.add("path", time.perf_counter() - t0)
+
+
+_DF_CACHE: "OrderedDict[tuple, np.ndarray]" = OrderedDict()
+_DF_CACHE_MAX = 8
 
 
 def _distance_field(walk: np.ndarray, start: Cell, limit: int = 4000

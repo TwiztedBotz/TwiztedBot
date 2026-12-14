@@ -1,0 +1,104 @@
+"""
+Where the bot's own thread spends its time: a sampling profiler.
+
+User, 2026-12-14 02:24: "Navigation and killing still feel way too slow".
+TIMING lines showed ~10 s of every 30 s of exploring inside a move but in
+neither walking nor path maps, and fights cast 0.95 times a second where a
+Sorceress at 0% FCR can cast about twice. This samples the FSM thread's
+stack every few milliseconds and logs, every minute of running, the lines
+it was found on (self) and the functions it was inside (total). Sleeps show
+up as the line that called time.sleep.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import threading
+import time
+from collections import Counter
+
+from .logkit import get_logger
+
+logger = get_logger("profile")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _where(code, lineno=None) -> str:
+    path = code.co_filename
+    if path.startswith(ROOT):
+        path = os.path.relpath(path, ROOT)
+    path = path.replace("\\", "/")
+    if "/bot/" not in "/" + path and not path.startswith(("bot/", "gui/")):
+        path = os.path.basename(path)
+    name = getattr(code, "co_qualname", code.co_name)
+    return f"{path}:{lineno} {name}" if lineno is not None else \
+        f"{path} {name}"
+
+
+class Sampler(threading.Thread):
+    def __init__(self, target_ident: int, active=lambda: True,
+                 interval: float = 0.005, every: float = 60.0,
+                 top: int = 12):
+        super().__init__(name="Profiler", daemon=True)
+        self.target = target_ident
+        self.active = active
+        self.interval = interval
+        self.every = every
+        self.top = top
+        self.stop_flag = threading.Event()
+        self._reset()
+
+    def _reset(self) -> None:
+        self.self_lines: Counter = Counter()
+        self.total_funcs: Counter = Counter()
+        self.samples = 0
+        self.started = time.monotonic()
+
+    def sample_once(self) -> bool:
+        frame = sys._current_frames().get(self.target)
+        if frame is None:
+            return False
+        self.self_lines[_where(frame.f_code, frame.f_lineno)] += 1
+        seen = set()
+        f = frame
+        while f is not None:
+            key = _where(f.f_code)
+            if key not in seen:
+                seen.add(key)
+                self.total_funcs[key] += 1
+            f = f.f_back
+        self.samples += 1
+        return True
+
+    def report(self) -> str:
+        n = max(self.samples, 1)
+        secs = time.monotonic() - self.started
+
+        def fmt(counter):
+            return "; ".join(f"{100.0 * c / n:.0f}% {k}"
+                             for k, c in counter.most_common(self.top))
+        line = (f"PROFILE ({secs:.0f} s, {self.samples} samples of the bot "
+                f"thread) -- lines: {fmt(self.self_lines)} || inside: "
+                f"{fmt(self.total_funcs)}")
+        logger.info(line)
+        self._reset()
+        return line
+
+    def run(self) -> None:
+        while not self.stop_flag.is_set():
+            time.sleep(self.interval)
+            try:
+                if not self.active():
+                    continue
+                if not self.sample_once():
+                    if not any(t.ident == self.target
+                               for t in threading.enumerate()):
+                        return              # the bot thread has ended
+                    continue
+                if time.monotonic() - self.started >= self.every \
+                        and self.samples:
+                    self.report()
+            except Exception as exc:        # never take the bot down
+                logger.debug("profiler: %s", exc)
