@@ -3715,6 +3715,17 @@ class BotEngine:
             cp = self._char_progress
             dirty = (cp.difficulty != diff)
             cp.difficulty = diff
+            if cp.failed:
+                # failures saved by an earlier session (often code that has
+                # been fixed since): a new session tries again. Within a
+                # session 3 still means give up. 2026-12-13: the Golden
+                # Bird stayed skipped after the Alkor fix until "Mark not
+                # done" was pressed -- twice.
+                logger.info("QUEST: failures from an earlier session cleared "
+                            "-- trying again: %s", ", ".join(
+                                f"{k} ({v})" for k, v in cp.failed.items()))
+                cp.failed = {}
+                dirty = True
             if not cp.done and os.path.exists("progress.json") \
                     and want_path != "progress.json" \
                     and char is not None and 15 <= char.level < 60:
