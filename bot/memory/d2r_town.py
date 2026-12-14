@@ -76,7 +76,10 @@ NPCS = {
     "lysander": {"cls": 202, "sells": {"hp", "mp"}},
     "greiz": {"cls": 198, "sells": set()},
     "jerhyn": {"cls": 201, "sells": set()},
-    "meshif": {"cls": 210, "sells": set()},
+    # Meshif is meshif1 (210) on his boat in Lut Gholein and meshif2 (264)
+    # at the Kurast Docks (monstats.txt). 2026-12-13 21:19-21:24: "could
+    # not talk" to him in Act 3 three times -- only 210 was looked for.
+    "meshif": {"cls": 210, "also": (264,), "sells": set()},
     # Tyrael in Duriel's Lair (monstats tyrael1: between the Summoner, 250,
     # and Asheara, 252 -- TODO verify live). Not a town NPC.
     "tyrael_lair": {"cls": 251, "sells": set()},
@@ -839,7 +842,7 @@ class MemTown:
     def _npc_classes(npc: str) -> set:
         if npc == "cain":
             return set(CAIN_CLASSES)
-        return {NPCS[npc]["cls"]}
+        return {NPCS[npc]["cls"]} | set(NPCS[npc].get("also", ()))
 
     # ------------------------------------------------------------ NPCs
     def open_trade(self, npc: str, tries: int = 4) -> Optional[int]:

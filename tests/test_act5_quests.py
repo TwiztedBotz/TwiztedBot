@@ -223,6 +223,10 @@ def test_golden_bird():
     check("asking Alkor again without a potion is a failed talk (counted)",
           talk_result("golden_bird", st, QuestFacts(75),
                       QuestFacts(75))[0] is None)
+    from bot.memory.d2r_town import MemTown
+    check("Meshif is found at the Kurast Docks too (meshif2, class 264)",
+          MemTown._npc_classes("meshif") == {210, 264})
+    check("other NPCs unchanged", MemTown._npc_classes("alkor") == {254})
     from bot.fsm import BotEngine
     check("scripted: no longer just 'talk to Cain'",
           "golden_bird" in Q.SCRIPTS
