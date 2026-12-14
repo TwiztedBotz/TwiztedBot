@@ -1083,6 +1083,36 @@ class MemNavigator:
                 pass
         return a
 
+    def _only_levels(self, m, walk, start, level_no):
+        """On the way from this level to `level_no`, only their own ground:
+        no path through a third level. 23:04-23:06 live: walking to the
+        Great Marsh border rooms of Spider Forest, the path went through
+        Kurast Docks; there the next level was Spider Forest again -- 20
+        round trips across that border. Unchanged when the character's own
+        cell is neither level (never boxed in)."""
+        here = self._area
+        lv = getattr(m, "level", None)
+        if here is None or here == level_no or lv is None:
+            return walk
+        keep = (lv == here) | (lv == level_no)
+        try:
+            if not keep[start[1], start[0]]:
+                return walk
+        except Exception:
+            return walk
+        cut = walk & ~keep & (lv >= 0)
+        if cut.any():
+            key = (getattr(self, "_game", None), here, level_no)
+            done = self.__dict__.setdefault("_only_logged", set())
+            if key not in done:
+                done.add(key)
+                others = sorted({int(v) for v in np.unique(lv[cut])})
+                logger.info("nav: %s -> %s keeps to those two levels (not "
+                            "through %s)", level_name(here),
+                            level_name(level_no),
+                            ", ".join(level_name(o) for o in others))
+        return walk & keep
+
     # ---- border crossings, learned (memory/border_stats.py) ------------
 
     WALK_JUMP = 25.0             # world units between two reads, walking
@@ -1128,10 +1158,14 @@ class MemNavigator:
             rects[(game, a)] = rect
 
     def _record_crossing(self, a: int, b: int, pos) -> None:
-        rect = self.__dict__.get("_level_rects", {}).get(
-            (getattr(self, "_game", None), a))
+        game = getattr(self, "_game", None)
+        rect = self.__dict__.get("_level_rects", {}).get((game, a))
         if rect is None:
             return
+        counted = self.__dict__.setdefault("_crossed", set())
+        if (game, a, b) in counted:
+            return            # once per game: where the border is this game
+        counted.add((game, a, b))
         try:
             from .border_stats import edge_of
             edge, frac = edge_of(rect, pos[0], pos[1])
@@ -2545,14 +2579,16 @@ class MemNavigator:
         start = m.cell(p.x, p.y)
         if start is None:
             return NavResult("no_map", detail="player outside loaded rooms")
-        walk = self._walk_grid(m, start)
+        walk = self._only_levels(m, self._walk_grid(m, start), start,
+                                 level_no)
         dist = distance_field(walk, start)
         inside = (m.level == level_no) & (dist > 0)
         if not inside.any() or int((dist >= 0).sum()) < 25:
-            raw_dist = distance_field(m.walk, start)
+            raw_walk = self._only_levels(m, m.walk, start, level_no)
+            raw_dist = distance_field(raw_walk, start)
             raw_inside = (m.level == level_no) & (raw_dist > 0)
             if raw_inside.any() or int((raw_dist >= 0).sum()) > int((dist >= 0).sum()):
-                walk, dist, inside = m.walk, raw_dist, raw_inside
+                walk, dist, inside = raw_walk, raw_dist, raw_inside
         if inside.any():
             ys, xs = np.nonzero(inside)
             d_in = dist[ys, xs]

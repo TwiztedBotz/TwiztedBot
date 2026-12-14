@@ -105,6 +105,38 @@ def test_a_file_from_the_first_build_is_dropped():
     assert BorderStats(path).data == {}
 
 
+def test_a_border_counts_once_per_game():
+    """23:04 live: 20 round trips across the Docks border in one game."""
+    n = _nav(os.path.join(tempfile.mkdtemp(), "b.json"))
+    n._level_rects = {(1, 76): RECT}
+    for _ in range(5):
+        n._record_crossing(76, 75, (1100, 2958))
+    assert n._bstats.data["76>75"]["edges"] == {"bottom": 1}
+    n._game = 2
+    n._level_rects[(2, 76)] = RECT
+    n._record_crossing(76, 75, (1100, 2958))
+    assert n._bstats.data["76>75"]["edges"] == {"bottom": 2}
+
+
+def test_the_way_to_the_next_level_keeps_off_a_third_one():
+    """Spider Forest (76) -> Great Marsh (77): Kurast Docks (75) cells are
+    not walked through, unless the character stands on them."""
+    import numpy as np
+    n = _nav(os.path.join(tempfile.mkdtemp(), "b.json"))
+    n._area = 76
+    lv = np.array([[77, 76, 76, 76],
+                   [-1, 75, 75, 76]], dtype=np.int16)
+    walk = lv >= 0
+    m = NS(level=lv)
+    out = n._only_levels(m, walk, (3, 0), 77)
+    assert out.tolist() == [[True, True, True, True],
+                            [False, False, False, True]]
+    # standing on Docks ground (the area read lags): left as it is
+    assert n._only_levels(m, walk, (1, 1), 77) is walk
+    # going to the Docks itself: its cells are the way
+    assert n._only_levels(m, walk, (3, 0), 75)[1, 1]
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))
