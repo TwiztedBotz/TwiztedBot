@@ -111,6 +111,28 @@ def test_the_next_level_is_looked_for_along_the_edge_first():
     assert [r.addr for r in edge] == [1, 4], [r.addr for r in edge]
 
 
+def test_the_next_click_goes_out_while_still_walking():
+    """User 2026-12-13: "The clicking to move is super jagged while
+    exploring, slow and clunky" -- each step waited until within 4.5 of its
+    point, so the character stopped every 18 units."""
+    import time as _t
+    n = MemNavigator.__new__(MemNavigator)
+    pos = [0.0, 0.0]
+    t0 = _t.monotonic()
+
+    def player():                          # walks east, 10 units a second
+        pos[0] = min(18.0, (_t.monotonic() - t0) * 10.0)
+        return NS(x=pos[0], y=0.0)
+    n.r = NS(player=player)
+    n.sleep = _t.sleep
+    n.interrupted = lambda: False
+    n._has_close_hostile = lambda max_dist=6.5: False
+    moved = n._wait_arrival(0.0, 0.0, (18.0, 0.0), False, why="explore")
+    took = _t.monotonic() - t0
+    assert 9.0 <= moved <= 12.5, moved     # 40% of 18 left: ~10.8 walked
+    assert took < 1.4, took                # not the whole 1.8 s to arrive
+
+
 if __name__ == "__main__":
     from tests._selfrun import run as _run
     raise SystemExit(_run(globals()))

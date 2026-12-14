@@ -649,6 +649,7 @@ def walk_hop(here: int, target: int) -> Optional[int]:
 
 
 REACH_WALK = 18          # world units per click when walking
+WALK_RECLICK = 0.4       # re-click when this share of the step is left
 REACH_TELE = 30          # per teleport
 VISIT_RADIUS = 22        # a room counts as seen once we pass this close
 HEAT_BLOCK = 8           # world units per heat cell
@@ -2819,7 +2820,10 @@ class MemNavigator:
         else:
             sx, sy = self._avoid_portal_click(sx, sy, p, why)
             self.input.click(sx, sy, button="left")
+        t_click = time.monotonic()
         moved = self._wait_arrival(p.x, p.y, wp, teleport, why=why)
+        if not teleport:
+            self._note_pace(moved, time.monotonic() - t_click)
         level = self._area if self._area is not None else -1
         q = self.r.player()
         if q is not None:
@@ -2848,6 +2852,16 @@ class MemNavigator:
         still_since = started
         moved = 0.0
         arrive_dist = 3.0 if teleport else 4.5
+        if not teleport and why != "jiggle":
+            # the next click goes out while still walking, once this share
+            # of the way is left: a click redirects a walking character
+            # without a stop. 2026-12-13, user: "The clicking to move is
+            # super jagged while exploring, slow and clunky" -- it waited
+            # until within 4.5 of each point, so it stopped every step.
+            # dist/tuning.json "nav.walk_reclick_left" (0 = old behaviour)
+            left = float(tuning.get("nav.walk_reclick_left", WALK_RECLICK))
+            total = math.hypot(wp[0] - x0, wp[1] - y0)
+            arrive_dist = max(arrive_dist, total * left)
         self._last_wait_threat = False
         self.sleep(0.08)
         while time.monotonic() < deadline and not self.interrupted():
@@ -2870,6 +2884,22 @@ class MemNavigator:
                 break
             self.sleep(0.05)
         return moved
+
+    PACE_EVERY = 30.0          # seconds of walking between pace lines
+
+    def _note_pace(self, moved: float, secs: float) -> None:
+        """Walking pace, logged every PACE_EVERY s of walking: world units
+        per second and per click -- to compare movement changes by
+        numbers."""
+        acc = self.__dict__.setdefault("_pace", [0.0, 0.0, 0])
+        acc[0] += moved
+        acc[1] += secs
+        acc[2] += 1
+        if acc[1] >= self.PACE_EVERY:
+            logger.info("nav: pace %.1f units/s walking -- %d clicks, %.1f "
+                        "units and %.2f s per click", acc[0] / acc[1],
+                        acc[2], acc[0] / acc[2], acc[1] / acc[2])
+            acc[:] = [0.0, 0.0, 0]
 
     def _jiggle(self, m: LocalMap, p) -> None:
         """Three clicks without progress: step somewhere random nearby."""
