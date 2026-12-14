@@ -689,6 +689,11 @@ class MemTown:
             else:
                 self._click_world(u.x, u.y)
                 self.sleep(0.25)
+        # say why: 2026-12-13 Meshif failed twice with nothing in the log
+        logger.warning("TOWN: did not reach %s in %.0f s (%s)",
+                       sorted(cls_set), timeout,
+                       f"closest {unit_best:.0f} away, wanted {near:.0f}"
+                       if unit_best < float("inf") else "never seen")
         return False
 
     def _click_world(self, wx: float, wy: float, up: int = 0,
