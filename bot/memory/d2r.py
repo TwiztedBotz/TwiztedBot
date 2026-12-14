@@ -82,6 +82,28 @@ SL_OWNER_TYPE, SL_OWNER_ID = 0x08, 0x0C
 SL_BASE, SL_BASE_N = 0x30, 0x38
 SL_OWNER = 0xE0
 SL_FULL, SL_FULL_N = 0xE8, 0xF0
+# The header holding all of the above, read at once (2026-12-14: memory
+# reads were 42-47% of fights and exploring; a stat list took 6 reads of
+# pointer/count/owner before its two arrays -- now 1).
+SL_HEAD = SL_FULL_N + 8
+
+
+def _ptr(v: int) -> Optional[int]:
+    """As MemorySource.pointer: None for null or impossible user addresses."""
+    return v if v and 0x10000 <= v <= 0x7FFFFFFFFFFF else None
+
+
+def stat_list_head(src, statlist: int):
+    """(owner, (base_arr, base_n), (full_arr, full_n)) of a stat list from
+    one read of its header, or None when that read fails (callers then read
+    field by field, as before)."""
+    raw = src.read_or_none(statlist, SL_HEAD)
+    if raw is None or len(raw) < SL_HEAD:
+        return None
+    q = lambda off: struct.unpack_from("<Q", raw, off)[0]       # noqa: E731
+    d = lambda off: struct.unpack_from("<I", raw, off)[0]       # noqa: E731
+    return (_ptr(q(SL_OWNER)), (_ptr(q(SL_BASE)), d(SL_BASE_N)),
+            (_ptr(q(SL_FULL)), d(SL_FULL_N)))
 
 # Stat ids (itemstatcost.txt)
 STR, ENE, DEX, VIT, STATPTS, NEWSKILLS = 0, 1, 2, 3, 4, 5
@@ -358,11 +380,15 @@ class D2RReader:
     # Units
     # ------------------------------------------------------------------
 
-    def _stat_array(self, statlist: int, which: str) -> Dict[int, int]:
-        ptr_off, n_off = ((SL_FULL, SL_FULL_N) if which == "full"
-                          else (SL_BASE, SL_BASE_N))
-        arr = self.src.pointer(statlist + ptr_off)
-        n = self.src.u32(statlist + n_off)
+    def _stat_array(self, statlist: int, which: str,
+                    arr_n=None) -> Dict[int, int]:
+        if arr_n is not None:
+            arr, n = arr_n
+        else:
+            ptr_off, n_off = ((SL_FULL, SL_FULL_N) if which == "full"
+                              else (SL_BASE, SL_BASE_N))
+            arr = self.src.pointer(statlist + ptr_off)
+            n = self.src.u32(statlist + n_off)
         if not arr or n is None or not 0 < n <= 512:
             return {}
         raw = self.src.read_or_none(arr, n * 8)
@@ -381,10 +407,17 @@ class D2RReader:
             return {}
         # The stat list must point back at this unit; anything else means the
         # slot is stale or the layout moved.
-        if self.src.pointer(statlist + SL_OWNER) != unit_addr:
-            return {}
-        base = self._stat_array(statlist, "base")
-        full = self._stat_array(statlist, "full")
+        head = stat_list_head(self.src, statlist)
+        if head is not None:
+            if head[0] != unit_addr:
+                return {}
+            base = self._stat_array(statlist, "base", head[1])
+            full = self._stat_array(statlist, "full", head[2])
+        else:
+            if self.src.pointer(statlist + SL_OWNER) != unit_addr:
+                return {}
+            base = self._stat_array(statlist, "base")
+            full = self._stat_array(statlist, "full")
         stats = dict(base)
         stats.update(full)
         # Current life/mana/stamina exist in both lists. In a fight on

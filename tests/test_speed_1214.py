@@ -114,6 +114,78 @@ def test_memory_reads_are_put_on_the_code_that_asked():
     assert "memory reads from:" in line and "scan_the_units" in line, line
 
 
+
+class _Mem:
+    """Byte-addressed fake process memory that counts reads."""
+
+    def __init__(self, base=0x200000, size=0x4000):
+        self.base, self.buf, self.reads = base, bytearray(size), 0
+        self.refuse_big = False
+
+    def put(self, addr, data):
+        self.buf[addr - self.base:addr - self.base + len(data)] = data
+
+    def read_or_none(self, addr, size):
+        self.reads += 1
+        if self.refuse_big and size > 8:
+            if size not in (16,):                 # arrays below are 16 bytes
+                return None
+        o = addr - self.base
+        if o < 0 or o + size > len(self.buf):
+            return None
+        return bytes(self.buf[o:o + size])
+
+    def u32(self, addr):
+        raw = self.read_or_none(addr, 4)
+        import struct
+        return None if raw is None else struct.unpack("<I", raw)[0]
+
+    def u64(self, addr):
+        raw = self.read_or_none(addr, 8)
+        import struct
+        return None if raw is None else struct.unpack("<Q", raw)[0]
+
+    def pointer(self, addr):
+        v = self.u64(addr)
+        return v if v and 0x10000 <= v <= 0x7FFFFFFFFFFF else None
+
+
+def _unit_with_stats():
+    import struct
+    from bot.memory.d2r import (SL_BASE, SL_BASE_N, SL_FULL, SL_FULL_N,
+                                SL_OWNER, U_STATS)
+    m = _Mem()
+    unit, sl, a1, a2 = 0x200100, 0x200400, 0x200800, 0x200900
+    m.put(unit + U_STATS, struct.pack("<Q", sl))
+    m.put(sl + SL_OWNER, struct.pack("<Q", unit))
+    m.put(sl + SL_BASE, struct.pack("<Q", a1))
+    m.put(sl + SL_BASE_N, struct.pack("<I", 2))
+    m.put(sl + SL_FULL, struct.pack("<Q", a2))
+    m.put(sl + SL_FULL_N, struct.pack("<I", 2))
+    m.put(a1, struct.pack("<HHiHHi", 0, 0, 30, 0, 12, 25))     # str, level
+    m.put(a2, struct.pack("<HHiHHi", 0, 6, 267 << 8, 0, 105, 20))  # life, fcr
+    return m, unit
+
+
+def test_a_stat_list_header_is_one_read_with_the_same_result():
+    from bot.memory.d2r import D2RReader
+    from bot.memory.d2r_items import _stat_entries
+    m, unit = _unit_with_stats()
+    r = D2RReader.__new__(D2RReader)
+    r.src = m
+    fast = r.stats_of(unit)
+    fast_reads, m.reads = m.reads, 0
+    m.refuse_big = True                       # no header read: field by field
+    slow = r.stats_of(unit)
+    slow_reads = m.reads
+    assert fast == slow and fast[105] == 20 and fast[12] == 25, (fast, slow)
+    assert fast_reads < slow_reads, (fast_reads, slow_reads)
+    m.refuse_big, m.reads = False, 0
+    p1 = _stat_entries(r, unit)
+    m.refuse_big = True
+    assert _stat_entries(r, unit) == p1 and p1[0][105] == 20
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

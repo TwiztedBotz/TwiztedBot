@@ -31,7 +31,8 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from .d2r import (D2RReader, FIXED_POINT, SL_BASE, SL_BASE_N, SL_FULL,
-                  SL_FULL_N, SL_OWNER, U_DATA, U_PATH, U_STATS)
+                  SL_FULL_N, SL_OWNER, U_DATA, U_PATH, U_STATS,
+                  stat_list_head)
 from .item_table import ROWS
 
 U_INVENTORY = 0x90
@@ -286,13 +287,21 @@ def _stat_entries(reader: D2RReader, unit_addr: int
     """Plain stats (layer 0) and layered stats (skills etc.) of a unit."""
     src = reader.src
     statlist = src.pointer(unit_addr + U_STATS)
-    if not statlist or src.pointer(statlist + SL_OWNER) != unit_addr:
+    if not statlist:
         return {}, {}
+    head = stat_list_head(src, statlist)      # one read for the header
+    if head is not None:
+        if head[0] != unit_addr:
+            return {}, {}
+        lists = [head[1], head[2]]
+    else:
+        if src.pointer(statlist + SL_OWNER) != unit_addr:
+            return {}, {}
+        lists = [(src.pointer(statlist + o), src.u32(statlist + c))
+                 for o, c in ((SL_BASE, SL_BASE_N), (SL_FULL, SL_FULL_N))]
     plain: Dict[int, int] = {}
     layered: Dict[Tuple[int, int], int] = {}
-    for ptr_off, n_off in ((SL_BASE, SL_BASE_N), (SL_FULL, SL_FULL_N)):
-        arr = src.pointer(statlist + ptr_off)
-        n = src.u32(statlist + n_off)
+    for arr, n in lists:
         if not arr or n is None or not 0 < n <= 512:
             continue
         raw = src.read_or_none(arr, n * 8)
