@@ -105,6 +105,10 @@ class Stage:
     # flail). Otherwise a scripted quest skips fights that are not in its
     # way. (Setup tab Fights: Classic)
     clear: bool = False
+    # a talk whose answer may not be ready yet (Alkor brewing the Potion of
+    # Life): "not yet" is no failure -- the quest is set aside and the NPC
+    # asked again on a town visit at least this many seconds later
+    retry_sec: float = 0.0
     # what the stage needs killed, for the fight-or-skip decision
     # (bot/engage.py, Fights: Smart): "elites" (any unique / champion),
     # "all", and/or these monster classes. hold and boss_first count too.
@@ -354,8 +358,11 @@ def golden_bird_stage(f: QuestFacts) -> Optional[Stage]:
         return Stage("alkor", TOWN_ACT3, "talk", npc="alkor",
                      note="give the Golden Bird to Alkor")
     if "alkor" in f.steps or "cain" in f.steps:
-        # the bird was given away and no potion came yet: Alkor
+        # the bird was given away and no potion came yet: Alkor brews it
+        # (user, 2026-12-13 22:17: "the time you have to wait for Alkor to
+        # brew the potion") -- asked again later, never a failure
         return Stage("potion", TOWN_ACT3, "talk", npc="alkor",
+                     retry_sec=120.0,
                      note="collect the Potion of Life from Alkor")
     if ITEM_JADE_FIGURINE in f.codes:
         return Stage("meshif", TOWN_ACT3, "talk", npc="meshif",
@@ -640,6 +647,9 @@ def stage_for(quest: str, facts: QuestFacts) -> Optional[Stage]:
     return fn(facts) if fn is not None else None
 
 
+WAIT = "(wait)"     # talk_result: not ready yet -- ask again later
+
+
 def talk_result(quest: str, stage: Stage, before: QuestFacts,
                 after: QuestFacts) -> Tuple[Optional[str], str]:
     """After talking to stage.npc: (step to record or None, what happened).
@@ -664,9 +674,9 @@ def talk_result(quest: str, stage: Stage, before: QuestFacts,
             return "alkor", "Alkor made the Potion of Life"
         if stage.name == "alkor" and ITEM_GOLDEN_BIRD not in after.codes:
             return "alkor", "Alkor has the bird (no potion yet)"
-        return None, ("the Golden Bird is still in the bag"
-                      if ITEM_GOLDEN_BIRD in after.codes
-                      else "no Potion of Life from Alkor")
+        if stage.name == "potion" and ITEM_GOLDEN_BIRD not in after.codes:
+            return WAIT, "Alkor is still brewing the Potion of Life"
+        return None, "the Golden Bird is still in the bag"
     if quest == "anya" and stage.name == "potion":
         if ITEM_MALAH_POTION in after.codes:
             return "potion", "Malah gave her potion"

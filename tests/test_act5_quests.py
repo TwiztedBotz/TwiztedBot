@@ -224,9 +224,12 @@ def test_golden_bird():
           and talk_result("golden_bird", st, QuestFacts(75, {"j34"}),
                           QuestFacts(75, {"j34"}))[0] is None)
     st = stage_for("golden_bird", QuestFacts(75, set(), {"alkor"}))
-    check("asking Alkor again without a potion is a failed talk (counted)",
+    check("Alkor still brewing: 'not yet', asked again later (2 min+)",
           talk_result("golden_bird", st, QuestFacts(75),
-                      QuestFacts(75))[0] is None)
+                      QuestFacts(75))[0] == Q.WAIT and st.retry_sec >= 120)
+    check("...and the potion when it is ready",
+          talk_result("golden_bird", st, QuestFacts(75),
+                      QuestFacts(75, {"xyz"}))[0] == "alkor")
     from bot.memory.d2r_town import MemTown
     check("Meshif is found at the Kurast Docks too (meshif2, class 264)",
           MemTown._npc_classes("meshif") == {210, 264})
@@ -260,6 +263,17 @@ def test_kill_stages_clear_their_level():
     nav.objective_clear, nav.area = True, (lambda: 75)
     check("on the way (another level): still skips",
           r._skip_clearing_here(75) is True)
+
+
+def test_a_quest_set_aside_comes_back_by_itself():
+    import time as _t
+    from bot.fsm import BotEngine
+    e = BotEngine.__new__(BotEngine)
+    e._snooze("golden_bird", 0.3, "Alkor is still brewing")
+    check("set aside: the planner does not get it",
+          "golden_bird" in e._snoozed_now())
+    _t.sleep(0.35)
+    check("then it is back", "golden_bird" not in e._snoozed_now())
 
 
 # ---- the level graph ---------------------------------------------------------------

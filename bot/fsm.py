@@ -1927,7 +1927,8 @@ class BotEngine:
             level = int(p.stats.get(12, 1)) if p else self.cfg.character_level
             obj = next_objective(level, self._progression,
                                  self._char_progress,
-                                 can_do=set(self.QUESTS_POSSIBLE),
+                                 can_do=(set(self.QUESTS_POSSIBLE)
+                                         - self._snoozed_now()),
                                  priority=getattr(self.cfg, "priority",
                                                   "auto"),
                                  farm_area=getattr(self.cfg, "farm_area",
@@ -3020,6 +3021,19 @@ class BotEngine:
                            self.QUEST_OBJECT_TRIES)
         return True
 
+    def _snooze(self, quest: str, sec: float, why: str) -> None:
+        """Set a quest aside for `sec` seconds (the planner skips it and
+        does the next thing), then it comes back by itself."""
+        snoozed = self.__dict__.setdefault("_snoozed", {})
+        snoozed[quest] = time.monotonic() + sec
+        logger.info("QUEST: %s -- %s; set aside, asking again in %.0f s or "
+                    "later", quest, why, sec)
+
+    def _snoozed_now(self) -> set:
+        now = time.monotonic()
+        return {q for q, t in self.__dict__.get("_snoozed", {}).items()
+                if t > now}
+
     def _quest_errand(self, quest: str, stage=None) -> bool:
         """In town: the stage's talk or cube transmute."""
         stage = stage or self._quest_stage(quest)
@@ -3099,11 +3113,21 @@ class BotEngine:
         after = self._quest_facts(quest)
         step, what = talk_result(quest, stage, before, after)
         cp = self._char_progress
+        from .quests import WAIT
+        if ok and step == WAIT:
+            # not ready yet (Alkor brewing): no failure, back later
+            self._snooze(quest, stage.retry_sec or 120.0, what)
+            return ok
         if ok and step:
             cp.mark_step(quest, step)
             if step == "reward":
                 cp.mark_claimed(quest)
             logger.info("QUEST: %s -- %s", quest, what)
+            nxt = self._quest_stage(quest)
+            if nxt is not None and getattr(nxt, "retry_sec", 0.0) > 0:
+                # the next answer takes time (Alkor has the bird now)
+                self._snooze(quest, nxt.retry_sec,
+                             f"{nxt.note} -- not right away")
         else:
             tries = cp.quest_steps(quest)
             tag = f"{stage.name}_try"
