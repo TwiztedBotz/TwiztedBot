@@ -1939,7 +1939,8 @@ class BotEngine:
                                  area_gap=(4 if getattr(self.cfg,
                                                         "fight_policy",
                                                         "classic") == "smart"
-                                           else None))
+                                           else None),
+                                 **self._detour_args(nav))
             from .quests import SCRIPTS
             # (a scripted quest logs its own line, with the stage: logging
             # both made them alternate -- two lines every run, 19:01)
@@ -2236,6 +2237,42 @@ class BotEngine:
     def _quest_stage(self, quest: str):
         from .quests import stage_for
         return stage_for(quest, self._quest_facts(quest))
+
+    def _detour_args(self, nav) -> dict:
+        """For planner.next_objective: where the character is, where each
+        quest's next stop is and how far apart levels are -- so a quest
+        stop just off the way is taken in (user, 2026-12-13)."""
+        try:
+            here = nav.area()
+        except Exception:
+            here = None
+        if here is None:
+            return {}
+        from .memory.d2r_nav import route_len
+        return {"here": here, "stop_of": self._quest_stop,
+                "distance": route_len}
+
+    def _quest_stop(self, key: str, default, pickup: bool = False):
+        """The level of the quest's next stop: its script's current stage
+        (None when that is in town or nothing is left), else `default`.
+        pickup: only an item to pick up in the field -- not a fight (the
+        council's flail is a kill) nor a quest without a script."""
+        from .quests import SCRIPTS
+        if key not in SCRIPTS:
+            return None if pickup else default
+        try:
+            stage = self._quest_stage(key)
+        except Exception as exc:
+            logger.debug("stop of %s: %s", key, exc)
+            return None
+        if stage is None or stage.kind in ("talk", "cube", "use"):
+            return None
+        if pickup and not (stage.kind == "object" and stage.loot
+                           and stage.item and not stage.clear
+                           and not stage.kill_classes
+                           and not stage.kill):
+            return None
+        return stage.area
 
     def _scripted_objective(self, obj, nav):
         """Point the objective at the script's current stage. Returns the

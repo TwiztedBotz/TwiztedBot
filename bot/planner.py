@@ -228,10 +228,12 @@ DEFAULT_QUESTS = [
     Quest("blackened_temple", 3, 83, {"normal": 25, "nightmare": 56,
                                       "hell": 80},
           "the council (drops Khalim's Flail)", main=True),
+    # No requires: the eye, brain and heart can be picked up any time (on
+    # the way to other quests -- user, 2026-12-13), and the script's own
+    # flail step is the council fight.
     Quest("khalims_will", 3, 85, {"normal": 25, "nightmare": 56,
                                   "hell": 80},
-          "Khalim's Will: breaks the Compelling Orb", main=True,
-          requires=["blackened_temple"]),
+          "Khalim's Will: breaks the Compelling Orb", main=True),
     Quest("mephisto", 3, 102, {"normal": 25, "nightmare": 56, "hell": 80},
           "Act 4", boss=True, requires=["khalims_will",
                                         "blackened_temple"]),
@@ -629,12 +631,52 @@ def _too_hard(q: "Quest", level: int, difficulty: int,
             f"{area_level(q.area, difficulty)}, level {need} first")
 
 
+ACT_TOWNS = {1, 40, 75, 103, 109}
+DETOUR_MAX = 6       # level changes added: a dungeon 3 levels deep, in and out
+
+
+def _on_the_way(chosen: "Quest", cands: List["Quest"], here: Optional[int],
+                stop_of, distance) -> Optional[tuple]:
+    """(extra level changes, quest, stop area) of the open quest whose next
+    stop -- an item to pick up -- costs the least to take in on the way to
+    `chosen`, if that is at most DETOUR_MAX. User, 2026-12-13: on the way to
+    the Gidbinn the bot passes Spider Cavern (Khalim's Eye) and Flayer
+    Dungeon (his Brain). Fights (the council) keep their place in the
+    order."""
+    if here is None or distance is None:
+        return None
+    goal = stop_of(chosen.key, chosen.area) if stop_of else chosen.area
+    if goal is None or goal in ACT_TOWNS:
+        return None
+    direct = distance(here, goal)
+    if direct is None:
+        return None
+    best = None
+    for c in cands:
+        if c.key == chosen.key or c.boss:
+            continue
+        stop = stop_of(c.key, c.area, pickup=True) if stop_of else c.area
+        if stop is None or stop in ACT_TOWNS:
+            continue
+        a, b = distance(here, stop), distance(stop, goal)
+        if a is None or b is None:
+            continue
+        beyond = distance(goal, stop)
+        if beyond is not None and direct + beyond == a:
+            continue          # past the goal: after it, not on the way
+        extra = a + b - direct
+        if extra <= DETOUR_MAX and (best is None or extra < best[0]):
+            best = (extra, c, stop)
+    return best
+
+
 def next_objective(level: int, prog: Progression, cp: CharProgress,
                    ready: bool = True, ready_why: str = "",
                    can_do: Optional[set] = None, priority: str = "auto",
                    farm_area: Optional[int] = None,
                    quest_choice: Optional[str] = None,
-                   learner=None, area_gap: Optional[int] = None
+                   learner=None, area_gap: Optional[int] = None,
+                   here: Optional[int] = None, stop_of=None, distance=None
                    ) -> Objective:
     """can_do: quest keys the bot is able to carry out now (navigation and
     scripts exist). Others are reported as due but skipped.
@@ -655,7 +697,14 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
     area_gap (Fights: Smart): a quest whose area's monsters are more than
     this many levels above the character waits -- level first -- whatever
     its threshold says (user, 2026-12-13: "how difficult the enemies will
-    be in the next area we want to reach"). None: thresholds only."""
+    be in the next area we want to reach"). None: thresholds only.
+
+    here, stop_of(key, default_area, pickup=False), distance(a, b): where
+    the character is, where a quest's next stop is (None: in town or
+    nothing left; with pickup=True only an item to pick up in the field)
+    and how many level changes apart two levels are. Given all three, an
+    open quest whose next stop is an item at most DETOUR_MAX level changes
+    off the way to the chosen one is done first."""
     diff = DIFFICULTIES[cp.difficulty]
     if not ready:
         return Objective("town", 1, ready_why or "not ready")
@@ -701,6 +750,61 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
                                  q.key)
             skipped.append(f"your pick {quest_title(q.key)} ({why})")
     pick_note = f" ({skipped[0]})" if skipped else ""
+    diff_no = cp.difficulty
+
+    def open_now(q: "Quest") -> bool:
+        """Could be done now, its level threshold aside."""
+        if q.act > act or cp.is_done(q.key):
+            return False
+        if not (q.boss or q.main) and (not prog.side_quests_enabled
+                                       or priority == "leveling"):
+            return False
+        if cp.failed.get(cp.key(q.key), 0) >= 3:
+            return False
+        if can_do is not None and q.key not in can_do:
+            return False
+        return not _blocked_by(q, cp)
+
+    def detour_ok(q: "Quest", stop: int) -> bool:
+        """Smart fights: the stop's monsters are what count; classic: the
+        quest's own level threshold."""
+        if area_gap is None:
+            return level + early >= q.level.get(diff, 999)
+        from .area_levels import area_level
+        mlvl = area_level(stop, diff_no)
+        return mlvl is not None and mlvl <= level + area_gap
+
+    def with_detour(chosen: "Quest", obj: Objective) -> Objective:
+        if distance is None or here is None:
+            return obj
+        cands = [q for q in prog.quests if open_now(q)]
+        memo: Dict[tuple, Optional[int]] = {}
+
+        def dist(a, b):
+            if (a, b) not in memo:
+                try:
+                    memo[(a, b)] = distance(a, b)
+                except Exception:
+                    memo[(a, b)] = None
+            return memo[(a, b)]
+
+        def stop(key, default, pickup=False):
+            if stop_of is None:
+                return default
+            return stop_of(key, default, pickup=pickup)
+
+        ok = [c for c in cands
+              if (stop(c.key, c.area, pickup=True) is not None
+                  and detour_ok(c, stop(c.key, c.area, pickup=True)))]
+        best = _on_the_way(chosen, ok, here, stop, dist)
+        if best is None:
+            return obj
+        extra, c, _s = best
+        return Objective("boss" if c.boss else "quest", c.area,
+                         f"level {level}: {c.reward} -- on the way to "
+                         f"{quest_title(chosen.key)} (+{extra} level "
+                         f"change{'s' if extra != 1 else ''})", c.key)
+
     for q in prog.quests:                 # the game's order
         if q.act > act or cp.is_done(q.key):
             continue
@@ -727,13 +831,15 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
                 need_d = (prog.level_for_nightmare if cp.difficulty == 0
                           else prog.level_for_hell)
                 if level >= need_d:
-                    return Objective("boss", q.area,
-                                     f"then {DIFFICULTIES[cp.difficulty + 1]}",
-                                     q.key)
-            return Objective("boss", q.area, f"level {level}: {q.reward}"
-                             f"{pick_note}", q.key)
-        return Objective("quest", q.area, f"level {level} >= {need}: "
-                         f"{q.reward}{pick_note}", q.key)
+                    return with_detour(q, Objective(
+                        "boss", q.area,
+                        f"then {DIFFICULTIES[cp.difficulty + 1]}", q.key))
+            return with_detour(q, Objective(
+                "boss", q.area, f"level {level}: {q.reward}{pick_note}",
+                q.key))
+        return with_detour(q, Objective(
+            "quest", q.area, f"level {level} >= {need}: {q.reward}"
+            f"{pick_note}", q.key))
     area = pick_farm_area(prog.farm, cp.difficulty, level, learner=learner)
     note = ""
     if waiting is not None:

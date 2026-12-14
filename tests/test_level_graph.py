@@ -241,7 +241,9 @@ def test_blackened_temple_does_not_wait_for_khalims_will():
                 out |= {r} | needs(r, seen + (r,))
         return out
     assert "khalims_will" not in needs("blackened_temple")
-    assert "blackened_temple" in needs("khalims_will")
+    # user, 2026-12-13: the eye, brain and heart are picked up on the way to
+    # other quests -- the Will's own flail step is the council fight
+    assert "blackened_temple" not in needs("khalims_will")
     assert "tainted_sun" in needs("arcane_sanctuary")
 
 
