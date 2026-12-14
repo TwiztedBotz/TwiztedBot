@@ -844,7 +844,26 @@ class MemNavigator:
         if now - self._levels_at > 2.0 or not self._levels:
             self._levels = self.maps.levels()
             self._levels_at = now
+            self._note_new_levels()
         return self._levels
+
+    def _note_new_levels(self) -> None:
+        """Log when the game builds a level (it appears in memory): to
+        learn how near the character is when that happens."""
+        game = getattr(self, "_game", None)
+        have = set(self._levels or {})
+        prev = self.__dict__.get("_levels_seen")
+        if prev is None or prev[0] != game:
+            self._levels_seen = (game, have)
+            return
+        new = have - prev[1]
+        if new:
+            p = self.r.player()
+            logger.info("MEMORY: the game built %s -- the character is in %s "
+                        "at %s", ", ".join(level_name(n) for n in sorted(new)),
+                        level_name(self._area),
+                        f"{p.x:.0f},{p.y:.0f}" if p is not None else "?")
+            self._levels_seen = (game, prev[1] | have)
 
     # ---- state ---------------------------------------------------------
 
@@ -1037,6 +1056,7 @@ class MemNavigator:
                 # Walked across: remember where, for next time (after a
                 # death or a town visit the gate is then found at once).
                 self.exits[(self._area, a)] = self._last_pos
+                self._record_crossing(self._area, a, self._last_pos)
             self._warp_click_lift = None
             self._area = a
             self.stuck = 0
@@ -1052,7 +1072,58 @@ class MemNavigator:
                 self._last_pos = (p.x, p.y)
                 self._learn_arrival(a, p)
             self._resolve_true_tomb(a)
+            self._note_level_rect(a)
+            try:
+                self._known_levels()     # logs a level the game just built
+            except Exception:
+                pass
         return a
+
+    # ---- border crossings, learned (memory/border_stats.py) ------------
+
+    def _border_stats(self):
+        bs = getattr(self, "_bstats", None)
+        if bs is None:
+            from .border_stats import BorderStats
+            bs = self._bstats = BorderStats()
+        return bs
+
+    def _note_level_rect(self, a: int) -> None:
+        """Keep each level's rectangle for this game (read once): the
+        crossing is placed on it after the character has left it."""
+        game = getattr(self, "_game", None)
+        rects = self.__dict__.setdefault("_level_rects", {})
+        if (game, a) in rects:
+            return
+        try:
+            lvl = self.maps.level_addr()
+            rect = self.maps.level_rect(lvl) if lvl else None
+        except Exception:
+            rect = None
+        if rect is not None:
+            rects[(game, a)] = rect
+
+    def _record_crossing(self, a: int, b: int, pos) -> None:
+        rect = self.__dict__.get("_level_rects", {}).get(
+            (getattr(self, "_game", None), a))
+        if rect is None:
+            return
+        try:
+            from .border_stats import edge_of
+            edge, frac = edge_of(rect, pos[0], pos[1])
+            pred = self.__dict__.get("_edge_pred", {}).pop((a, b), None)
+            row = self._border_stats().record(a, b, edge, frac, pred)
+            logger.info("nav: crossed %s -> %s on its %s edge (%.0f%% along)"
+                        "%s -- %s", level_name(a), level_name(b), edge,
+                        frac * 100,
+                        "" if pred is None else
+                        f"; the edge tried first ({pred}) was "
+                        f"{'right' if pred == edge else 'wrong'}",
+                        ", ".join(f"{k} {v}" for k, v in
+                                  sorted(row["edges"].items(),
+                                         key=lambda kv: -kv[1])))
+        except Exception as exc:
+            logger.debug("crossing not recorded: %s", exc)
 
     ARRIVAL_RANGE = 12.0
 
@@ -2365,6 +2436,31 @@ class MemNavigator:
                         else "stood at it, no way across")
         return res
 
+    def _likely_edge_first(self, lvl, left, here, level_no) -> list:
+        """Of the edge rooms left, those on the edge the character crossed
+        from `here` into `level_no` most often in earlier games (all of
+        them while none is left there, or nothing has been learned)."""
+        try:
+            ranked = self._border_stats().ranked(here, level_no)
+            rect = self.maps.level_rect(lvl) if lvl else None
+        except Exception:
+            return left
+        if not ranked or rect is None:
+            return left
+        from .border_stats import on_edge
+        total = sum(n for _e, n in ranked)
+        for edge, n in ranked:
+            on = [r for r in left if on_edge(r, rect, edge)]
+            if on:
+                preds = self.__dict__.setdefault("_edge_pred", {})
+                if (here, level_no) not in preds:
+                    preds[(here, level_no)] = edge
+                    logger.info("nav: looking for %s -- trying the %s edge "
+                                "first (crossed there %d of %d times)",
+                                level_name(level_no), edge, n, total)
+                return on
+        return left
+
     def _edge_rooms(self, lvl, rooms, here) -> list:
         """Rooms on the edge of the level's rectangle that do not already
         meet a level we know (the side we came in by)."""
@@ -2485,6 +2581,7 @@ class MemNavigator:
             seen = self.visited.get(here, set())
             left = [r for r in edge if r.addr not in seen
                     and self.room_fail[r.addr] < ROOM_FAIL_LIMIT]
+            left = self._likely_edge_first(lvl, left, here, level_no)
             if left:
                 res = self._walk_to_rooms(
                     m, p, walk, dist, start, here, left,
