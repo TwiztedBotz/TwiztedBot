@@ -256,15 +256,64 @@ def no_sleep(fn):
         F.time.sleep = real
 
 
-def test_fast_portal_out_never_clicks_a_monster_on_the_portal():
-    """2026-11-26 18:21: Duriel charged onto the new portal and the three
-    clicks attacked him. A covered portal is not clicked; the abort check
-    (life under the exit chicken) ends the wait."""
+def test_fast_portal_out_clicks_the_portal_even_with_a_monster_on_it():
+    """User, 2026-12-14: "jump into the portal the moment it is opened. Not
+    worth the risk of clearing the portal or anything". (Until then a
+    covered portal was not clicked -- 2026-11-26, Duriel on the portal.)"""
     e, events, abort, calls = portal_engine(monster_at=(102.0, 100.0),
                                             abort_after=20)
-    assert no_sleep(lambda: e._fast_portal_out(abort=abort)) is False
-    assert ("click", "left") not in events
-    assert calls["n"] > 20                       # it stopped on the abort
+    assert no_sleep(lambda: e._fast_portal_out(abort=abort)) is True
+    assert events.count(("click", "left")) == 1
+
+
+def test_the_portal_cast_waits_for_the_skill_swap():
+    """Key then right-click with no gap casts the previous skill
+    (InputController.cast_at): 'no portal appeared after the cast' 21 times
+    in the logs to 2026-12-14."""
+    import bot.fsm as F
+    e, events, abort, _ = portal_engine()
+    real = F.time.sleep
+
+    def sleep(sec):
+        events.append(("sleep", sec))
+    F.time.sleep = sleep
+    try:
+        assert e._fast_portal_out(abort=abort) is True
+    finally:
+        F.time.sleep = real
+    i = events.index(("key", "f8"))
+    assert events[i + 1][0] == "sleep" and events[i + 1][1] >= 0.045
+    assert events[i + 2] == ("click", "right")
+
+
+def test_a_portal_that_does_not_take_the_character_is_clicked_again_fast():
+    import types
+    e, events, abort, _ = portal_engine()
+    takes = {"n": 0}
+
+    def click(x, y, button="left"):
+        events.append(("click", button))
+        if button == "right":
+            e._cast = True
+        else:
+            takes["n"] += 1
+    state = {"cast": False}
+    e.input = types.SimpleNamespace(
+        press_key=lambda k: events.append(("key", k)), click=click)
+    new_portal = types.SimpleNamespace(cls=59, id=2, x=102.0, y=100.0)
+    e.d2r.units = lambda t, with_stats=False: (
+        [new_portal] if getattr(e, "_cast", False) else [])
+    e.mem_nav.in_town = lambda: takes["n"] >= 3
+    import bot.fsm as F
+    real = F.time.sleep
+    F.time.sleep = lambda s: None
+    t0 = F.time.monotonic()
+    try:
+        assert e._fast_portal_out(abort=abort) is True
+    finally:
+        F.time.sleep = real
+    assert events.count(("click", "left")) == 3
+    assert F.time.monotonic() - t0 < 1.5        # 0.25 s apart, not 0.9
 
 
 def test_fast_portal_out_clicks_once_the_monster_steps_off():

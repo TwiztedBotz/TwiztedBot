@@ -1910,14 +1910,26 @@ class BotEngine:
                 return int(x), int(y)
         return None
 
+    PORTAL_RECLICK_SEC = 0.25    # between clicks on the portal
+    PORTAL_CLICK_BUDGET = 3.0    # s of clicking before giving up
+
     def _fast_portal_out(self, abort=None) -> bool:
-        """Town portal as fast as it goes: the Town Portal key, right-click
-        on the character, then click the portal the moment memory shows it
-        (polled every 30 ms) -- no clearing, no inventory (user, 2026-11-26:
-        "cast to and click to right away to prevent death"). A portal a
-        monster stands on is not clicked (that attacks the monster); the
-        click waits for a clear spot. `abort()` returning a reason stops it.
-        True once in town."""
+        """Town portal as fast as it goes: the Town Portal key, the skill
+        swap settle, right-click on the character, then click the portal the
+        moment memory shows it (polled every 30 ms) and keep clicking every
+        PORTAL_RECLICK_SEC until in town -- no clearing, no inventory, no
+        waiting for a monster to step off (user, 2026-12-14: "jump into the
+        portal the moment it is opened. Not worth the risk of clearing the
+        portal or anything"; 2026-11-26: "cast to and click to right away to
+        prevent death"). A part of the portal no monster covers is clicked
+        when there is one -- chosen at once, never waited for.
+
+        The key -> right-click gap is the skill swap settle (cfg.timing.
+        skill_swap_sec, >= one game frame): with no gap the swap has not
+        registered and the PREVIOUS skill is cast (InputController.cast_at)
+        -- "no portal appeared after the cast" 21 times in the logs to
+        2026-12-14. `abort()` returning a reason stops it. True once in
+        town."""
         import math
         from .memory.d2r import UNIT_OBJECT
         from .memory.d2r_town import TOWN_PORTAL
@@ -1941,7 +1953,10 @@ class BotEngine:
             except Exception:
                 return []
         before = {u.id for u in portals()}
+        settle = float(getattr(getattr(self.cfg, "timing", None),
+                               "skill_swap_sec", 0.07) or 0.07)
         self.input.press_key(key)
+        time.sleep(max(settle, 0.045))
         self.input.click(self.cfg.player_center_x, self.cfg.player_center_y,
                          "right")
         mine = None
@@ -1959,10 +1974,11 @@ class BotEngine:
             logger.warning("TP CHICKEN: no portal appeared after the cast")
             return False
         k = self.cfg.screen_height / 1080.0
+        lifts = (45, 75, 20)
         clicks = 0
-        blocked_logged = False
-        end = time.monotonic() + 3.0
-        while clicks < 3 and time.monotonic() < end:
+        covered_logged = False
+        end = time.monotonic() + self.PORTAL_CLICK_BUDGET
+        while time.monotonic() < end:
             if stop():
                 return False
             p = r.player()
@@ -1970,27 +1986,29 @@ class BotEngine:
                 return False
             spot = self._clear_portal_spot(r, mine, p, k)
             if spot is None:
-                if not blocked_logged:
-                    blocked_logged = True
+                if not covered_logged:
+                    covered_logged = True
                     logger.warning("TP CHICKEN: a monster stands on the "
-                                   "portal -- not clicking it")
-                time.sleep(0.03)
-                continue
+                                   "portal -- clicking it anyway")
+                sx, sy = r.world_to_screen(mine.x, mine.y, p.x, p.y)
+                spot = (int(sx), int(sy - lifts[clicks % len(lifts)] * k))
             self.input.click(*spot)
             clicks += 1
-            wait = time.monotonic() + 0.9
+            wait = time.monotonic() + self.PORTAL_RECLICK_SEC
             while time.monotonic() < wait:
                 time.sleep(0.03)
                 try:
                     if nav.in_town():
-                        logger.warning("TP CHICKEN: in town (quick cast)")
+                        logger.warning("TP CHICKEN: in town (quick cast, "
+                                       "%d click%s)", clicks,
+                                       "" if clicks == 1 else "s")
                         return True
                 except Exception:
                     pass
                 if stop():
                     return False
-        if clicks == 0:
-            logger.warning("TP CHICKEN: the portal stayed covered -- gave up")
+        logger.warning("TP CHICKEN: %d clicks on the portal did not take the "
+                       "character to town", clicks)
         return False
 
     def _open_quest_log(self, why: str) -> bool:

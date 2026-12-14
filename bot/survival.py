@@ -342,6 +342,7 @@ class SurvivalMonitor(threading.Thread):
         self._last_tp_chicken = now
         logger.warning("TP CHICKEN: %s -- town portal out%s", reason,
                        self._age())
+        logger.warning("TP CHICKEN: %s", self.hp_trace_text())
         abort = self._tp_abort_check(time.monotonic())
         try:
             ok = bool(self._call_escape(escape, abort))
@@ -412,9 +413,34 @@ class SurvivalMonitor(threading.Thread):
             return escape(abort=abort)
         return escape()
 
+    def _note_hp(self, now: float, hp: float) -> None:
+        """Keep the last HP_TRACE_SEC of life readings. Both deaths on
+        2026-12-14 lost a third or more of life within one second, and the
+        log only had the threshold lines -- not how fast it fell."""
+        trace = self.__dict__.setdefault("_hp_trace", [])
+        if hp is None or hp < 0:
+            return
+        if not trace or abs(trace[-1][1] - hp) >= 0.05:
+            trace.append((now, float(hp)))
+        while trace and now - trace[0][0] > self.HP_TRACE_SEC:
+            trace.pop(0)
+
+    def hp_trace_text(self, now: Optional[float] = None) -> str:
+        """'HP over the last 2.0 s: 71.2 (-1.8 s) 52.0 (-0.6 s) ...', each
+        change of life with how long ago it was read (newest last)."""
+        trace = list(self.__dict__.get("_hp_trace", []))
+        if not trace:
+            return "no life readings kept"
+        now = time.monotonic() if now is None else now
+        pts = trace[-12:]
+        return "HP over the last %.1f s: %s" % (
+            self.HP_TRACE_SEC, " ".join("%.1f (-%.2f s)" % (hp, now - t)
+                                         for t, hp in pts))
+
     def trigger_chicken(self, reason: str) -> None:
         self.state.chicken_count += 1
         logger.critical("CHICKEN (%s)", reason)
+        logger.warning("CHICKEN: %s", self.hp_trace_text())
         self.input.begin_emergency()
         succeeded = self.input.emergency_save_and_exit(
             verify=self.verify_out_of_game,
@@ -491,6 +517,7 @@ class SurvivalMonitor(threading.Thread):
         self.state.dead = True
         logger.critical("DEATH (%s) -- clicking Continue to respawn in town, "
                         "then Save & Exit for rejoin", reason)
+        logger.warning("DEATH: %s", self.hp_trace_text())
         self.input.begin_emergency()
         # Allow the Continue click through before locking emergency_abort.
         self.input.clear_emergency()
@@ -536,9 +563,12 @@ class SurvivalMonitor(threading.Thread):
         mem = getattr(self.telemetry, "memory", None)
         return getattr(mem, "sampler", None)
 
+    HP_TRACE_SEC = 2.0     # life kept for the CHICKEN / DEATH lines
+
     def _sample(self) -> None:
         self.state.hp_pct = self.telemetry.read_hp()
         self.state.mana_pct = self.telemetry.read_mana()
+        self._note_hp(time.monotonic(), self.state.hp_pct)
         # The merc bar is a screen read (no memory offsets yet); grabbing
         # the screen every tick slowed the whole loop, and the merc does not
         # need 50 checks a second.
