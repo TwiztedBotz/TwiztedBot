@@ -3248,8 +3248,17 @@ class MemNavigator:
                         acc[2], acc[0] / acc[2], acc[1] / acc[2])
             acc[:] = [0.0, 0.0, 0]
 
+    SIDESTEP_CLEAR = 10.0   # world units from any live hostile
+
     def _jiggle(self, m: LocalMap, p) -> None:
-        """Three clicks without progress: step somewhere random nearby."""
+        """Three clicks without progress: step somewhere random nearby, but
+        not toward monsters. Both deaths on 2026-12-14 came 1-2 s after a
+        side-step (10:43:27 MT, then "FIGHT: 19 monsters 1 away" and 51.6 ->
+        15.3% life in that second; 04:16:20 MT, then 57.4 -> 23.2%). A spot
+        within SIDESTEP_CLEAR (dist/tuning.json "nav.sidestep_clear") of a
+        live hostile is not picked; with none clear, the spot farthest from
+        them is taken only if it is farther than where the character
+        stands -- else no side-step."""
         start = m.cell(p.x, p.y)
         if start is None:
             return
@@ -3257,11 +3266,37 @@ class MemNavigator:
         ys, xs = np.nonzero((dist >= 5) & (dist <= 14))
         if len(xs) == 0:
             return
-        i = self._rng.randrange(len(xs))
+        try:
+            mons = [(u.x, u.y) for u in self.r.hostiles(max_dist=40.0)]
+        except Exception:
+            mons = []
+        if mons:
+            wxs = xs + m.x0 + 0.5
+            wys = ys + m.y0 + 0.5
+            mx = np.array([q[0] for q in mons], dtype=float)
+            my = np.array([q[1] for q in mons], dtype=float)
+            near = np.sqrt((wxs[:, None] - mx[None, :]) ** 2
+                           + (wys[:, None] - my[None, :]) ** 2).min(axis=1)
+            clear = float(tuning.get("nav.sidestep_clear",
+                                     self.SIDESTEP_CLEAR))
+            ok = np.nonzero(near >= clear)[0]
+            if len(ok):
+                i = int(ok[self._rng.randrange(len(ok))])
+            else:
+                i = int(np.argmax(near))
+                here = min(math.hypot(p.x - x, p.y - y) for x, y in mons)
+                if near[i] <= here:
+                    logger.info("nav: stuck -- no side-step: every spot "
+                                "nearby is closer to the %d monster(s) "
+                                "around", len(mons))
+                    return
+        else:
+            i = self._rng.randrange(len(xs))
         wx, wy = m.world(int(xs[i]), int(ys[i]))
         sx, sy = self.r.world_to_screen(wx, wy, p.x, p.y)
         sx, sy = self._avoid_portal_click(sx, sy, p, "jiggle")
-        logger.info("nav: stuck -- side-step to (%.0f, %.0f)", wx, wy)
+        logger.info("nav: stuck -- side-step to (%.0f, %.0f)%s", wx, wy,
+                    " away from %d monster(s)" % len(mons) if mons else "")
         self.input.click(sx, sy, button="left")
         self._wait_arrival(p.x, p.y, (wx, wy), False)
 
