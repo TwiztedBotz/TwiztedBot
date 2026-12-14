@@ -231,6 +231,8 @@ def test_golden_bird():
     check("Meshif is found at the Kurast Docks too (meshif2, class 264)",
           MemTown._npc_classes("meshif") == {210, 264})
     check("other NPCs unchanged", MemTown._npc_classes("alkor") == {254})
+    check("Cain in every act, Kurast Docks (245) and Lut Gholein (244) too",
+          {244, 245} <= MemTown._npc_classes("cain"))
     from bot.fsm import BotEngine
     check("scripted: no longer just 'talk to Cain'",
           "golden_bird" in Q.SCRIPTS

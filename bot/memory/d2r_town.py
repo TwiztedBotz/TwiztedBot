@@ -107,7 +107,10 @@ ACT_NPCS = {
     5: {"potions": "malah",    "scrolls": "malah",   "repair": "larzuk", "merc": "qual_kehk"},
 }
 HEALER_NPCS = {1: "akara", 2: "fara", 3: "ormus", 4: "jamella", 5: "malah"}
-CAIN_CLASSES = {146, 246, 265, 520}
+# Deckard Cain per act (monstats.txt cain1-cain6): 146 Act 1, 244 Act 2,
+# 245 Act 3, 246 Act 4, 520 Act 5, 265 in Tristram. 244 and 245 were
+# missing: no Cain in Lut Gholein or the Kurast Docks (2026-12-13).
+CAIN_CLASSES = {146, 244, 245, 246, 265, 520}
 PORTAL_OBJECTS = {59, 60}
 TOWN_PORTAL = 59                   # objects.txt: "Town portal"
 POTION_CODES = {"hp": ["hp5", "hp4", "hp3", "hp2", "hp1"],
