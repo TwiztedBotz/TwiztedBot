@@ -3156,6 +3156,14 @@ class BotEngine:
         self.character = prof
         if getattr(self, "combat", None) is not None:
             self.combat.character = prof
+        if prof.overridden == "build" \
+                and getattr(self, "progression", None) is not None:
+            # a build set on the Setup tab: spend points by its plan (a
+            # Fire Ball sorceress is not handed the Blizzard plan's steps)
+            try:
+                self.progression.use_build(prof.build)
+            except Exception as exc:
+                logger.debug("skill plan switch failed: %s", exc)
         self._char_key = (prof.name, prof.class_id, prof.level)
         if old is not None and old.build == prof.build \
                 and old.name == prof.name and why == "level":

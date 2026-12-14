@@ -183,12 +183,41 @@ def meteor_plan() -> List[SkillStep]:
     return plan
 
 
+def fire_ball_plan() -> List[SkillStep]:
+    """Fire Ball Sorceress, kept fire past 24 (until a respec).
+
+    The same first 23 levels as the Blizzard plan -- a character that
+    followed it has its points in exactly those skills -- then Fire Ball to
+    20, Fire Bolt (its synergy) to 20 and Fire Mastery. User, 2026-12-13:
+    Sparky (Fire Ball, build set on the Setup tab) tried to put his level
+    24 point into Blizzard, the Blizzard plan's next step; the respec to
+    cold comes later (around level 30), so until then fire keeps the
+    points."""
+    plan = [s for s in blizzard_plan() if s.at_level < 24]
+    level = 24
+    level = _append_run(plan, level, "fire_ball", 13)
+    level = _append_run(plan, level, "fire_bolt", 12)
+    level = _append_run(plan, level, "fire_mastery", 20)
+    return plan
+
+
 SKILL_PLANS = {
+    "fire_ball": fire_ball_plan,
     "blizzard": blizzard_plan,
     "orb": frozen_orb_plan,
     "meteor": meteor_plan,
     "nova": nova_plan,
 }
+
+
+def plan_key_for(cfg) -> str:
+    """Which skill plan to spend by: the build chosen on the Setup tab
+    (build_override) when it has a plan, else cfg.build, else Blizzard."""
+    forced = str(getattr(cfg, "build_override", "auto") or "auto")
+    if forced in SKILL_PLANS:
+        return forced
+    build = str(getattr(cfg, "build", "blizzard") or "blizzard")
+    return build if build in SKILL_PLANS else "blizzard"
 
 
 @dataclass
@@ -277,8 +306,9 @@ class ProgressionManager:
         self.input = input_ctrl
         self.ui = ui or UICoords()
         self.stats = stats or StatPlan()
-        self.plan: List[SkillStep] = SKILL_PLANS.get(
-            cfg.build, blizzard_plan)()
+        # the build set on the Setup tab wins over the default plan
+        self.plan_key = plan_key_for(cfg)
+        self.plan: List[SkillStep] = SKILL_PLANS[self.plan_key]()
         self.spent_through_level = 0
         self.auto_spend_points = bool(getattr(cfg, "auto_spend_points", False))
         # Set by the engine when memory is attached: the player's stats
@@ -290,6 +320,17 @@ class ProgressionManager:
         self.allocated: Dict[str, int] = {}
         self.stat_points_spent = {"strength": 0, "dexterity": 0,
                                   "vitality": 0, "energy": 0}
+
+    def use_build(self, build: str) -> bool:
+        """Follow the skill plan of `build` (a build_id key) from now on, if
+        there is one. True when the plan changed."""
+        if build not in SKILL_PLANS or build == self.plan_key:
+            return False
+        logger.info("Skill plan: %s -> %s (the character's build)",
+                    self.plan_key, build)
+        self.plan_key = build
+        self.plan = SKILL_PLANS[build]()
+        return True
 
     # ------------------------------------------------------------------
 
