@@ -2146,6 +2146,9 @@ class BotEngine:
         from .planner import Objective
         cp = self._char_progress
         stage = self._quest_stage(obj.quest)
+        # the explore loop fights everything only for a stage that is a
+        # kill (quest_runner._skip_clearing_here)
+        nav.objective_clear = bool(getattr(stage, "clear", False))
         if stage is None:
             cp.mark_claimed(obj.quest)
             cp.save(self._progress_path)

@@ -229,6 +229,29 @@ def test_golden_bird():
           and "golden_bird" in BotEngine.QUESTS_POSSIBLE)
 
 
+def test_kill_stages_clear_their_level():
+    s = stage_for("golden_bird", QuestFacts(76))
+    check("the figurine stage clears Spider Forest", s.clear)
+    s = stage_for("blackened_temple", QuestFacts(83))
+    check("the council stage clears Travincal", s.clear)
+    s = stage_for("anya", QuestFacts(114))
+    check("an object stage does not", not s.clear)
+    from bot.quest_runner import QuestRunner
+    r = QuestRunner.__new__(QuestRunner)
+    nav = NS(area=lambda: 76, target_area=76, needs_waypoint=lambda: False,
+             objective_kind="quest", objective_quest="golden_bird",
+             objective_clear=True)
+    r.mem_nav = nav
+    check("figurine stage in Spider Forest: fights (no skipping)",
+          r._skip_clearing_here(76) is False)
+    nav.objective_clear = False
+    check("an object stage there: skips fights not in its way",
+          r._skip_clearing_here(76) is True)
+    nav.objective_clear, nav.area = True, (lambda: 75)
+    check("on the way (another level): still skips",
+          r._skip_clearing_here(75) is True)
+
+
 # ---- the level graph ---------------------------------------------------------------
 
 def test_act5_object_entrances():

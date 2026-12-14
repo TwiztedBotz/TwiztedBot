@@ -757,7 +757,11 @@ class QuestRunner:
         obj_quest = getattr(nav, "objective_quest", "")
         if obj_kind in ("quest", "boss") and obj_quest:
             from .quests import SCRIPTS
-            if obj_quest in SCRIPTS:
+            # a stage that is a kill (the Jade Figurine from a unique, the
+            # council's flail) clears its level; 2026-12-13 21:14 Spider
+            # Forest: 0 kills in 43 s, "skipping clear", no figurine
+            if obj_quest in SCRIPTS \
+                    and not getattr(nav, "objective_clear", False):
                 return True
         return False
 

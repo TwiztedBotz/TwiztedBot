@@ -100,6 +100,11 @@ class Stage:
     # record the step after one click even if the object does not change
     # (Frozen Anya: the first click only tells the game she was found)
     step_on_click: bool = False
+    # fight everything in the stage's level, as when farming: the stage is
+    # a kill (a unique for the Jade Figurine, the High Council for the
+    # flail). Otherwise a scripted quest skips fights that are not in its
+    # way.
+    clear: bool = False
 
 
 @dataclass
@@ -346,7 +351,7 @@ def golden_bird_stage(f: QuestFacts) -> Optional[Stage]:
         return Stage("meshif", TOWN_ACT3, "talk", npc="meshif",
                      note="show the Jade Figurine to Meshif")
     return Stage("figurine", SPIDER_FOREST, "object", (), loot=True,
-                 item=ITEM_JADE_FIGURINE,
+                 item=ITEM_JADE_FIGURINE, clear=True,
                  note="kill a unique monster in Act 3 for the Jade Figurine")
 
 
@@ -408,7 +413,7 @@ def _flail_stage() -> Stage:
     # no object: the level is cleared (the High Council) and the flail
     # they drop is picked up (_quest_pick looks for `item` on the ground)
     return Stage("flail", TRAVINCAL, "object", (), loot=True,
-                 item=ITEM_KHALIM_FLAIL, seek="center",
+                 item=ITEM_KHALIM_FLAIL, seek="center", clear=True,
                  note="kill the High Council in Travincal for Khalim's Flail")
 
 
