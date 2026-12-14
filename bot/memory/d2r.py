@@ -613,18 +613,35 @@ class D2RReader:
         candidates = [base]
         if self._player_addr and self._player_addr != base:
             candidates.insert(0, self._player_addr)
+        # A living unit before a dead one: offline the only other player
+        # units are the character's own corpse (gear on it), which a dead
+        # mode lets through without stats. 2026-12-14 06:16 ET it was read
+        # as the character for 40 s after a rejoin: level 0, no stats, an
+        # empty belt, an objective in Blood Moor.
+        dead = None
         for addr in candidates:
             u = self._player_at(addr)
-            if u:
+            if u and not u.dead:
                 return u
+            if u and dead is None:
+                dead = u
+        now = time.monotonic()
+        if dead is not None and now - getattr(self, "_dead_scan_t", 0.0) < 1.0:
+            self._player_addr, self._side = dead.addr, dead.side
+            return dead
         # Not in slot 0 (e.g. a different allocation order): scan all blocks.
         for blk_base, raw in self._pool_blocks():
             for i in range(SLOTS):
                 if struct.unpack_from("<I", raw, i * UNIT_SIZE)[0] == UNIT_PLAYER:
                     u = self._player_at(blk_base + i * UNIT_SIZE)
-                    if u:
+                    if u and not u.dead:
                         return u
-        return None
+                    if u and dead is None:
+                        dead = u
+        if dead is not None:
+            self._dead_scan_t = now
+            self._player_addr, self._side = dead.addr, dead.side
+        return dead
 
     def _player_at(self, addr: int) -> Optional[Unit]:
         raw = self.src.read_or_none(addr, UNIT_SIZE)

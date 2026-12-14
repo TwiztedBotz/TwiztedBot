@@ -1999,7 +1999,16 @@ class BotEngine:
                 self._progress()
                 self._sync_cast_timing()       # gear may have changed
             p = self.d2r.player()
-            level = int(p.stats.get(12, 1)) if p else self.cfg.character_level
+            if p is not None and not p.stats.get(12):
+                # 2026-12-14 06:16:45 ET: planned with no level in memory
+                # (read as 1) and went to farm Blood Moor at level 27
+                if not getattr(self, "_objective_wait_logged", False):
+                    self._objective_wait_logged = True
+                    logger.info("OBJECTIVE: not chosen yet -- the "
+                                "character's level is not in memory")
+                return getattr(self, "objective", None)
+            self._objective_wait_logged = False
+            level = int(p.stats.get(12)) if p else self.cfg.character_level
             obj = next_objective(level, self._progression,
                                  self._char_progress,
                                  can_do=(set(self.QUESTS_POSSIBLE)
@@ -3712,6 +3721,8 @@ class BotEngine:
             key = (reader.player_name(), p.cls, int(p.stats.get(12, 0) or 0))
         except Exception:
             return
+        if not key[2]:
+            return      # no level in memory yet: loading, or a corpse read
         if key == self._char_key:
             return
         why = "start" if self._char_key is None else (
@@ -4365,13 +4376,18 @@ class BotEngine:
         self._pause_flag.set()
         self._transition(State.CHICKEN_RECOVERY)
 
-    def _collect_corpse_if_needed(self) -> bool:
-        """Pick up the player's corpse in town after a death + rejoin.
+    CORPSE_TRIES_PER_GAME = 2     # rounds of 5 clicks
 
-        Only after a death this session: on 2026-12-14 04:18 MT, with no
-        death logged (the mercenary had died), memory showed a player-type
-        unit in a dead mode where the portal had dropped the character, and
-        the pickup ran on every town tick."""
+    def _collect_corpse_if_needed(self) -> bool:
+        """Pick up the character's corpse in town after a death + rejoin.
+
+        Offline single-player has no other players, so a dead player-type
+        unit that is not the character is the character's corpse, with the
+        gear on it. 2026-12-14 06:16 ET: the Save & Exit chicken took 9 s
+        (two unconfirmed attempts) at 23% HP; next game the character wore
+        nothing and a dead player unit lay in town, and no death had been
+        logged. The pickup called MemNavigator.step_toward, which does not
+        exist, 1256 times in a row."""
         d2r = getattr(self, "d2r", None)
         nav = getattr(self, "mem_nav", None)
         if d2r is None:
@@ -4380,34 +4396,49 @@ class BotEngine:
         if corpse is None:
             self._needs_corpse_pickup = False
             return False
-        if not getattr(self, "_needs_corpse_pickup", False):
-            key = (round(corpse.x), round(corpse.y))
-            if getattr(self, "_corpse_ignored", None) != key:
-                self._corpse_ignored = key
-                logger.info("TOWN: memory shows a dead player unit at "
-                            "(%.1f, %.1f), mode %s, but the character has not "
-                            "died this session -- leaving it",
-                            corpse.x, corpse.y, getattr(corpse, "mode", "?"))
+        game = getattr(nav, "_game", None)
+        tries = getattr(self, "_corpse_tries", None)
+        if tries is None or tries[0] != game:
+            tries = [game, 0]
+            self._corpse_tries = tries
+            if not getattr(self, "_needs_corpse_pickup", False):
+                logger.warning("DEATH (found in memory): a dead player unit "
+                               "lies in town at (%.1f, %.1f) and no death was "
+                               "seen -- collecting the corpse",
+                               corpse.x, corpse.y)
+        if tries[1] >= self.CORPSE_TRIES_PER_GAME:
             return False
+        tries[1] += 1
         logger.info("TOWN: corpse detected at (%.1f, %.1f) -- collecting body",
                     corpse.x, corpse.y)
+        p = d2r.player()
+        if p is None:
+            return False
+        dist = ((corpse.x - p.x) ** 2 + (corpse.y - p.y) ** 2) ** 0.5
+        deadline = time.monotonic() + 15.0
+        while dist > 6.0 and nav is not None and time.monotonic() < deadline:
+            if self._should_stop():
+                return False
+            try:
+                res = nav.move_toward((corpse.x, corpse.y), why="corpse")
+            except Exception as exc:
+                logger.warning("TOWN: walking to the corpse failed: %s", exc)
+                break
+            if getattr(res, "status", "moved") not in ("moved", "arrived"):
+                logger.info("TOWN: walking to the corpse: %s %s",
+                            getattr(res, "status", "?"),
+                            getattr(res, "detail", ""))
+                break
+            p = d2r.player()
+            if p is None:
+                return False
+            dist = ((corpse.x - p.x) ** 2 + (corpse.y - p.y) ** 2) ** 0.5
         for attempt in range(5):
             if self._should_stop():
                 return False
             p = d2r.player()
             if p is None:
                 return False
-            dist = ((corpse.x - p.x) ** 2 + (corpse.y - p.y) ** 2) ** 0.5
-            if dist > 6.0 and nav is not None:
-                try:
-                    nav.move_toward((corpse.x, corpse.y), why="corpse")
-                except Exception as exc:
-                    logger.warning("TOWN: walking to the corpse failed: %s",
-                                   exc)
-                time.sleep(0.35)
-                p = d2r.player()
-                if p is None:
-                    return False
             sx, sy = d2r.world_to_screen(corpse.x, corpse.y, p.x, p.y)
             # Nudge slightly across attempts in case the corpse hitbox sits
             # slightly above/below the projected world point.
@@ -4419,7 +4450,9 @@ class BotEngine:
                 self._needs_corpse_pickup = False
                 logger.info("TOWN: corpse collected successfully")
                 return True
-        logger.warning("TOWN: corpse still present after 5 pickup attempts")
+        logger.warning("TOWN: corpse still present after 5 pickup attempts "
+                       "(%d/%d this game)", tries[1],
+                       self.CORPSE_TRIES_PER_GAME)
         return False
 
     def cancel_chicken_countdown(self) -> None:
