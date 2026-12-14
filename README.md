@@ -8,9 +8,9 @@ nothing leaves the machine.
 Python 3.12 · Windows · 1920x1080 · **offline characters only**
 
 The goal is a character that plays the campaign from the Rogue Encampment
-onward without help. Today Acts 1 and 2 of Normal run live (up to Duriel);
-Acts 3-5 are written but not yet run in a game. See
-[Where it stands](#where-it-stands).
+onward without help. Acts 1-4 of Normal have been played live (an offline
+Fire Ball Sorceress, to level 27); Act 5 is written but not yet run in a
+game. See [Where it stands](#where-it-stands).
 
 ---
 
@@ -52,6 +52,10 @@ next read picks them up, and the log says `TUNING: key = value (default
 | `nav.object_entrance_reach` | how close to get to an object entrance |
 | `tactics.max_repositions`, `tactics.no_progress_casts`, `tactics.phantom_casts` | when a fight gives up on a spot |
 | `hang.stop_sec` | how long a stuck bot waits before stopping |
+| `farm.min_kills`, `farm.kill_window_sec` | fewer kills than this in that many seconds in the farm level starts a new game (10 in 180 s; 0 turns it off) |
+| `nav.walk_reclick_left` | share of a step left when the next walking click goes out (0.4) |
+| `nav.link_read_every` | seconds between reads of a level's links (3) |
+| `profile.enabled` | the PROFILE lines in the log (on) |
 
 Example: `{"survival.tp_chicken_mana": 25, "town.npc_hover_sec": 0.25}`.
 
@@ -161,6 +165,23 @@ on arrival.
 The **Save & Exit chicken** stays armed below that, for when the town portal
 can't save you.
 
+**After a death** the corpse is picked up in town first, even when the
+death itself was missed: offline, a dead player unit in town can only be
+your own corpse. The reader always takes the living character, never the
+corpse, and no objective is chosen until the character's level is in
+memory.
+
+**When something repeats.** The same error 20 times in a row pauses the
+bot. A goal that cannot be reached from where the character stands is
+reported as blocked instead of being clicked over and over.
+
+**Farming.** A farm level counts as done, and a new game starts, when every
+room has been walked, when three runs in a row give no kill and no
+experience, or when fewer than `farm.min_kills` monsters die in
+`farm.kill_window_sec` seconds spent there. Memory only holds the monsters
+near the character (about a screen away), so "no monsters left" can only be
+judged that way.
+
 **Readiness.** `bot/readiness.py` keeps a boss from being engaged with an
 empty belt, a full bag or broken gear.
 
@@ -187,8 +208,11 @@ wired for the Sorceress only.
 | Act 1 | Runs live. |
 | Act 2 | Runs live through the Arcane Sanctuary, the Summoner, the tombs, the staff and the Orifice. |
 | Duriel | Reached. Early on, the merc dies fast and a solo caster rarely survives; a readiness gate for this fight is still to come. |
-| Act travel | All four act exits checked in game; Act 1 → 2 run live. |
-| Acts 3-5 | Quest stages written, not yet run live. Chaos Sanctuary seals and Baal's waves are not done. |
+| Act travel | All four act exits checked in game; Acts 1 → 2 → 3 → 4 run live. |
+| Acts 3-4 | Played live: Lam Esen's Tome, the Golden Bird, the Gidbinn, Izual, City of the Damned and River of Flame. |
+| Hellforge | Needs a hand: the bot finds the forge but does not yet pick up the Hellforge Hammer, take Mephisto's Soulstone from the stash or strike the forge. |
+| Act 5 | Quest stages written, not yet run live. Chaos Sanctuary seals and Baal's waves are not done. |
+| Merc in Act 4 | Fixed 2026-12-14, not yet seen live: Tyrael's resurrect menu (wings drawn over its frame) was never found; it now is when memory says a menu is open, and the line clicked is the one memory names, never Travel. |
 | Mana | Runs dry every minute or two in the tombs on a 2-row belt. |
 | Classes | Ranged casters work. Melee is partial; summoner and trap builds are not done. |
 | Gambling | Not implemented. |
@@ -203,6 +227,11 @@ Live notes are kept in `docs/run_notes_*.md`, the plan in
 
 **Nothing happens in game.** The bot is not running as administrator. That
 is almost always the whole answer.
+
+**Where the time goes.** Every 30 s of exploring the log has a `TIMING`
+line (walking, path maps, map reads, threat scans ...), and every minute of
+running a `PROFILE` line: where the bot thread was, who made the memory
+reads, and which line of a move it was on.
 
 **Logs and snapshots.** Logs go to `dist\logs\` (the exe and `run_dev.bat`).
 On start, pause, a failed step and a chicken, a full snapshot goes to
@@ -240,14 +269,20 @@ bot.
 
 ## Tests
 
-The tests are plain scripts: each file runs its checks and exits non-zero
-on a failure. `pytest` does not collect them. To run them all:
+Most test files are plain scripts: each runs its checks and exits non-zero
+on a failure. The ones with no `if __name__ == "__main__":` block (18 of
+80) hold only `test_` functions and must be run with `pytest`; run as plain
+scripts they do nothing. To run them all:
 
 ```powershell
-Get-ChildItem tests\test_*.py | ForEach-Object { .venv\Scripts\python.exe $_.FullName *> $null; if ($LASTEXITCODE) { "FAIL $($_.Name)" } }
+Get-ChildItem tests\test_*.py | ForEach-Object {
+  if (Select-String -Quiet '__main__' $_.FullName) { .venv\Scripts\python.exe $_.FullName *> $null }
+  else { .venv\Scripts\python.exe -m pytest -q $_.FullName *> $null }
+  if ($LASTEXITCODE) { "FAIL $($_.Name)" } }
 ```
 
-No output means everything passed.
+No output means everything passed. `test_twizted_features.py` needs tkinter
+(the GUI).
 
 ---
 
