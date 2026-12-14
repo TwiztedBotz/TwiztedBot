@@ -213,6 +213,7 @@ class MapReader:
         self._coll_cache: Dict[Tuple[int, int, int], np.ndarray] = {}
         self._rooms_cache: Dict[int, List[RoomRect]] = {}
         self._levelno_cache: Dict[int, int] = {}
+        self._last_act: Optional[int] = None
         self._preset_cache: Dict[int, Tuple[float, List[Preset]]] = {}
         self.last_error = ""
 
@@ -261,9 +262,30 @@ class MapReader:
         return self._room2_level(room2)
 
     def area(self) -> Optional[int]:
-        """Levels.txt id of the level the player is standing in."""
+        """Levels.txt id of the level the player is standing in.
+
+        Always read fresh, never from the cache. The game frees an act's
+        Level structs when the player moves to another act in the same game
+        and reuses their addresses, so a number cached by address can name
+        the wrong level: on 2026-11-26 Sparky's Act 4/5 town and fields were
+        logged as Kurast Docks and Frozen River. When the fresh number
+        disagrees with the cache, or the act changes, every cached map read
+        is dropped."""
         try:
-            return self.level_no(self.level_addr() or 0)
+            addr = self.level_addr() or 0
+            if not addr:
+                return None
+            no = self.src.u32(addr + LV_NO)
+            if no is None or not 0 < no < 200:
+                return None
+            act = act_of(no)
+            cached = self._levelno_cache.get(addr)
+            if (cached is not None and cached != no) or (
+                    self._last_act is not None and act != self._last_act):
+                self.reset()
+            self._last_act = act
+            self._levelno_cache[addr] = no
+            return no
         except Exception as exc:                 # never fatal
             self.last_error = str(exc)
             return None

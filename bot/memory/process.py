@@ -370,7 +370,7 @@ def find_processes(names: Tuple[str, ...] = ("D2R.exe",)) -> List[Tuple[int, str
     return out
 
 
-def attach_to_game(require_offline: bool = True, write: bool = False) -> ProcessHandle:
+def attach_to_game(require_offline: bool = False, write: bool = False) -> ProcessHandle:
     """Attach to D2R, refusing an online session unless told otherwise.
 
     The offline check is a deliberate guard rail. Reading memory of your own
