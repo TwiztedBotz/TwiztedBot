@@ -346,10 +346,15 @@ def golden_bird_stage(f: QuestFacts) -> Optional[Stage]:
     if "reward" in f.steps:
         return None
     if ITEM_GOLDEN_BIRD in f.codes:
+        # user, 2026-12-13 21:57, with the bird from Meshif: "Now it needs
+        # to talk to cain" -- Cain first, then Alkor makes the potion
+        if "cain" not in f.steps:
+            return Stage("cain", TOWN_ACT3, "talk", npc="cain",
+                         note="show the Golden Bird to Cain")
         return Stage("alkor", TOWN_ACT3, "talk", npc="alkor",
                      note="give the Golden Bird to Alkor")
-    if "alkor" in f.steps:
-        # the bird is with Alkor and no potion came yet: ask again
+    if "alkor" in f.steps or "cain" in f.steps:
+        # the bird was given away and no potion came yet: Alkor
         return Stage("potion", TOWN_ACT3, "talk", npc="alkor",
                      note="collect the Potion of Life from Alkor")
     if ITEM_JADE_FIGURINE in f.codes:

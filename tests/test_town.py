@@ -483,6 +483,71 @@ def test_walk_to_never_explores_out_of_town():
           and goals[0] == (5420.0, 4020.0), goals[:1])
 
 
+def test_an_npc_out_of_sight_is_walked_to_where_the_town_places_him():
+    """2026-12-13 Kurast Docks: Meshif stands at the far end of the docks
+    and is never loaded from the middle of town ("could not talk"). His
+    placement in the town's layout (a monster preset) is walked to first,
+    through the room chain when it is far."""
+    import types
+    g = SimGame()
+    t = make_town(g)
+    player = types.SimpleNamespace(x=5100.0, y=5080.0)
+    meshif = types.SimpleNamespace(x=5300.0, y=5020.0, cls=264)
+    far_goals, near_goals, asked = [], [], []
+    maps = types.SimpleNamespace(level_addr=lambda: 75,
+                                 level_rect=lambda a: (5000, 4900, 360, 260))
+
+    def step(goal, frac):
+        player.x += (goal[0] - player.x) * frac
+        player.y += (goal[1] - player.y) * frac
+        return types.SimpleNamespace(moved=True)
+
+    def preset_goal(classes, ptype=2, why=""):
+        asked.append((set(classes), ptype))
+        return types.SimpleNamespace(x=5300.0, y=5020.0) if 264 in classes \
+            else None
+    t.nav = types.SimpleNamespace(
+        maps=maps, in_town=lambda: True, area=lambda: 75,
+        preset_goal=preset_goal,
+        move_far=lambda goal, why="": far_goals.append(goal) or step(goal, .5),
+        move_toward=lambda goal, why="": near_goals.append(goal)
+        or step(goal, .5))
+
+    def nearest(utype, cls_set):
+        loaded = abs(player.x - meshif.x) < 40
+        return (meshif if loaded and 264 in cls_set else None), player
+    t._nearest = nearest
+    t.walk_to(1, {210, 264}, near=5.0, timeout=3)
+    check("asked the layout for Meshif (monster preset)",
+          asked and asked[0] == ({210, 264}, 1), asked)
+    check("walked there through the room chain first (far)",
+          far_goals and far_goals[0] == (5300.0, 5020.0), far_goals[:1])
+    check("reached him", abs(player.x - meshif.x) < 6, (player.x, player.y))
+
+
+def test_an_npc_who_cannot_be_reached_is_clicked_from_near_by():
+    """2026-12-13 Kurast Docks: Meshif on his boat, the pier ends 9 away;
+    30 s of walking in place, then "could not talk"."""
+    import types
+    g = SimGame()
+    t = make_town(g)
+    player = types.SimpleNamespace(x=5291.0, y=5020.0)
+    meshif = types.SimpleNamespace(x=5300.0, y=5020.0, cls=264)
+    maps = types.SimpleNamespace(level_addr=lambda: 75,
+                                 level_rect=lambda a: (5000, 4900, 360, 260))
+    t.nav = types.SimpleNamespace(
+        maps=maps, in_town=lambda: True, area=lambda: 75,
+        preset_goal=lambda *a, **k: None,
+        move_toward=lambda goal, why="": types.SimpleNamespace(moved=False))
+    t._nearest = lambda utype, cls_set: (meshif, player)
+    t._click_world = lambda *a, **k: None
+    import time as _t
+    t0 = _t.monotonic()
+    ok = t.walk_to(1, {210, 264}, near=5.0, timeout=10)
+    check("near enough to click: done, not 30 s in place",
+          ok and _t.monotonic() - t0 < 5, _t.monotonic() - t0)
+
+
 def _akara_with_scrolls(g):
     for code, x, y in (("hp1", 9, 5), ("mp1", 9, 6), ("tsc", 9, 3),
                        ("isc", 9, 4)):

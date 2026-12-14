@@ -533,6 +533,9 @@ class MemTown:
         except Exception:
             return None
 
+    CLICK_FROM = 15.0          # world units: an NPC this near can be
+                               # clicked; the game walks the rest
+
     def walk_to(self, utype: int, cls_set, near: float = 5.0,
                 timeout: float = 30.0) -> bool:
         """Walk to the nearest unit of the given classes. If it is not
@@ -572,10 +575,25 @@ class MemTown:
                     if off is not None:
                         predicted = (tc[0] + off[0], tc[1] + off[1])
                         break
+        if predicted is None and utype == UNIT_MONSTER:
+            # where the town's layout places the NPC (Room2 monster
+            # presets). 2026-12-13 Kurast Docks: Meshif stands at the far
+            # end of the docks, never loaded from the middle of town --
+            # "could not talk" three times, then again after a restart.
+            goal_fn = getattr(self.nav, "preset_goal", None)
+            if callable(goal_fn):
+                try:
+                    pr = goal_fn(set(cls_set), ptype=1,
+                                 why=f"NPC {sorted(cls_set)}")
+                except Exception:
+                    pr = None
+                if pr is not None:
+                    predicted = (pr.x, pr.y)
         pred_stuck = 0
         pred_best = float("inf")
         wp_stuck = 0
         wp_best = float("inf")
+        unit_best, unit_stuck = float("inf"), 0
         while time.monotonic() < end and not self.interrupted():
             if started_in_town and self._in_town() is False:
                 logger.warning("TOWN: left town while walking -- stopping")
@@ -590,7 +608,14 @@ class MemTown:
                         predicted = None
                     else:
                         goal = predicted
-                        res = self.nav.move_toward(goal, why="town npc/wp")
+                        far = getattr(self.nav, "move_far", None)
+                        if callable(far) and d_pred > 60.0:
+                            # across the town: through the room chain (the
+                            # Docks' piers go round the water)
+                            res = far(goal, why="town npc/wp")
+                        else:
+                            res = self.nav.move_toward(goal,
+                                                       why="town npc/wp")
                         p2 = (self.r.player() if self.r is not None
                               else self._nearest(utype, cls_set)[1])
                         d_after = (math.hypot(goal[0] - p2.x, goal[1] - p2.y)
@@ -638,7 +663,20 @@ class MemTown:
                 if tc is not None:
                     self.learner.record_npc_offset(
                         cur_area or 1, u.cls, u.x - tc[0], u.y - tc[1])
-            if math.hypot(u.x - p.x, u.y - p.y) <= near:
+            d_unit = math.hypot(u.x - p.x, u.y - p.y)
+            if d_unit <= near:
+                return True
+            # no closer for a few steps but near enough to click: the game
+            # walks the rest. 2026-12-13 Kurast Docks: Meshif on his boat
+            # cannot be reached within 5 from the pier -- 30 s of walking
+            # in place in front of him, then "could not talk".
+            if d_unit < unit_best - 1.0:
+                unit_best, unit_stuck = d_unit, 0
+            else:
+                unit_stuck += 1
+            if unit_stuck >= 3 and d_unit <= self.CLICK_FROM:
+                logger.info("TOWN: %s is %.0f away and no closer -- clicking "
+                            "from here", sorted(cls_set), d_unit)
                 return True
             if self.nav is not None:
                 res = self.nav.move_toward((u.x, u.y), why="town")
