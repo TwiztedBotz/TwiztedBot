@@ -26,6 +26,7 @@ click.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import random
 import time
@@ -2379,10 +2380,14 @@ class MemNavigator:
         chain = self._room_chain_len(target.center)
         d0 = (self.far_dist(target.center) if chain > 2 else None) \
             or math.hypot(target.center[0] - p.x, target.center[1] - p.y)
-        if chain > 2:
-            res = self.move_far(target.center, why=why)
-        else:
-            res = self._toward(m, p, walk, dist, target.center, why=why)
+        with self._frontier_walk():
+            if chain > 2:
+                res = self.move_far(target.center, why=why)
+            else:
+                res = self._toward(m, p, walk, dist, target.center, why=why)
+        round_ = self._frontier_used and getattr(res, "moved", False)
+        tries = self.__dict__.setdefault("_room_tries", {})
+        tries[target.addr] = tries.get(target.addr, 0) + 1
         p2 = self.r.player()
         d1 = ((self.far_dist(target.center) if chain > 2 else None)
               or (math.hypot(target.center[0] - p2.x,
@@ -2393,15 +2398,17 @@ class MemNavigator:
         best_d, stalls = self._border_prog.get(target.addr, (d0, 0))
         if d1 < best_d - 3.0:
             self._border_prog[target.addr] = (d1, 0)
-        else:
+        elif not round_:                 # going round is not a stall
             stalls += 1
             self._border_prog[target.addr] = (best_d, stalls)
         if not res.moved or self.stuck >= 2:
             self.room_fail[target.addr] += 1
-        if stalls >= 4:
+        if stalls >= 4 or tries[target.addr] >= self.FAR_TRIES:
             self.room_fail[target.addr] = ROOM_FAIL_LIMIT
             logger.info("nav: giving up on the room at %.0f,%.0f (%s) -- "
-                        "no closer in 4 tries", *target.center, why)
+                        "%s", *target.center, why,
+                        "no closer in 4 tries" if stalls >= 4
+                        else f"{self.FAR_TRIES} moves going round")
         return res
 
     # ---- level borders from memory ------------------------------------
@@ -2483,20 +2490,30 @@ class MemNavigator:
             fails[k] = fails.get(k, 0) + 1
         else:
             d0 = self.far_dist((x, y)) or d
-            res = self.move_far((x, y), why=f"to {why}")
+            with self._frontier_walk():
+                res = self.move_far((x, y), why=f"to {why}")
+            round_ = self._frontier_used and getattr(res, "moved", False)
             d1 = self.far_dist((x, y)) or d
             prog = self.__dict__.setdefault("_exit_prog", {})
             best, stalls = prog.get(k, (d0, 0))
+            tries = self.__dict__.setdefault("_exit_tries", {})
+            tries[k] = tries.get(k, 0) + 1
             if d1 < best - 3.0:
                 prog[k] = (d1, 0)
+            elif round_:
+                prog[k] = (best, stalls)     # going round: not a stall
             else:
                 prog[k] = (best, stalls + 1)
                 if stalls + 1 >= 4:
                     fails[k] = self.EXIT_FAIL
+            if tries[k] >= self.FAR_TRIES:
+                fails[k] = self.EXIT_FAIL
         if fails.get(k, 0) >= self.EXIT_FAIL:
             logger.info("nav: giving up on %s -- not crossed (%s)", why,
-                        "no closer in 4 tries" if d > self.EXIT_REACH
-                        else "stood at it, no way across")
+                        "stood at it, no way across" if d <= self.EXIT_REACH
+                        else f"{self.FAR_TRIES} moves going round"
+                        if self.__dict__.get("_exit_tries", {}).get(k, 0)
+                        >= self.FAR_TRIES else "no closer in 4 tries")
         return res
 
     def _likely_edge_first(self, lvl, left, here, level_no) -> list:
@@ -2771,6 +2788,10 @@ class MemNavigator:
         reach = dist >= 0
         if reach.sum() < 2:
             return NavResult("blocked", detail="no reachable cells")
+        if getattr(self, "_prefer_frontier", False):
+            res = self._toward_frontier(m, p, walk, dist, goal, why)
+            if res is not None:
+                return res
         ys, xs = np.nonzero(reach)
         wx = xs + m.x0 + 0.5
         wy = ys + m.y0 + 0.5
@@ -2780,6 +2801,71 @@ class MemNavigator:
                  + PATH_WEIGHT * dist[ys, xs] + pen)
         i = int(np.argmin(score))
         target = (int(xs[i]), int(ys[i]))
+        return self._follow(m, p, walk, dist, target, why)
+
+    FRONTIER_NEAR = 3            # cells from ground not loaded yet
+    FAR_TRIES = 40               # moves at one border goal, going round
+
+    @contextlib.contextmanager
+    def _frontier_walk(self):
+        """Within: a goal cut off on the loaded ground is walked toward by
+        where that ground runs on into rooms not loaded yet."""
+        self._prefer_frontier, self._frontier_used = True, False
+        try:
+            yield
+        finally:
+            self._prefer_frontier = False
+
+    def _toward_frontier(self, m, p, walk, dist, goal, why: str
+                         ) -> Optional[NavResult]:
+        """The goal cannot be reached on the ground loaded so far: head for
+        where that ground runs on into rooms not loaded yet (or past the
+        local map), scored by the walk there plus the straight line on.
+        23:12-23:15 live: the reachable spot nearest the Great Marsh border
+        was a dead-end corner of Spider Forest; the bot stood in it until it
+        gave up, every border point and room in turn."""
+        lv = getattr(m, "level", None)
+        if lv is None:
+            return None
+        reach = dist >= 0
+        unk = lv < 0
+        # within FRONTIER_NEAR steps of unloaded ground over ground one can
+        # stand on -- not through a wall to it
+        open_ = m.walk
+        near = unk.copy()
+        for _ in range(self.FRONTIER_NEAR):
+            g = near.copy()
+            g[1:, :] |= near[:-1, :]
+            g[:-1, :] |= near[1:, :]
+            g[:, 1:] |= near[:, :-1]
+            g[:, :-1] |= near[:, 1:]
+            near = near | (g & open_)
+        b = self.FRONTIER_NEAR
+        near[:b, :] = True
+        near[-b:, :] = True
+        near[:, :b] = True
+        near[:, -b:] = True
+        front = reach & near & ~unk
+        if not front.any():
+            return None
+        ys, xs = np.nonzero(front)
+        wx = xs + m.x0 + 0.5
+        wy = ys + m.y0 + 0.5
+        level = self._area if self._area is not None else -1
+        pen = self._heat_grid(m, level)[ys, xs]
+        score = np.hypot(wx - goal[0], wy - goal[1]) + dist[ys, xs] + pen
+        i = int(np.argmin(score))
+        target = (int(xs[i]), int(ys[i]))
+        self._frontier_used = True
+        key = (getattr(self, "_game", None), self._area,
+               int(goal[0]) // 10, int(goal[1]) // 10)
+        said = self.__dict__.setdefault("_frontier_said", set())
+        if key not in said:
+            said.add(key)
+            logger.info("nav: %s -- not reachable on the ground loaded so "
+                        "far; heading for where it runs on, at %.0f,%.0f "
+                        "(%d steps)", why or "goal", float(wx[i]),
+                        float(wy[i]), int(dist[ys[i], xs[i]]))
         return self._follow(m, p, walk, dist, target, why)
 
     def _follow(self, m: LocalMap, p, walk, dist, goal: Cell, why: str
