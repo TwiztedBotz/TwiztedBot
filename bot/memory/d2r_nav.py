@@ -477,7 +477,15 @@ def links_of(a: int) -> List[Tuple[int, str, str]]:
         # past an entrance is set up only when the character comes near
         # (2026-11-26 16:47: Harem Level 1 read only its town link, the
         # suggested Harem Level 2 was dropped and the bot wandered)
-        out = [(b, k, "memory") for b, k in mem.items()]
+        # "walk" means rooms of the two levels touch: the same seen from
+        # either side, so a "walk" read from the other level wins. Saved
+        # 2026-12-14: River of Flame -> Chaos Sanctuary "warp", Chaos
+        # Sanctuary -> River of Flame "walk"; the character walked across
+        # at 09:40 MT, and the bot looked for an entrance tile that does
+        # not exist (10:32, stuck).
+        out = [(b, "walk" if k == "warp" and
+                _mem_links.get(b, {}).get(a) == "walk" else k, "memory")
+               for b, k in mem.items()]
         for b, k in _suggested_links(a):
             if b not in mem:
                 out.append((b, k, "suggested"))
@@ -2401,13 +2409,26 @@ class MemNavigator:
             return res
         # where the entrance is is not known: sweep this level until a tile
         # shows up (rooms load as we pass)
-        todo = self._sweep_todo(here, p)
+        # rooms it could not get to are given up on, as in explore_step: the
+        # nearest unreachable room was picked on every call (10:32, River
+        # of Flame: "the closest reachable point to the goal is here")
+        todo = [r for r in self._sweep_todo(here, p)
+                if self.room_fail[r.addr] < ROOM_FAIL_LIMIT]
         if todo:
             r = min(todo, key=lambda r: math.hypot(r.center[0] - p.x,
                                                    r.center[1] - p.y))
-            return self.move_toward(r.center, why=f"looking for the "
-                                    f"{level_name(target)} entrance")
+            res = self.move_toward(r.center, why=f"looking for the "
+                                   f"{level_name(target)} entrance")
+            if not res.moved:
+                self.room_fail[r.addr] += 1
+            return res
         self.visited[here] = set()
+        try:
+            lvl = self.maps.level_addr()
+            for r in (self.maps.level_rooms(lvl) if lvl else []):
+                self.room_fail[r.addr] = 0
+        except Exception:
+            pass
         return NavResult("blocked", detail=f"{level_name(target)} entrance "
                          "not found")
 
