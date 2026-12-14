@@ -2216,11 +2216,23 @@ class MemNavigator:
             return None
         target = min(todo, key=lambda r: math.hypot(
             r.center[0] - p.x, r.center[1] - p.y))
-        d0 = math.hypot(target.center[0] - p.x, target.center[1] - p.y)
-        res = self._toward(m, p, walk, dist, target.center, why=why)
+        # 2026-12-13 21:10 Kurast Docks: both rooms bordering Spider Forest
+        # were given up "no closer in 4 tries" -- the way there goes round
+        # the water first, and straight-line distance grows on the way.
+        # Through the chain of rooms when one joins us to the target, and
+        # progress counted along it (as move_far does for placements).
+        chain = self._room_chain_len(target.center)
+        d0 = (self.far_dist(target.center) if chain > 2 else None) \
+            or math.hypot(target.center[0] - p.x, target.center[1] - p.y)
+        if chain > 2:
+            res = self.move_far(target.center, why=why)
+        else:
+            res = self._toward(m, p, walk, dist, target.center, why=why)
         p2 = self.r.player()
-        d1 = (math.hypot(target.center[0] - p2.x, target.center[1] - p2.y)
-              if p2 is not None else d0)
+        d1 = ((self.far_dist(target.center) if chain > 2 else None)
+              or (math.hypot(target.center[0] - p2.x,
+                             target.center[1] - p2.y)
+                  if p2 is not None else d0))
         if not hasattr(self, "_border_prog"):
             self._border_prog = {}
         best_d, stalls = self._border_prog.get(target.addr, (d0, 0))
@@ -2236,6 +2248,20 @@ class MemNavigator:
             logger.info("nav: giving up on the room at %.0f,%.0f (%s) -- "
                         "no closer in 4 tries", *target.center, why)
         return res
+
+    def _room_chain_len(self, goal: Tuple[float, float]) -> int:
+        """Rooms in the chain from ours to the one at `goal` (0 when the
+        layout gives none)."""
+        p = self.r.player()
+        maps = getattr(self, "maps", None)
+        path_fn = getattr(maps, "room_path", None)
+        if p is None or not callable(path_fn):
+            return 0
+        try:
+            lvl = maps.level_addr()
+            return len(path_fn(lvl, (p.x, p.y), goal)) if lvl else 0
+        except Exception:
+            return 0
 
     def goto_level(self, level_no: int) -> NavResult:
         if self.area() == level_no:
