@@ -37,6 +37,7 @@ from typing import Callable, Dict, FrozenSet, List, Optional, Set, Tuple
 import numpy as np
 
 from ..config import BotConfig
+from .. import looptime as _looptime
 from ..logkit import get_logger
 from .d2r import D2RReader, LEVEL, MANA, MAXMANA, UNIT_MONSTER, UNIT_OBJECT
 from .. import tuning
@@ -713,7 +714,16 @@ _N8 = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
 def distance_field(walk: np.ndarray, start: Cell, limit: int = 4000
                    ) -> np.ndarray:
     """Steps from start (8-connected) to every reachable cell, -1 elsewhere.
-    start is (cx, cy)."""
+    start is (cx, cy). Timed (bot/looptime.py, "path")."""
+    t0 = time.perf_counter()
+    try:
+        return _distance_field(walk, start, limit)
+    finally:
+        _looptime.add("path", time.perf_counter() - t0)
+
+
+def _distance_field(walk: np.ndarray, start: Cell, limit: int = 4000
+                    ) -> np.ndarray:
     h, w = walk.shape
     dist = np.full((h, w), -1, dtype=np.int32)
     sx, sy = start
@@ -3139,6 +3149,7 @@ class MemNavigator:
         """Walking pace, logged every PACE_EVERY s of walking: world units
         per second and per click -- to compare movement changes by
         numbers."""
+        _looptime.add("walk", secs)
         acc = self.__dict__.setdefault("_pace", [0.0, 0.0, 0])
         acc[0] += moved
         acc[1] += secs

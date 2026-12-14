@@ -588,6 +588,17 @@ class MapReader:
         return rect, grid
 
     def local_map(self) -> Optional[LocalMap]:
+        """Collision around the player, read from memory. Timed
+        (bot/looptime.py, "map")."""
+        import time as _time
+        from .. import looptime
+        t0 = _time.perf_counter()
+        try:
+            return self._local_map()
+        finally:
+            looptime.add("map", _time.perf_counter() - t0)
+
+    def _local_map(self) -> Optional[LocalMap]:
         room1 = self.player_room1()
         if not room1:
             self.last_error = "no player room"

@@ -777,7 +777,13 @@ class QuestRunner:
         deadline = self._clock() + budget
         moves = blocked = 0
         gated_area = None
+        from .looptime import Lap
+        lap = getattr(self, "_explore_lap", None)
+        if lap is None:
+            lap = self._explore_lap = Lap("explore")
+        lap.resume()                 # fights and town trips are not counted
         while self._clock() < deadline:
+            lap.report()
             if self._interrupted():
                 return StepResult(step, Outcome.ABORTED, "interrupted")
             area = getattr(nav, "area", lambda: None)()
@@ -801,10 +807,13 @@ class QuestRunner:
                                           "quest boss is dead")
                 except Exception as exc:
                     logger.debug("boss check failed: %s", exc)
+            lap.mark("checks")
             objs = getattr(self, "mem_objects", None)
             if objs is not None and hasattr(objs, "activate_waypoint"):
                 try:
-                    if objs.activate_waypoint():
+                    acted = objs.activate_waypoint()
+                    lap.mark("waypoint")
+                    if acted:
                         moves += 1
                         blocked = 0
                         continue
@@ -820,8 +829,10 @@ class QuestRunner:
             except Exception:
                 need_wp = False
             skip_clear = self._skip_clearing_here(area)
+            lap.mark("checks")
             threats = self.combat.scan_threats()
             self.check_readiness(threats_present=bool(threats))
+            lap.mark("threat scan")
             if threats and self._smart_fights():
                 # fight or skip by reason (bot/engage.py): the groups not
                 # worth it are left alone for a few seconds, so the fight
@@ -913,20 +924,27 @@ class QuestRunner:
                                       f"monsters in range after {moves} moves")
             # a scripted quest (bot/quests.py): its object, portal or
             # town errand when the stage's area is reached
+            lap.mark("fights")
             quest_hook = getattr(self, "quest_hook", None)
             if callable(quest_hook) and not need_wp:
                 try:
-                    if quest_hook():
+                    acted = quest_hook()
+                    lap.mark("quest")
+                    if acted:
                         moves += 1
                         continue
                 except Exception as exc:
                     logger.warning("quest step failed: %s", exc)
+            lap.mark("quest")
             if not skip_clear and not obj_mode and not need_wp \
                     and moves % 3 == 0:
                 self._open_objects(radius=20.0, budget=12.0)
+            lap.mark("objects")
             res = nav.explore_step()
+            lap.mark("move")
             if res.moved:
                 moves += 1
+                lap.moved()
                 blocked = 0
             elif res.status == "cleared":
                 # every room of the level seen: the FSM may start a new
