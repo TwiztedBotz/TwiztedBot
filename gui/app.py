@@ -41,6 +41,11 @@ PRIORITY_CHOICES = [
     ("leveling", "Leveling - experience first, act bosses only"),
     ("farming", "Farming - stay in one area"),
 ]
+# bot/engage.py: fight or skip each group of monsters by reason
+FIGHT_CHOICES = [
+    ("classic", "Classic - quests skip fights, farming fights all"),
+    ("smart", "Smart - fight or skip by reason (new, watch it)"),
+]
 def _quest_title(key) -> str:
     try:
         from bot.planner import quest_title
@@ -836,6 +841,15 @@ class BotGUI(tk.Tk):
             values=[label for _, label in self._farm_choices])
         self.farm_combo.grid(row=1, column=3, sticky="w", pady=4)
 
+        ttk.Label(grid, text="Fights", width=12).grid(
+            row=3, column=0, sticky="w", pady=4)
+        self.fight_var = tk.StringVar()
+        self.fight_combo = ttk.Combobox(
+            grid, textvariable=self.fight_var, state="readonly", width=60,
+            values=[label for _, label in FIGHT_CHOICES])
+        self.fight_combo.grid(row=3, column=1, columnspan=2, sticky="w",
+                              pady=4)
+
         # quest pick (questing) and done/not done marks: the game's own
         # quest log is not read from memory yet (user, 18:47)
         ttk.Label(grid, text="Quest", width=16).grid(
@@ -972,6 +986,8 @@ class BotGUI(tk.Tk):
                                                  "auto"), PRIORITY_CHOICES))
         self.farm_var.set(self._label_of(getattr(self.cfg, "farm_area", 0),
                                          self._farm_choices))
+        self.fight_var.set(self._label_of(getattr(self.cfg, "fight_policy",
+                                                  "classic"), FIGHT_CHOICES))
         self._fill_quests()
         self._farm_state()
 
@@ -994,6 +1010,8 @@ class BotGUI(tk.Tk):
         self.cfg.build_override = build_key or "auto"
         self.cfg.priority = prio
         self.cfg.farm_area = int(farm) if prio == "farming" else 0
+        self.cfg.fight_policy = self._key_of(
+            self.fight_var.get(), FIGHT_CHOICES) or "classic"
         quest = self._key_of(self.quest_var.get(),
                              self._quest_choices()) or "auto"
         note = ""
@@ -1011,9 +1029,10 @@ class BotGUI(tk.Tk):
         except Exception as exc:
             logger.error("Could not set the quest: %s", exc)
         self.cfg.quest_choice = quest
-        logger.info("Strategy: class %s, build %s, priority %s%s",
+        logger.info("Strategy: class %s, build %s, priority %s, fights "
+                    "%s%s",
                     self.cfg.class_override, self.cfg.build_override,
-                    self.cfg.priority,
+                    self.cfg.priority, self.cfg.fight_policy,
                     f", farm area {_area_name(self.cfg.farm_area)}"
                     if self.cfg.farm_area else "")
         try:

@@ -607,12 +607,35 @@ def _blocked_by(q: "Quest", cp: "CharProgress") -> List[str]:
     return blocked
 
 
+def _area_need(q: "Quest", difficulty: int,
+               area_gap: Optional[int]) -> Optional[int]:
+    """The character level the quest's area asks for (its monster level
+    minus area_gap), or None."""
+    if area_gap is None:
+        return None
+    from .area_levels import area_level
+    alvl = area_level(q.area, difficulty)
+    return (alvl - area_gap) if alvl else None
+
+
+def _too_hard(q: "Quest", level: int, difficulty: int,
+              area_gap: Optional[int]) -> Optional[str]:
+    """Why the quest's area is too hard for `level` now, or None."""
+    need = _area_need(q, difficulty, area_gap)
+    if need is None or level >= need:
+        return None
+    from .area_levels import area_level
+    return (f"its area's monsters are level "
+            f"{area_level(q.area, difficulty)}, level {need} first")
+
+
 def next_objective(level: int, prog: Progression, cp: CharProgress,
                    ready: bool = True, ready_why: str = "",
                    can_do: Optional[set] = None, priority: str = "auto",
                    farm_area: Optional[int] = None,
                    quest_choice: Optional[str] = None,
-                   learner=None) -> Objective:
+                   learner=None, area_gap: Optional[int] = None
+                   ) -> Objective:
     """can_do: quest keys the bot is able to carry out now (navigation and
     scripts exist). Others are reported as due but skipped.
 
@@ -627,7 +650,12 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
 
     quest_choice (questing only): the quest picked on the Setup tab comes
     first, whatever its level and place in the order, until it is done;
-    then the game's order again. "auto"/None = the order."""
+    then the game's order again. "auto"/None = the order.
+
+    area_gap (Fights: Smart): a quest whose area's monsters are more than
+    this many levels above the character waits -- level first -- whatever
+    its threshold says (user, 2026-12-13: "how difficult the enemies will
+    be in the next area we want to reach"). None: thresholds only."""
     diff = DIFFICULTIES[cp.difficulty]
     if not ready:
         return Objective("town", 1, ready_why or "not ready")
@@ -665,6 +693,8 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
             elif _blocked_by(q, cp):
                 why = "needs " + ", ".join(
                     quest_title(r) for r in _blocked_by(q, cp))
+            elif _too_hard(q, level, cp.difficulty, area_gap):
+                why = _too_hard(q, level, cp.difficulty, area_gap)
             if why is None:
                 return Objective("boss" if q.boss else "quest", q.area,
                                  f"your pick on the Setup tab: {q.reward}",
@@ -688,7 +718,8 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
             skipped.append(f"{q.key} (needs {', '.join(blocked)})")
             continue
         need = q.level.get(diff, 999)
-        if level + early < need:
+        if level + early < need or _too_hard(q, level, cp.difficulty,
+                                             area_gap):
             waiting = q                   # level up first, do not jump ahead
             break
         if q.boss:
@@ -706,8 +737,11 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
     area = pick_farm_area(prog.farm, cp.difficulty, level, learner=learner)
     note = ""
     if waiting is not None:
-        note += (f" (next quest: {waiting.key} at level "
-                 f"{waiting.level.get(diff, 999) - early})")
+        hard = _too_hard(waiting, level, cp.difficulty, area_gap)
+        need_lv = max(waiting.level.get(diff, 999) - early,
+                      _area_need(waiting, cp.difficulty, area_gap) or 0)
+        note += (f" (next quest: {waiting.key} at level {need_lv}"
+                 + (f" -- {hard}" if hard else "") + ")")
     if skipped:
         note += f" (skipped for now: {', '.join(skipped)})"
     if unclaimed:

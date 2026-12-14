@@ -16,6 +16,7 @@ ones you should watch the first time through.
 
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 from enum import Enum, auto
@@ -821,6 +822,16 @@ class QuestRunner:
             skip_clear = self._skip_clearing_here(area)
             threats = self.combat.scan_threats()
             self.check_readiness(threats_present=bool(threats))
+            if threats and self._smart_fights():
+                # fight or skip by reason (bot/engage.py): the groups not
+                # worth it are left alone for a few seconds, so the fight
+                # only goes after the ones chosen
+                if self._choose_fights():
+                    self._quest_near()
+                    return StepResult(step, Outcome.OK,
+                                      f"monsters to fight after {moves} "
+                                      "moves")
+                threats = []
             if threats:
                 close_r = float(self.cfg.combat.danger_kite_radius_px)
                 if skip_clear:
@@ -1035,8 +1046,86 @@ class QuestRunner:
             except Exception as exc:
                 logger.debug("quest-near check failed: %s", exc)
 
+    # ---- fight or skip (bot/engage.py) ---------------------------------
+    SKIP_SEC = 6.0             # a skipped group is looked at again after
+
+    def _smart_fights(self) -> bool:
+        return str(getattr(self.cfg, "fight_policy", "classic")) == "smart" \
+            and callable(getattr(self, "engage_situation", None))
+
+    def _choose_fights(self) -> bool:
+        """Decide for each group of monsters in range: fight or skip. The
+        skipped ones are left alone (tactics) for SKIP_SEC. True when one
+        or more groups are to be fought. Each decision is logged once."""
+        from .engage import FIGHT, Closing, decide, group_units
+        try:
+            s = self.engage_situation()
+        except Exception as exc:
+            logger.debug("fight policy: no situation (%s) -- fighting", exc)
+            return True
+        if s is None:
+            return True
+        targets = list(getattr(self.combat, "_targets", []) or [])
+        tactics = getattr(self.combat, "tactics", None)
+        nav = getattr(self, "mem_nav", None)
+        p = None
+        try:
+            p = nav.r.player() if nav is not None else None
+        except Exception:
+            p = None
+        if p is None or not targets:
+            return bool(targets)
+        closing = self.__dict__.setdefault("_closing", Closing())
+        dists = {t.unit_id: math.hypot(t.world[0] - p.x, t.world[1] - p.y)
+                 for t in targets if getattr(t, "world", None)}
+        moving = closing.update(self._clock(), dists)
+
+        def elite(uid) -> bool:
+            if tactics is None:
+                return False
+            try:
+                from .memory.d2r_tactics import (F_CHAMPION, F_SUPERUNIQUE,
+                                                 F_UNIQUE)
+                return bool(tactics.flags(uid) & (F_CHAMPION | F_UNIQUE
+                                                  | F_SUPERUNIQUE))
+            except Exception:
+                return False
+
+        def immune(uid) -> bool:
+            try:
+                return tactics is not None and \
+                    tactics.resist_penalty(uid) >= 3.0
+            except Exception:
+                return False
+        path = list(getattr(nav, "last_path", None) or [])[:40]
+        goal = getattr(nav, "last_goal", None)
+        groups = group_units(targets, (p.x, p.y), path=path, goal=goal,
+                             elite_of=elite, immune_of=immune,
+                             closing=moving)
+        fight = False
+        said = self.__dict__.setdefault("_fight_said", {})
+        now = self._clock()
+        for g in groups:
+            action, why = decide(g, s)
+            key = (frozenset(g.ids), action)
+            if now - said.get(key, -99.0) > 10.0:
+                said[key] = now
+                logger.info("%s: %d monster%s %.0f away -- %s",
+                            action.upper(), g.size,
+                            "" if g.size == 1 else "s", g.dist, why)
+            if action == FIGHT:
+                fight = True
+            elif tactics is not None:
+                ign = getattr(tactics, "_ignored", None)
+                if isinstance(ign, dict):
+                    for uid in g.ids:
+                        ign[uid] = tactics.clock() + self.SKIP_SEC
+        if len(said) > 400:
+            said.clear()
+        return fight
+
     def _do_clear(self, step: Step) -> StepResult:
-        if self._skip_clearing_here():
+        if self._skip_clearing_here() and not self._smart_fights():
             return StepResult(step, Outcome.OK,
                               "skipping clear (moving to objective)")
         self.combat.begin_engagement()

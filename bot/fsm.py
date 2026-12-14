@@ -161,6 +161,8 @@ class BotEngine:
             self.cfg, self.input, self.capture, self.nav, self.combat,
             self.pickit, self.progression, self.templates,
             should_stop=self._should_stop, on_town_trip=self._town_trip)
+        # fight or skip by reason (bot/engage.py, Setup tab "Fights")
+        self.runner.engage_situation = self._engage_situation
 
         if self.d2r is not None:
             self._wire_memory()
@@ -1928,7 +1930,11 @@ class BotEngine:
                                                    0) or None,
                                  quest_choice=getattr(self.cfg,
                                                       "quest_choice", "auto"),
-                                 learner=getattr(self, "learner", None))
+                                 learner=getattr(self, "learner", None),
+                                 area_gap=(4 if getattr(self.cfg,
+                                                        "fight_policy",
+                                                        "classic") == "smart"
+                                           else None))
             from .quests import SCRIPTS
             # (a scripted quest logs its own line, with the stage: logging
             # both made them alternate -- two lines every run, 19:01)
@@ -2094,6 +2100,92 @@ class BotEngine:
         return QuestFacts(area, codes, self._progress().quest_steps(quest),
                           true_tomb=tomb, opened=opened, dead=dead,
                           alive=alive, loaded=loaded)
+
+    def _engage_situation(self):
+        """What bot/engage.py needs to decide fight or skip: the goal, the
+        character's level against this area's and the goal's, life, mana,
+        potions, Teleport, the element, and what the goal needs killed."""
+        from .engage import Situation
+        from .area_levels import area_level
+        nav = getattr(self, "mem_nav", None)
+        p = self.d2r.player() if getattr(self, "d2r", None) else None
+        if nav is None or p is None:
+            return None
+        obj = getattr(self, "objective", None)
+        kind = getattr(obj, "kind", "") if obj is not None else ""
+        goal = {"farm": "level", "quest": "quest", "boss": "boss"}.get(
+            kind, "town")
+        if goal == "level" and getattr(self.cfg, "priority", "") == "farming":
+            goal = "farm"             # the user's own farm area: fight it
+        diff = self._difficulty_index()
+        try:
+            here = nav.area()
+        except Exception:
+            here = None
+        dest = getattr(nav, "target_area", None) or \
+            (getattr(obj, "area", None) if obj is not None else None)
+        sd = self.state_data
+        hp_pots = mp_pots = 99
+        now = time.monotonic()
+        cached = getattr(self, "_belt_cache", None)
+        if cached is not None and now - cached[0] < 2.0:
+            hp_pots, mp_pots = cached[1]
+        else:
+            try:
+                inv = self.mem_town.inv() if getattr(self, "mem_town", None) \
+                    else None
+                if inv is not None:
+                    b = inv.potions("belt")
+                    hp_pots = b.get("hp", 0) + b.get("rv", 0)
+                    mp_pots = b.get("mp", 0) + b.get("rv", 0)
+            except Exception:
+                pass
+            self._belt_cache = (now, (hp_pots, mp_pots))
+        prof = getattr(self, "character", None)
+        teleport = bool(prof is not None and any(
+            getattr(sk, "id", 0) == 54 and getattr(sk, "hard", 0) > 0
+            for sk in (getattr(prof, "skills", None) or ())))
+        tactics = getattr(getattr(self, "combat", None), "tactics", None)
+        need, classes = self._engage_need(obj, here)
+        return Situation(
+            goal=goal, level=int(p.stats.get(12, 1) or 1),
+            here_level=area_level(here, diff),
+            dest_level=area_level(dest, diff),
+            hp_pct=float(getattr(sd, "hp_pct", 100.0) or 100.0),
+            mana_pct=float(getattr(sd, "mana_pct", 100.0) or 100.0),
+            hp_pots=hp_pots, mp_pots=mp_pots, teleport=teleport,
+            element=str(getattr(tactics, "active_element", "") or ""),
+            need=need, need_classes=frozenset(classes))
+
+    def _engage_need(self, obj, here):
+        """(need, classes): what the current goal needs killed here. A
+        scripted stage says so itself (Stage.kill / hold / boss_first); a
+        quest boss is its classes; a plain quest in its own level ("clear
+        it": the Den of Evil, the barbarians' prison doors) is everything."""
+        if obj is None or not getattr(obj, "quest", None):
+            return "", ()
+        from .memory.d2r_bosses import QUEST_BOSSES
+        from .quests import SCRIPTS
+        spec = QUEST_BOSSES.get(obj.quest)
+        boss = tuple(spec.classes) if spec is not None else ()
+        if obj.quest in SCRIPTS:
+            try:
+                st = self._quest_stage(obj.quest)
+            except Exception:
+                st = None
+            if st is None:
+                return "", boss
+            if here is not None and here != st.area:
+                return "", ()
+            kill = getattr(st, "kill", "") or ""
+            classes = tuple(getattr(st, "kill_classes", ()) or ()) \
+                + tuple(st.hold) + tuple(st.boss_first)
+            if st.kind == "boss":
+                classes += boss
+            return kill, classes
+        if here is not None and here == getattr(obj, "area", None):
+            return ("", boss) if boss else ("all", ())
+        return "", ()
 
     def _quest_world(self, area):
         """(opened, dead, alive, loaded) for QuestFacts: what this game has

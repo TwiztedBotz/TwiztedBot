@@ -582,6 +582,10 @@ class BotConfig:
     # next one in the game's order. The game's own quest flags are not
     # read from memory yet, so the user picks (Setup tab).
     quest_choice: str = "auto"
+    # Fights (Setup tab): "classic" -- a scripted quest skips fights not in
+    # its way, farming fights everything; "smart" -- each group of monsters
+    # is fought or skipped by reason (bot/engage.py)
+    fight_policy: str = "classic"
 
     # ---- chicken recovery and new game ----
     # Seconds to wait before attempting to re-enter after a chicken. The

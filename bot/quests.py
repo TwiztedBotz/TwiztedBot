@@ -103,8 +103,13 @@ class Stage:
     # fight everything in the stage's level, as when farming: the stage is
     # a kill (a unique for the Jade Figurine, the High Council for the
     # flail). Otherwise a scripted quest skips fights that are not in its
-    # way.
+    # way. (Setup tab Fights: Classic)
     clear: bool = False
+    # what the stage needs killed, for the fight-or-skip decision
+    # (bot/engage.py, Fights: Smart): "elites" (any unique / champion),
+    # "all", and/or these monster classes. hold and boss_first count too.
+    kill: str = ""
+    kill_classes: Tuple[int, ...] = ()
 
 
 @dataclass
@@ -351,7 +356,7 @@ def golden_bird_stage(f: QuestFacts) -> Optional[Stage]:
         return Stage("meshif", TOWN_ACT3, "talk", npc="meshif",
                      note="show the Jade Figurine to Meshif")
     return Stage("figurine", SPIDER_FOREST, "object", (), loot=True,
-                 item=ITEM_JADE_FIGURINE, clear=True,
+                 item=ITEM_JADE_FIGURINE, clear=True, kill="elites",
                  note="kill a unique monster in Act 3 for the Jade Figurine")
 
 
@@ -409,11 +414,15 @@ def khalims_will_stage(f: QuestFacts) -> Optional[Stage]:
                  note="eye + brain + heart + flail in the cube")
 
 
+MON_COUNCIL = (345, 346, 347)     # councilmember1-3 (and their uniques)
+
+
 def _flail_stage() -> Stage:
     # no object: the level is cleared (the High Council) and the flail
     # they drop is picked up (_quest_pick looks for `item` on the ground)
     return Stage("flail", TRAVINCAL, "object", (), loot=True,
                  item=ITEM_KHALIM_FLAIL, seek="center", clear=True,
+                 kill_classes=MON_COUNCIL,
                  note="kill the High Council in Travincal for Khalim's Flail")
 
 
