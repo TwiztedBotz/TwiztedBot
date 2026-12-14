@@ -212,6 +212,33 @@ def test_monsters_are_read_once_per_game_frame():
     finally:
         d2rmod.time.monotonic = real
 
+def test_explore_step_time_is_split_by_its_lines():
+    """The profiler says which line of explore_step (and the call there)
+    the time went to."""
+    from bot.profiler import Sampler
+    stop = threading.Event()
+
+    def slow_part():
+        while not stop.is_set():
+            time.sleep(0.001)
+
+    def explore_step():
+        slow_part()
+
+    th = threading.Thread(target=explore_step, daemon=True)
+    th.start()
+    s = Sampler(th.ident)
+    try:
+        for _ in range(20):
+            s.sample_once()
+            time.sleep(0.002)
+    finally:
+        stop.set()
+    line = s.report()
+    assert "|| explore_step at: " in line, line
+    assert "slow_part" in line.split("|| explore_step at: ")[1]
+    assert "|| _toward at:" not in line
+
 
 if __name__ == "__main__":
     from tests._selfrun import run

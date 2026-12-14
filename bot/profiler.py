@@ -29,6 +29,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 READ_FUNCS = {"read", "read_or_none", "u8", "u16", "u32", "u64", "i32",
               "f32", "pointer", "read_struct", "_read"}
 
+# Functions whose time is split by the line they were on and the call made
+# there: every 30 s of exploring held ~8-12 s of "move" that was neither
+# walking nor path maps (TIMING, 2026-12-14 05:30-06:16 ET), about 1.3 s
+# per move.
+FOCUS = ("explore_step", "_toward")
+
 
 def _where(code, lineno=None) -> str:
     path = code.co_filename
@@ -59,6 +65,7 @@ class Sampler(threading.Thread):
         self.self_lines: Counter = Counter()
         self.total_funcs: Counter = Counter()
         self.read_from: Counter = Counter()
+        self.focus = {name: Counter() for name in FOCUS}
         self.samples = 0
         self.started = time.monotonic()
 
@@ -80,12 +87,21 @@ class Sampler(threading.Thread):
                     key += f" < {up.f_code.co_name}"
                 self.read_from[key] += 1
         seen = set()
+        focus_seen = set()
+        child = None
         f = frame
         while f is not None:
             key = _where(f.f_code)
             if key not in seen:
                 seen.add(key)
                 self.total_funcs[key] += 1
+            name = f.f_code.co_name
+            if name in self.focus and name not in focus_seen:
+                focus_seen.add(name)
+                callee = child.f_code.co_name if child is not None \
+                    else "(itself)"
+                self.focus[name][f"{f.f_lineno} {callee}"] += 1
+            child = f
             f = f.f_back
         self.samples += 1
         return True
@@ -101,7 +117,9 @@ class Sampler(threading.Thread):
                 f"thread) -- lines: {fmt(self.self_lines)} || inside: "
                 f"{fmt(self.total_funcs)}"
                 + (f" || memory reads from: {fmt(self.read_from)}"
-                   if self.read_from else ""))
+                   if self.read_from else "")
+                + "".join(f" || {name} at: {fmt(c)}"
+                          for name, c in self.focus.items() if c))
         logger.info(line)
         self._reset()
         return line
