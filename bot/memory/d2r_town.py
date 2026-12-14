@@ -128,7 +128,7 @@ def grid_point(grid, x: int, y: int, w: int = 1, h: int = 1,
 
 
 def find_menu(bgr: np.ndarray, near: Optional[Tuple[int, int]] = None,
-              max_dist: int = 420):
+              max_dist: int = 420, expect_lines: Optional[int] = None):
     """The NPC dialogue menu: a near-black box inside a thin gold frame
     with 3+ lines of text (name, Talk, Trade or Trade/Repair, ..., Cancel).
     Returns ((x, y, w, h), [line centre y]) or None.
@@ -137,10 +137,17 @@ def find_menu(bgr: np.ndarray, near: Optional[Tuple[int, int]] = None,
     which on a night-time town bridged the 3-px frame and merged the box
     with the dark ground around it -- the menu was on screen and never
     found. The frame is now respected: the box is a dark region whose
-    outline is a near-perfect rectangle."""
+    outline is a near-perfect rectangle.
+
+    expect_lines: memory says a menu is up with this many lines (the name
+    and each option). Then a box whose outline is cut into is accepted when
+    exactly that many text lines are in it: Tyrael's menu has wings drawn
+    across its frame (2026-12-14 02:07 and 06:17 ET, rectangularity
+    0.42-0.57), and was missed every time."""
     import cv2
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     best = None
+    loose_best = None
     for thr in (20, 14, 28, 40, 52):
         dark = (gray < thr).astype(np.uint8)
         cnts, _ = cv2.findContours(dark, cv2.RETR_CCOMP,
@@ -151,8 +158,14 @@ def find_menu(bgr: np.ndarray, near: Optional[Tuple[int, int]] = None,
             if not (90 <= w <= 360 and 80 <= h <= 420):
                 continue
             rect = cv2.contourArea(c) / float(w * h)
+            loose = False
             if rect < min_rect:
-                continue
+                if expect_lines is None:
+                    continue
+                hull = cv2.contourArea(cv2.convexHull(c)) / float(w * h)
+                if hull < 0.8:
+                    continue
+                loose = True
             if thr > 28 and float(gray[y:y + h, x:x + w].mean()) > 65.0:
                 continue
             if near is not None:
@@ -173,12 +186,48 @@ def find_menu(bgr: np.ndarray, near: Optional[Tuple[int, int]] = None,
                     start = None
             if len(lines) < 3:
                 continue
+            if loose:
+                # and still a menu: evenly spaced lines, a frame the screen
+                # edge does not cut (14 screenshots: only Tyrael's menus pass)
+                gaps = [b - a for a, b in zip(lines, lines[1:])]
+                med = sorted(gaps)[len(gaps) // 2]
+                even = med > 0 and max(gaps) - min(gaps) <= 0.25 * med
+                inside = (x > 0 and y > 0 and x + w < bgr.shape[1]
+                          and y + h < bgr.shape[0])
+                if len(lines) == expect_lines and even and inside and (
+                        loose_best is None or w * h > loose_best[0]):
+                    loose_best = (w * h, (x, y, w, h), lines)
+                continue
             score = len(lines) * 10 + rect * 10
             if best is None or score > best[0]:
                 best = (score, (x, y, w, h), lines)
         if best is not None:
             break
+    if best is None and loose_best is not None:
+        return loose_best[1], loose_best[2]
     return None if best is None else (best[1], best[2])
+
+
+# Menu options that are never the resurrect line. Tyrael's menu (Act 4, after
+# Act 4 is done): Talk / Travel to Harrogath / Resurrect / Cancel -- trying
+# the lines top-down clicked Travel first.
+NOT_REVIVE = ("talk", "cancel", "travel", "go ", "hire", "trade", "gamble",
+              "repair", "identify", "imbue", "personal", "sail", "socket")
+
+
+def revive_lines(lines: List[int],
+                 options: Optional[Sequence[str]] = None) -> List[int]:
+    """Screen y of the menu lines to try for Resurrect, best first. With the
+    game's option list (memory) and one line per option: only the options
+    that are none of NOT_REVIVE. Without it: from the line above Cancel
+    upward, never the name, Talk or Cancel."""
+    if options and len(lines) == len(options) + 1:
+        ys = [lines[i + 1] for i, opt in enumerate(options)
+              if not any(opt.lower().startswith(k) or k.strip() in opt.lower()
+                         for k in NOT_REVIVE)]
+        if ys:
+            return ys
+    return list(reversed(lines[2:-1])) or lines[1:2]
 
 
 @dataclass
@@ -972,7 +1021,9 @@ class MemTown:
                     self.sleep(0.08)
                     img = self._grab()
                     if img is not None:
-                        menu = find_menu(img, near=None)
+                        menu = find_menu(
+                            img, near=None,
+                            expect_lines=len(mem_menu.options) + 1)
                 if menu is None:
                     logger.info("TOWN: %s's menu is open in memory (%s) but "
                                 "not found on screen", npc,
@@ -2033,6 +2084,19 @@ class MemTown:
             img = self._grab()
             if img is not None:
                 menu = find_menu(img, near=(int(sx), int(sy)))
+        mem = self.npc_menu()
+        if menu is None and mem is not None:
+            end = time.monotonic() + 1.5
+            while time.monotonic() < end and menu is None:
+                img = self._grab()
+                if img is not None:
+                    menu = find_menu(img, near=(int(sx), int(sy)),
+                                     expect_lines=len(mem.options) + 1)
+                if menu is None:
+                    self.sleep(0.1)
+            logger.info("TOWN: %s's menu is open in memory (%s) -- %s on "
+                        "screen", npc, "/".join(mem.options),
+                        "found" if menu is not None else "not found")
         if menu is None:
             self._save_shot("merc_npc_no_menu")
             self.close_panels()
@@ -2040,7 +2104,7 @@ class MemTown:
             return False
         self._save_shot("merc_npc_menu")
         (bx, by, bw, bh), lines = menu
-        for ty in lines[2:-1] or lines[1:2]:
+        for ty in revive_lines(lines, mem.options if mem else None):
             self.input.click(bx + bw // 2, ty)
             if self.wait_until(lambda: (self.merc_status().present
                                         and not self.merc_status().dead),

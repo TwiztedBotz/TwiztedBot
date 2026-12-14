@@ -174,7 +174,10 @@ def test_resurrect_tries_menu_lines_until_the_merc_is_back():
     t.merc_status = lambda: M.MercStatus(present=alive["v"], cls=271)
     rep = TownReport()
     assert t.revive_merc(rep), rep.failed
-    assert 360 in clicked and 390 in clicked and 420 not in clicked
+    # bottom-up (2026-12-14): the line above Cancel first -- top-down
+    # clicked Tyrael's "Travel to Harrogath" before Resurrect
+    assert 390 in clicked and 360 not in clicked and 420 not in clicked, \
+        clicked
     assert any("resurrected" in d for d in rep.done)
 
 
