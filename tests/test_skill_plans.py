@@ -70,6 +70,51 @@ def test_use_build_switches_the_plan():
           and pm.plan_key == "fire_ball")
 
 
+def _engine(plan_key, prof):
+    from bot import fsm
+    from bot.progression import ProgressionManager
+    e = fsm.BotEngine.__new__(fsm.BotEngine)
+    pm = ProgressionManager.__new__(ProgressionManager)
+    pm.plan_key, pm.plan = plan_key, SKILL_PLANS[plan_key]()
+    e.progression = pm
+    e._follow_build(prof)
+    return pm
+
+
+def _prof(level, unspent, build, skills, overridden=""):
+    from bot.memory.d2r import SORC_SKILL_IDS
+    sk = [NS(id=SORC_SKILL_IDS[n], hard=h, cls=1) for n, h in skills.items()]
+    return NS(class_id=1, level=level, unspent=unspent, build=build,
+              build_name=build, overridden=overridden, skills=sk)
+
+
+SPARKY = {"fire_bolt": 8, "fire_ball": 9, "warmth": 1, "ice_bolt": 1,
+          "frozen_armor": 1, "static_field": 1, "telekinesis": 1,
+          "ice_blast": 1, "teleport": 1, "glacial_spike": 1}
+
+
+def test_sparky_without_blizzard_follows_fire_ball():
+    pm = _engine("blizzard", _prof(24, 0, "fire_ball", SPARKY))
+    check("level 24, point spent in Fire Ball, none in Blizzard: the Fire "
+          "Ball plan (no Blizzard click at 25)", pm.plan_key == "fire_ball")
+
+
+def test_blizzard_plan_character_at_24_keeps_its_plan():
+    cold = dict(SPARKY, fire_ball=7)      # the plan's own points up to 23
+    pm = _engine("blizzard", _prof(24, 1, "fire_ball", cold))
+    check("level 24, its point still unspent, detected 'Fire Ball': "
+          "stays on the Blizzard plan", pm.plan_key == "blizzard")
+    pm = _engine("blizzard", _prof(25, 0, "blizzard",
+                                   dict(cold, blizzard=2)))
+    check("Blizzard points in: stays", pm.plan_key == "blizzard")
+
+
+def test_setup_tab_build_still_wins():
+    pm = _engine("blizzard", _prof(10, 0, "fire_ball", {"fire_bolt": 9},
+                                   overridden="build"))
+    check("override: its plan at once", pm.plan_key == "fire_ball")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

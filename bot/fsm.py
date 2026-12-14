@@ -3156,12 +3156,9 @@ class BotEngine:
         self.character = prof
         if getattr(self, "combat", None) is not None:
             self.combat.character = prof
-        if prof.overridden == "build" \
-                and getattr(self, "progression", None) is not None:
-            # a build set on the Setup tab: spend points by its plan (a
-            # Fire Ball sorceress is not handed the Blizzard plan's steps)
+        if getattr(self, "progression", None) is not None:
             try:
-                self.progression.use_build(prof.build)
+                self._follow_build(prof)
             except Exception as exc:
                 logger.debug("skill plan switch failed: %s", exc)
         self._char_key = (prof.name, prof.class_id, prof.level)
@@ -3480,6 +3477,39 @@ class BotEngine:
         why = "start" if self._char_key is None else (
             "level" if key[:2] == self._char_key[:2] else "new character")
         self._identify_character(why)
+
+    def _follow_build(self, prof) -> None:
+        """Spend skill points by the plan of the build the character is.
+        A build set on the Setup tab always wins. Otherwise the configured
+        plan is kept while the character follows it, and dropped for the
+        detected build's plan once the character has skipped one of its
+        steps. User, 2026-12-13 20:49: Sparky, a Fire Ball sorceress with
+        no point in Blizzard, was asked for Blizzard at every start (the
+        default plan's level-24 step). A character on the Blizzard plan
+        has its Blizzard point from 24 on, so it stays on it."""
+        pm = self.progression
+        if prof.overridden == "build":
+            pm.use_build(prof.build)
+            return
+        if prof.class_id != 1 or prof.build == pm.plan_key:
+            return
+        from .memory.d2r import SORC_SKILL_IDS
+        names = {v: k for k, v in SORC_SKILL_IDS.items()}
+        hard = {names[sk.id]: sk.hard for sk in prof.skills
+                if sk.id in names and sk.hard > 0}
+        # this level's step counts once its point is spent (not while it
+        # is still waiting to be: a Blizzard-plan character at 24 with its
+        # point unspent has no Blizzard yet and is still on the plan)
+        upto = prof.level if int(prof.unspent or 0) > 0 else prof.level + 1
+        off = pm.skipped(upto, hard)
+        if not off:
+            return
+        old = pm.plan_key
+        if pm.use_build(prof.build):
+            logger.info("Skill plan: the character has no points in %s "
+                        "(steps of the %s plan it skipped) -- following "
+                        "its own build, %s", ", ".join(off[:3]), old,
+                        prof.build_name)
 
     def _spend_guard(self):
         """None when the skill plan may spend points, else the reason."""

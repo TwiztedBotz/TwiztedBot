@@ -332,6 +332,15 @@ class ProgressionManager:
         self.plan = SKILL_PLANS[build]()
         return True
 
+    def skipped(self, level: int, hard: Dict[str, int]) -> List[str]:
+        """Skills the plan put points into before `level` that the
+        character has none of: it is not following this plan."""
+        want: Dict[str, int] = {}
+        for s in self.plan:
+            if s.at_level < level:
+                want[s.skill] = want.get(s.skill, 0) + s.points
+        return [sk for sk, n in want.items() if n > 0 and not hard.get(sk)]
+
     # ------------------------------------------------------------------
 
     def pending_skills(self, level: int) -> List[SkillStep]:
