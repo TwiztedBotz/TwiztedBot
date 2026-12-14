@@ -89,7 +89,7 @@ def main() -> int:
         return 1
 
     try:
-        handle = attach_to_game(require_offline=True)
+        handle = attach_to_game(require_offline=False)
     except MemoryReadError as exc:
         print(f"\nCould not attach: {exc}")
         return 1
