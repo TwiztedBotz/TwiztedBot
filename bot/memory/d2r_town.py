@@ -1459,11 +1459,13 @@ class MemTown:
         return max(0, got)
 
     def buy(self, npc_addr: int, codes: Sequence[str], count: int,
-            report: TownReport) -> int:
+            report: TownReport, shift_ok: bool = True) -> int:
+        """shift_ok False: one at a time -- a shift-buy fills every empty
+        belt slot, other kinds' empty columns included."""
         bought = 0
         last = codes[0]
         active_tab: Optional[int] = None
-        if count >= 2:
+        if count >= 2 and shift_ok:
             try:
                 bought = self._shift_fill_belt(npc_addr, codes)
             except Exception as exc:
@@ -2163,6 +2165,50 @@ class MemTown:
                       f"for their own kind")
         return drunk
 
+    def _buy_potions(self, npc_addr: int, need, rep: TownReport) -> None:
+        """Mana first, then healing -- and no more of a kind than its own
+        belt columns hold while a column meant for another kind is empty:
+        the game puts a bought potion in an empty column once its own are
+        full. 2026-12-14 02:41 (Act 4): a healing potion bought for the bag
+        went to the empty mana column 3, was drunk there as a stray, and was
+        bought again (user, 02:47: "it will use the health potions it just
+        bought in hotkey 3 and open the shop again")."""
+        left = {k: int(getattr(need, k, 0) or 0) for k in ("mp", "hp")}
+        # mana again last: what was held back while a healing column was
+        # empty goes to the bag once the healing columns are filled
+        for kind in ("mp", "hp", "mp"):
+            n = left[kind]
+            if n <= 0 or self._gold() < self.MIN_VENDOR_GOLD[kind + "1"]:
+                continue
+            n, spill = self._belt_safe_count(kind, n)
+            if n > 0:
+                self.buy(npc_addr, POTION_CODES[kind], n, rep,
+                         shift_ok=not spill)
+                left[kind] -= n
+
+    def _belt_safe_count(self, kind: str, n: int) -> Tuple[int, bool]:
+        """How many potions of `kind` can be bought without one landing in
+        another kind's empty column, and whether such a column is empty
+        (then no shift-buy)."""
+        try:
+            view = BeltView.from_inventory(self.inv())
+        except Exception:
+            return n, False
+        cols, rows = view.cols, view.rows
+        kinds = self.layout.kinds
+        own = [c for c in self.layout.columns_for(kind) if c < len(cols)]
+        room = sum(max(0, rows - len(cols[c])) for c in own)
+        empty_other = [c + 1 for c in range(min(len(cols), len(kinds)))
+                       if kinds[c] != kind and not cols[c]]
+        if empty_other and n > room:
+            logger.info("TOWN: buying %d %s potion(s), not %d -- belt "
+                        "column(s) %s for another kind are empty and the game "
+                        "would put the rest there", room,
+                        {"hp": "healing", "mp": "mana"}.get(kind, kind), n,
+                        ", ".join(map(str, empty_other)))
+            return room, True
+        return n, bool(empty_other)
+
     def potions_to_belt(self, report: TownReport) -> int:
         """Shift-click bag potions into the belt -- each only when it lands
         in a column meant for it (same landing rule as a pickup: same kind
@@ -2786,10 +2832,7 @@ class MemTown:
                 if cur_town == 40 and need and (need.hp or need.mp):
                     npc_fb = self.open_trade("lysander")
                     if npc_fb is not None:
-                        if need.hp and self._gold() >= self.MIN_VENDOR_GOLD["hp1"]:
-                            self.buy(npc_fb, POTION_CODES["hp"], need.hp, rep)
-                        if need.mp and self._gold() >= self.MIN_VENDOR_GOLD["mp1"]:
-                            self.buy(npc_fb, POTION_CODES["mp"], need.mp, rep)
+                        self._buy_potions(npc_fb, need, rep)
                         self.close_panels()
             else:
                 self._sell_decisions(ready_sell, rep)
@@ -2835,12 +2878,7 @@ class MemTown:
                     if need is not None:
                         self._scrolls(npc, need, rep)
                         if scroll_npc == potion_npc:
-                            if need.hp \
-                                    and self._gold() >= self.MIN_VENDOR_GOLD["hp1"]:
-                                self.buy(npc, POTION_CODES["hp"], need.hp, rep)
-                            if need.mp \
-                                    and self._gold() >= self.MIN_VENDOR_GOLD["mp1"]:
-                                self.buy(npc, POTION_CODES["mp"], need.mp, rep)
+                            self._buy_potions(npc, need, rep)
                     self._shop_open_vendor(scroll_npc, npc, rep)
                     self.close_panels()
 
@@ -2855,10 +2893,7 @@ class MemTown:
                                  or (need.mp and self._gold() >= self.MIN_VENDOR_GOLD["mp1"]))):
                         npc2 = self.open_trade(potion_npc)
                         if npc2 is not None:
-                            if need.hp and self._gold() >= self.MIN_VENDOR_GOLD["hp1"]:
-                                self.buy(npc2, POTION_CODES["hp"], need.hp, rep)
-                            if need.mp and self._gold() >= self.MIN_VENDOR_GOLD["mp1"]:
-                                self.buy(npc2, POTION_CODES["mp"], need.mp, rep)
+                            self._buy_potions(npc2, need, rep)
                             self.close_panels()
 
         if potion_npc != scroll_npc and not self.interrupted():
@@ -2882,12 +2917,7 @@ class MemTown:
                         self._sell_decisions(plan.sell, rep)
                         inv, plan, need = self.plan("town")
                     if need is not None:
-                        if need.hp \
-                                and self._gold() >= self.MIN_VENDOR_GOLD["hp1"]:
-                            self.buy(npc_p, POTION_CODES["hp"], need.hp, rep)
-                        if need.mp \
-                                and self._gold() >= self.MIN_VENDOR_GOLD["mp1"]:
-                            self.buy(npc_p, POTION_CODES["mp"], need.mp, rep)
+                        self._buy_potions(npc_p, need, rep)
                     self.close_panels()
         inv = self.inv()
         if self._belt_fillable(inv) and self.open_inventory():

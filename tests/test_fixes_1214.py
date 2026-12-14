@@ -122,6 +122,82 @@ def test_the_quest_log_read_is_logged_when_it_changes():
     assert "not readable" in lines[1]
 
 
+
+# ---- potions in town: mana first, never into another kind's empty column ---
+# 2026-12-14 02:41 (Act 4): a healing potion bought for the bag went to the
+# empty mana column 3, was drunk there as a stray, and was bought again.
+
+def belt_town(cols, rows=2):
+    from bot.belt_plan import BeltLayout
+    t = MemTown.__new__(MemTown)
+    t.layout = BeltLayout(("hp", "hp", "mp", "mp"))
+    t.bought = []
+    t._gold = lambda: 50000
+    t.MIN_VENDOR_GOLD = {"hp1": 25, "mp1": 25}
+    state = {"cols": [list(c) for c in cols]}
+    t.state = state
+
+    def inv():
+        return NS(belt=state)
+    t.inv = inv
+
+    def buy(npc, codes, n, rep, shift_ok=True):
+        t.bought.append((codes[0][:2], n, shift_ok))
+        kind = codes[0][:2]
+        for _ in range(n):            # the game's rule: own column, then empty
+            own = [c for c in range(4) if t.layout.kinds[c] == kind
+                   and len(state["cols"][c]) < rows
+                   and (not state["cols"][c] or state["cols"][c][0] == kind)]
+            empty = [c for c in range(4) if not state["cols"][c]]
+            col = (own or empty or [None])[0]
+            if col is not None:
+                state["cols"][col].append(kind)
+        return n
+    t.buy = buy
+    return t
+
+
+NS = types.SimpleNamespace
+
+
+def _patch_view():
+    from bot.belt_plan import BeltView
+    orig = BeltView.from_inventory
+
+    def fake(inv):
+        return BeltView(rows=2, cols=[list(c) for c in inv.belt["cols"]])
+    BeltView.from_inventory = staticmethod(fake)
+    return orig
+
+
+def test_mana_first_and_no_healing_in_the_mana_column():
+    from bot.belt_plan import BeltView
+    orig = _patch_view()
+    try:
+        t = belt_town([["hp", "hp"], ["hp", "hp"], [], []])
+        t._buy_potions(0x1, NS(hp=3, mp=6), None)
+        cols = t.state["cols"]
+        assert cols[2] == ["mp", "mp"] and cols[3] == ["mp", "mp"], cols
+        assert all(k == "hp" for c in cols[:2] for k in c)
+        assert t.bought[0][0] == "mp"              # mana first
+    finally:
+        BeltView.from_inventory = orig
+
+
+def test_healing_held_back_while_a_mana_column_is_empty():
+    from bot.belt_plan import BeltView
+    orig = _patch_view()
+    try:
+        t = belt_town([["hp", "hp"], ["hp"], [], []])
+        t._gold = lambda: 50000
+        t.MIN_VENDOR_GOLD = {"hp1": 25, "mp1": 10 ** 9}   # no mana money
+        t._buy_potions(0x1, NS(hp=3, mp=4), None)
+        assert t.bought == [("hp", 1, False)]       # room for 1, no shift-buy
+        assert t.state["cols"][2] == [] and t.state["cols"][3] == []
+    finally:
+        BeltView.from_inventory = orig
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))
