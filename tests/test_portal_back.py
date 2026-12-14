@@ -131,6 +131,45 @@ def test_portal_destination_is_read_from_object_data():
     assert t.portal_dest(u) is None
 
 
+class Harrogath(Town):
+    """No town portal of ours: only Anya's red portal (class 60) to
+    Nihlathak's Temple, 77 away. Live 2026-12-13 20:55 the bot took it as
+    "an open town portal" and level 24 Sparky met Pindleskin."""
+
+    def town_portal(self):
+        return None, None, None
+
+    def _nearest(self, utype, cls):
+        red = types.SimpleNamespace(x=100.0, y=100.0, cls=60)
+        return (red if 60 in set(cls) else None), self.r.player()
+
+
+def test_anyas_red_portal_is_not_our_portal_back():
+    n = nav(ML3)
+    town = Harrogath(n)
+    town.pos = [177.0, 100.0]
+    r = runner(ML1)               # a portal of ours was cast earlier
+    r.mem_town, r.mem_nav = town, n
+    assert r.use_open_portal() is False
+    assert not town.taken
+
+
+def test_take_portal_from_town_never_picks_a_red_portal():
+    from bot.memory.d2r_town import MemTown
+    t = MemTown.__new__(MemTown)
+    asked, clicked = [], []
+    t.cursor_item = lambda: None
+    t._nearest = lambda utype, cls: (asked.append(set(cls)) or (
+        (types.SimpleNamespace(x=1.0, y=1.0) if 59 in set(cls) and False
+         else types.SimpleNamespace(x=5.0, y=5.0) if 60 in set(cls)
+         else None), None))
+    t._click_world = lambda *a, **k: clicked.append(a)
+    t.nav = types.SimpleNamespace(in_town=lambda: True)
+    t.wait_until = lambda *a, **k: False
+    assert t.take_portal(to_town=False) is False
+    assert not clicked and all(c == {59} for c in asked)
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

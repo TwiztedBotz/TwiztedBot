@@ -2218,10 +2218,12 @@ class MemTown:
                 == to_town
         for _ in range(3):
             # our own portal is class 59; a red portal (60, the Cairn
-            # Stones' way to Tristram) may stand closer in Stony Field
-            u, p = self._nearest(UNIT_OBJECT, {TOWN_PORTAL}) if to_town \
-                else (None, None)
-            if u is None:
+            # Stones' way to Tristram) may stand closer in Stony Field.
+            # From town only our own: Harrogath keeps Anya's red portal to
+            # Nihlathak's Temple open for good (2026-12-13 20:55: taken as
+            # "our portal back", level 24 Sparky against Pindleskin).
+            u, p = self._nearest(UNIT_OBJECT, {TOWN_PORTAL})
+            if u is None and to_town:
                 u, p = self._nearest(UNIT_OBJECT, PORTAL_OBJECTS)
             if u is None:
                 return False

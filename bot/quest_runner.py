@@ -509,12 +509,15 @@ class QuestRunner:
         if town is None or nav is None or not nav.in_town():
             return False
         from .memory.d2r import UNIT_OBJECT
-        from .memory.d2r_town import PORTAL_OBJECTS, TOWN_PORTAL
+        from .memory.d2r_town import TOWN_PORTAL
         import math
         u, spot, dest = (town.town_portal() if hasattr(town, "town_portal")
                          else (None, None, None))
         if u is None and spot is None:
-            u, _p = town._nearest(UNIT_OBJECT, PORTAL_OBJECTS)
+            # only a town portal (59): a red portal in town (60) is a
+            # quest's way somewhere -- Anya's to Nihlathak's Temple stays
+            # open in Harrogath for good and is not where the bot was
+            u, _p = town._nearest(UNIT_OBJECT, {TOWN_PORTAL})
             spot = (u.x, u.y) if u is not None else None
         p = town.r.player() if getattr(town, "r", None) is not None else None
         if spot is None or p is None:
@@ -534,8 +537,7 @@ class QuestRunner:
             logger.info("Portal: not where it was seen -- it has closed")
             town.forget_portal()
             return False
-        town.walk_to(UNIT_OBJECT, {TOWN_PORTAL} if u is None
-                     else PORTAL_OBJECTS, near=6.0, timeout=20)
+        town.walk_to(UNIT_OBJECT, {TOWN_PORTAL}, near=6.0, timeout=20)
         ok = town.take_portal(to_town=False)
         logger.info("Portal: %s -> %s", "taken" if ok else "FAILED",
                     nav.status().get("area_name"))
