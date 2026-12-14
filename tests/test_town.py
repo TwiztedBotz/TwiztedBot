@@ -309,7 +309,7 @@ def make_town(game):
     t.panels = lambda: {"left": game.trade is not None or game.stash_open,
                         "inv": True}
 
-    def open_trade(npc, tries=3):
+    def open_trade(npc, tries=3, once_per_game=False):
         game.trade = npc
         return npc
     t.open_trade = open_trade

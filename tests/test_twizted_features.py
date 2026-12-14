@@ -52,7 +52,7 @@ def test_cain_identifies_for_free_before_akara():
     t.walk_to = lambda *a, **kw: True
     opened = []
     orig_open = t.open_trade
-    t.open_trade = lambda npc, tries=3: opened.append(npc) or orig_open(npc, tries)
+    t.open_trade = lambda npc, tries=3, once_per_game=False: opened.append(npc) or orig_open(npc, tries, once_per_game)
 
     # Simulate clicking Cain's Identify Items menu line
     t._grab = lambda: "fake_img"
@@ -1545,7 +1545,7 @@ def test_act1_to_5_npcs_and_act2_potion_vendor():
     mt._wants_shop = lambda i: False
     mt.merc_needed = lambda: False
     mt.merc_gear = lambda r: 0
-    mt.open_trade = lambda npc, tries=3: (opened.append(npc), 0x1000)[1]
+    mt.open_trade = lambda npc, tries=3, once_per_game=False: (opened.append(npc), 0x1000)[1]
     mt.buy = lambda addr, codes, count, rep: (bought.append((opened[-1], codes, count)), 0)[1]
     mt.run()
     check("Act 2 town trip buys HP & MP potions from Drognan",
@@ -1554,7 +1554,7 @@ def test_act1_to_5_npcs_and_act2_potion_vendor():
 
     opened.clear()
     bought.clear()
-    mt.open_trade = lambda npc, tries=3: (
+    mt.open_trade = lambda npc, tries=3, once_per_game=False: (
         opened.append(npc), None if npc == "drognan" else 0x1000
     )[1]
     mt.run()

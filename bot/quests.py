@@ -307,7 +307,9 @@ FLAYER_DUNGEON_3, SEWERS_A3_2, RUINED_TEMPLE = 91, 93, 94
 RIVER_OF_FLAME = 107
 FROZEN_RIVER, ARREAT_SUMMIT = 114, 120
 
-OBJ_GIDBINN = 252
+# objects.txt: 251 "gidbinn altar", 252 "gidbinn decoy". 2026-12-14 01:02-01:04
+# the bot clicked 252 nine times; it never changed mode ("did nothing").
+OBJ_GIDBINN = 251
 OBJ_TOME_STAND = 193
 OBJ_COMPELLING_ORB = 404
 OBJ_KHALIM_HEART_CHEST = 405

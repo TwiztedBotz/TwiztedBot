@@ -66,6 +66,10 @@ COLL_RECT, COLL_MAP = 0x00, 0x20
 TILE = 5
 
 BLOCK_WALK = 0x0001
+# d2mods.info "Overview of Walkable Flags" (provisional table): flag 0x04
+# blocks missiles; 0x01 alone blocks walking but lets missiles pass. Not
+# verified for D2R's in-memory collision: logged by tactics, not acted on.
+BLOCK_MISSILE = 0x0004
 NO_DATA = 0xFFFF
 
 TOWNS = {1, 40, 75, 103, 109}
@@ -178,6 +182,7 @@ class LocalMap:
     walk: np.ndarray         # bool (h, w)
     level: np.ndarray        # int16 (h, w); -1 where no room is loaded
     rooms: List[RoomRect]
+    shot: Optional[np.ndarray] = None   # bool: BLOCK_MISSILE clear
 
     @property
     def h(self) -> int:
@@ -627,9 +632,11 @@ class MapReader:
         x1 = max(r.x + r.w for r, _ in parts)
         y1 = max(r.y + r.h for r, _ in parts)
         walk = np.zeros((y1 - y0, x1 - x0), dtype=bool)
+        shot = np.zeros((y1 - y0, x1 - x0), dtype=bool)
         level = np.full((y1 - y0, x1 - x0), -1, dtype=np.int16)
         for r, g in parts:
             sl = (slice(r.y - y0, r.y - y0 + r.h), slice(r.x - x0, r.x - x0 + r.w))
             walk[sl] = ((g & BLOCK_WALK) == 0) & (g != NO_DATA)
+            shot[sl] = ((g & BLOCK_MISSILE) == 0) & (g != NO_DATA)
             level[sl] = r.level
-        return LocalMap(x0, y0, walk, level, [r for r, _ in parts])
+        return LocalMap(x0, y0, walk, level, [r for r, _ in parts], shot)

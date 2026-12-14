@@ -486,8 +486,8 @@ def test_town_sells_before_buying_and_guards_low_gold() -> None:
     t2.log_path = os.path.join(tempfile.mkdtemp(), "town_low_gold.jsonl")
     opened_vendors = []
     orig_open = t2.open_trade
-    t2.open_trade = lambda npc, tries=3: (opened_vendors.append(npc)
-                                         or orig_open(npc, tries))
+    t2.open_trade = lambda npc, tries=3, once_per_game=False: (opened_vendors.append(npc)
+                                         or orig_open(npc, tries, once_per_game))
 
     inv2, plan2, need2 = t2.plan("town")
     check("48g with no sell plans 0 supplies (hp=0, mp=0, tp=0, id=0)",

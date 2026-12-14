@@ -146,6 +146,40 @@ def test_offscreen_target_is_approached_not_shot_at_the_edge():
     c = tac.choose([far, near], (20, 20))
     assert c.action == "cast" and c.target.unit_id == 1
 
+
+def test_behind_a_wall_anything_in_sight_is_shot_not_only_close_ones():
+    """2026-12-13 23:36 live: 28 s walking round a wall (9 moves) for the
+    priority target before the first cast."""
+    tac, moves = make(Map(wall_x=30))
+    c = tac.choose([T(3, 58, 40, 20), T(1, 19, 20, 55)], (20, 20))
+    assert c.action == "cast" and c.target.unit_id == 1, c
+    assert "in sight (35 away)" in c.reason and not moves
+
+
+def test_the_missile_bit_is_logged_once_where_the_walking_map_has_a_wall():
+    import logging
+    seen = []
+
+    class H(logging.Handler):
+        def emit(self, rec):
+            seen.append(rec.getMessage())
+    m = Map(wall_x=30)
+    m.shot = np.ones((60, 60), bool)          # water: missiles go over
+    tac, _ = make(m)
+    from bot.memory import d2r_tactics
+    lg = d2r_tactics.logger
+    h, old = H(), lg.level
+    lg.addHandler(h)
+    lg.setLevel(logging.INFO)
+    try:
+        for _ in range(3):
+            tac.choose([T(3, 58, 40, 20)], (20, 20))
+    finally:
+        lg.removeHandler(h)
+        lg.setLevel(old)
+    said = [x for x in seen if "missile bit" in x]
+    assert len(said) == 1 and said[0].endswith("the shot is clear"), said
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

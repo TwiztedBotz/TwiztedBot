@@ -268,6 +268,24 @@ class Tactics:
             return None
         return line_clear(m.walk, m.x0, m.y0, player_xy, target_xy)
 
+    def _note_missile_los(self, t, player_xy) -> None:
+        """Once per target: what the missile collision bit (BLOCK_MISSILE)
+        says where the walking map has a wall in the way -- data on whether
+        Fire Ball could go over it. Not acted on (unverified)."""
+        said = self.__dict__.setdefault("_missile_said", set())
+        if t.unit_id in said:
+            return
+        said.add(t.unit_id)
+        m = self.local_map()
+        shot = getattr(m, "shot", None) if m is not None else None
+        if shot is None or getattr(t, "world", None) is None:
+            return
+        clear = line_clear(shot, m.x0, m.y0, player_xy, t.world)
+        logger.info("TACTICS: %s -- the walking map has a wall in the way; "
+                    "the missile bit (0x4) says the shot is %s",
+                    describe(t.type_id, self.flags(t.unit_id)),
+                    {True: "clear", False: "blocked", None: "unknown"}[clear])
+
     # ---- bookkeeping -----------------------------------------------------
     def ignored(self, unit_id: int) -> bool:
         until = self._ignored.get(unit_id)
@@ -431,16 +449,24 @@ class Tactics:
         # a row. Get it on screen first, like a target behind a wall.
         offscreen = getattr(best, "confidence", 1.0) < 1.0
         if best_los is False or offscreen:
-            close = [r for r in info if r[2] is not False
-                     and r[3] <= CLOSE_TILES
-                     and getattr(r[0], "confidence", 1.0) >= 1.0]
-            if close:
-                t = close[0][0]
-                return Choice(t, "cast", "in sight and close while the "
-                              "priority target is "
+            if best_los is False:
+                self._note_missile_los(best, player_xy)
+            seen = [r for r in info if r[2] is not False
+                    and getattr(r[0], "confidence", 1.0) >= 1.0
+                    and r[0] is not best]
+            # closest first; before 2026-12-14 only within CLOSE_TILES, and
+            # the bot walked round a wall for the priority target with
+            # monsters in sight (23:36 live: 28 s, 9 moves, no cast)
+            seen.sort(key=lambda r: r[3])
+            if seen:
+                t = seen[0][0]
+                return Choice(t, "cast", ("in sight and close" if
+                                          seen[0][3] <= CLOSE_TILES else
+                                          f"in sight ({seen[0][3]:.0f} away)")
+                              + " while the priority target is "
                               + ("off screen" if offscreen
                                  else "behind a wall"),
-                              close[0][1], close[0][2])
+                              seen[0][1], seen[0][2])
             if offscreen and best_los is not False:
                 return Choice(best, "move", "off screen: closing in",
                               best_tier, best_los)

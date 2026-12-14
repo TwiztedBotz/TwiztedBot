@@ -891,11 +891,29 @@ class MemTown:
         return {NPCS[npc]["cls"]} | set(NPCS[npc].get("also", ()))
 
     # ------------------------------------------------------------ NPCs
-    def open_trade(self, npc: str, tries: int = 4) -> Optional[int]:
+    def open_trade(self, npc: str, tries: int = 4,
+                   once_per_game: bool = False) -> Optional[int]:
         """Walk to the NPC, click it, pick Trade. Returns the NPC's unit
-        address (its inventory holds the stock) or None."""
+        address (its inventory holds the stock) or None.
+
+        once_per_game: an optional visit (repair, gear shopping). When the
+        NPC was not reached once this game, it is not looked for again until
+        the next game. 2026-12-13 23:35-01:09: Hratli was not reached 13
+        times (12 of them never seen), 30 s each, often twice a trip."""
+        game = getattr(self.nav, "_game", None)
+        missed = self.__dict__.setdefault("_vendor_missed", set())
+        if once_per_game and (game, npc) in missed:
+            told = self.__dict__.setdefault("_vendor_missed_told", set())
+            if (game, npc) not in told:
+                told.add((game, npc))
+                logger.info("TOWN: %s was not reached earlier this game -- "
+                            "not looking again until the next game",
+                            npc.title())
+            return None
         cls_set = self._npc_classes(npc)
         if not self.walk_to(UNIT_MONSTER, cls_set, near=4.5):
+            if once_per_game and not self.interrupted():
+                missed.add((game, npc))
             return None
         for attempt in range(tries):
             if self.interrupted():
@@ -1813,7 +1831,7 @@ class MemTown:
         for npc in remaining:
             if self.interrupted():
                 return
-            addr = self.open_trade(npc)
+            addr = self.open_trade(npc, once_per_game=True)
             if addr is None:
                 continue
             self._shop_open_vendor(npc, addr, rep)
@@ -2889,7 +2907,7 @@ class MemTown:
         want_belt = bool(no_belt and (inv.gold >= 100
                                       or (plan and plan.sell)))
         if plan and (plan.sell or want_repair or want_belt):
-            npc = self.open_trade(repair_npc)
+            npc = self.open_trade(repair_npc, once_per_game=True)
             if npc is None:
                 rep.fail(f"could not open trade with {repair_npc.title()}")
             else:
