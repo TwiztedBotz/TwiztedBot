@@ -208,6 +208,71 @@ def test_a_corpse_that_stays_is_tried_twice_a_game_not_every_tick():
         fsm.logger.setLevel(old)
 
 
+def test_the_bot_does_not_leave_town_without_its_corpse():
+    """2026-12-18 09:29-09:31 ET: one round of clicks failed, the bot spent
+    the last gold on a staff and a sash and walked into Blood Moor."""
+    from bot import fsm
+    from bot.fsm import BotEngine
+    e = _engine((5047.5, 5042.5), (5050.0, 5042.0), needs_pickup=True,
+                picks_up=False)
+    paused = []
+    e.pause = lambda: paused.append(1)
+    e.cfg = types.SimpleNamespace(keys=types.SimpleNamespace(pause="home"))
+    old = fsm.logger.level
+    fsm.logger.setLevel(logging.CRITICAL)
+    real_sleep = fsm.time.sleep
+    fsm.time.sleep = lambda s: None
+    try:
+        BotEngine._collect_corpse_if_needed(e)
+        assert BotEngine._corpse_blocks_leaving(e) is True   # round 2 next
+        assert not paused
+        BotEngine._collect_corpse_if_needed(e)
+        assert BotEngine._corpse_blocks_leaving(e) is True
+        assert paused == [1]                                 # user's turn
+        # resumed with the corpse still there: go on without it
+        assert BotEngine._corpse_blocks_leaving(e) is False
+        assert paused == [1]
+        e.mem_nav._game = 2                                  # a new game
+        assert BotEngine._corpse_blocks_leaving(e) is True
+    finally:
+        fsm.time.sleep = real_sleep
+        fsm.logger.setLevel(old)
+    gone = _engine((5047.5, 5042.5), (5050.0, 5042.0), needs_pickup=True)
+    gone.pause = lambda: paused.append(2)
+    assert BotEngine._collect_corpse_if_needed(gone) is True
+    assert BotEngine._corpse_blocks_leaving(gone) is False
+
+
+def test_corpse_clicks_wait_for_the_new_game_to_settle():
+    import time as _t
+    from bot import fsm
+    from bot.fsm import BotEngine
+    e = _engine((5047.5, 5042.5), (5050.0, 5042.0), needs_pickup=True)
+    e._game_joined_at = _t.monotonic()
+    sleeps = []
+    real_sleep = fsm.time.sleep
+    fsm.time.sleep = lambda s: sleeps.append(s)
+    old = fsm.logger.level
+    fsm.logger.setLevel(logging.CRITICAL)
+    try:
+        assert BotEngine._collect_corpse_if_needed(e) is True
+    finally:
+        fsm.time.sleep = real_sleep
+        fsm.logger.setLevel(old)
+    assert sleeps and 2.5 < sleeps[0] <= 3.0, sleeps
+    # each click is given time: the body clicked at five different spots
+    e2 = _engine((5047.5, 5042.5), (5050.0, 5042.0), needs_pickup=True,
+                 picks_up=False)
+    fsm.time.sleep = lambda s: None
+    fsm.logger.setLevel(logging.CRITICAL)
+    try:
+        BotEngine._collect_corpse_if_needed(e2)
+    finally:
+        fsm.time.sleep = real_sleep
+        fsm.logger.setLevel(old)
+    assert len(e2.clicks) == 5 and len(set(e2.clicks)) == 5, e2.clicks
+
+
 def test_no_objective_is_planned_without_the_level_in_memory():
     from bot import fsm
     from bot.fsm import BotEngine

@@ -1732,6 +1732,8 @@ class BotEngine:
         nav = getattr(self, "mem_nav", None)
         if nav is not None and nav.in_town():
             self._collect_corpse_if_needed()
+            if self._corpse_blocks_leaving():
+                return
         if nav is None or not nav.in_town():
             self.combat.maintain_buffs(force=False)
         self._char_check()
@@ -4526,6 +4528,7 @@ class BotEngine:
                     self.survival.invalidate_town_cache()
                 if hasattr(self.survival, "suspend_for"):
                     self.survival.suspend_for(2.0, "new game town spawn")
+                self._game_joined_at = time.monotonic()
                 self.survival.paused.clear()
                 self._pause_flag.clear()
                 self._transition(State.TOWN_PREP)
@@ -4537,6 +4540,42 @@ class BotEngine:
         self._transition(State.CHICKEN_RECOVERY)
 
     CORPSE_TRIES_PER_GAME = 2     # rounds of 5 clicks
+    CORPSE_SETTLE_SEC = 3.0       # after joining a game, before clicking
+
+    def _corpse_blocks_leaving(self) -> bool:
+        """True while the corpse (with the gear on it) is still in town:
+        another round of clicks next tick, then a pause for the user.
+        2026-12-18 09:29-09:31 ET: one round failed, the bot revived the
+        merc, spent the last gold on a staff and a sash for the "empty"
+        slots and walked into Blood Moor wearing nothing else. A resume
+        while the corpse is still there is taken as "go without it"."""
+        d2r = getattr(self, "d2r", None)
+        try:
+            corpse = d2r.corpse() if d2r is not None else None
+        except Exception:
+            corpse = None
+        if corpse is None:
+            return False
+        game = getattr(getattr(self, "mem_nav", None), "_game", None)
+        if getattr(self, "_corpse_left_ok", object()) == game:
+            return False
+        tries = getattr(self, "_corpse_tries", None)
+        if tries is None or tries[0] != game \
+                or tries[1] < self.CORPSE_TRIES_PER_GAME:
+            return True                  # another round on the next tick
+        self._corpse_left_ok = game
+        logger.error("TOWN: her corpse, with the gear on it, is still in town "
+                     "at %.0f,%.0f after %d rounds of clicks -- pausing. Pick "
+                     "it up (click the body), then press [%s]. Resuming with "
+                     "the corpse still there goes on without it.",
+                     corpse.x, corpse.y, tries[1],
+                     getattr(getattr(getattr(self, "cfg", None), "keys", None),
+                             "pause", "home").upper())
+        try:
+            self.pause()
+        except Exception as exc:
+            logger.warning("pause failed: %s", exc)
+        return True
 
     def _collect_corpse_if_needed(self) -> bool:
         """Pick up the character's corpse in town after a death + rejoin.
@@ -4593,6 +4632,15 @@ class BotEngine:
             if p is None:
                 return False
             dist = ((corpse.x - p.x) ** 2 + (corpse.y - p.y) ** 2) ** 0.5
+        # 2026-12-18 09:29 ET: all five clicks went out within 4 s of the
+        # new game being created (survival was still suspended for the
+        # spawn), 0.6 s apart, and the corpse stayed. Let the game settle
+        # first and give each click time to walk over and pick it up.
+        joined = getattr(self, "_game_joined_at", None)
+        if joined is not None:
+            wait = joined + self.CORPSE_SETTLE_SEC - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
         for attempt in range(5):
             if self._should_stop():
                 return False
@@ -4600,16 +4648,17 @@ class BotEngine:
             if p is None:
                 return False
             sx, sy = d2r.world_to_screen(corpse.x, corpse.y, p.x, p.y)
-            # Nudge slightly across attempts in case the corpse hitbox sits
-            # slightly above/below the projected world point.
-            dy = (0, -18, 18, -32, 32)[attempt]
-            self.input.click(sx, sy + dy, button="left")
-            time.sleep(0.6)
-            corpse = d2r.corpse()
-            if corpse is None:
-                self._needs_corpse_pickup = False
-                logger.info("TOWN: corpse collected successfully")
-                return True
+            # Nudge across attempts in case the corpse's hitbox is not at
+            # the projected world point (a body lies flat and wide).
+            dx, dy = ((0, 0), (0, 18), (-30, 8), (30, 8), (0, -18))[attempt]
+            self.input.click(sx + dx, sy + dy, button="left")
+            for _ in range(15):
+                time.sleep(0.1)
+                corpse = d2r.corpse()
+                if corpse is None:
+                    self._needs_corpse_pickup = False
+                    logger.info("TOWN: corpse collected successfully")
+                    return True
         logger.warning("TOWN: corpse still present after 5 pickup attempts "
                        "(%d/%d this game)", tries[1],
                        self.CORPSE_TRIES_PER_GAME)
