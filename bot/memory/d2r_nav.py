@@ -2377,9 +2377,9 @@ class MemNavigator:
         # Cellar Level 1 -- the room at 12560,5140 was the only one
         # linked to Level 2, the character stood in its centre for five
         # hours, and the only tile loaded was the way back up (8 of 14 rooms
-        # never walked). Where two levels touch, the game lists the next
-        # level's rooms as neighbours without the stairs being there. Once
-        # such a room is reached, the rest of the level is searched.
+        # never walked). Why the game linked that room is not known. Once
+        # such a room is reached with no entrance in it, the rest of the
+        # level is searched.
         checked = self.__dict__.setdefault("_warp_room_checked", set())
         left = [r for r in rooms if (here, target, r.addr) not in checked]
         if left:
@@ -2394,10 +2394,14 @@ class MemNavigator:
             if not near and res.status != "arrived":
                 return res
             checked.add((here, target, r.addr))
+            # ...and ask the game again: after the restart at 09:16 ET the
+            # same game linked a different room (12560,5020) -- the one with
+            # the stairs. The first answer had been cached for five hours.
+            self._warp_rooms.pop((here, target), None)
             logger.info("WARP: no %s entrance loaded in the room at "
-                        "%.0f,%.0f the game links to it -- searching the "
-                        "rest of %s", level_name(target), *r.center,
-                        level_name(here))
+                        "%.0f,%.0f the game links to it -- asking again and "
+                        "searching the rest of %s", level_name(target),
+                        *r.center, level_name(here))
         # where the entrance is is not known: sweep this level until a tile
         # shows up (rooms load as we pass)
         # rooms it could not get to are given up on, as in explore_step: the

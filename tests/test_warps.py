@@ -108,8 +108,10 @@ def test_a_linked_room_without_the_stairs_sends_it_searching():
     nav = Nav(21, [tile(8, 12510, 5131)], [link], (12560.5, 5140.5))
     nav.room_fail = Counter()
     nav.warp_dest[(21, 8, 12510, 5131)] = 20       # the way back up
+    nav._warp_rooms[(21, 22)] = [link]             # the cached answer
     res = nav.warp_step(22)
     assert res.moved, res
+    assert (21, 22) not in nav._warp_rooms         # asked again next time
     assert nav.moves[-1][0] == other.center, nav.moves
     assert "looking for" in nav.moves[-1][1]
     assert not nav.clicks
