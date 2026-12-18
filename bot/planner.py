@@ -168,29 +168,29 @@ def pick_farm_area(farm_rules: Sequence[FarmRule], difficulty: int,
 
 DEFAULT_QUESTS = [
     # ---- Act 1 ------------------------------------------------------
-    Quest("den_of_evil", 1, 8, {"normal": 5, "nightmare": 45, "hell": 91},
+    Quest("den_of_evil", 1, 8, {"normal": 5, "nightmare": 30, "hell": 73},
           "1 skill point", npc="akara", claim="talk"),
-    Quest("blood_raven", 1, 17, {"normal": 6, "nightmare": 45, "hell": 80},
+    Quest("blood_raven", 1, 17, {"normal": 6, "nightmare": 30, "hell": 74},
           "free Rogue mercenary", npc="kashya", claim="talk, then hire"),
-    Quest("cain", 1, 5, {"normal": 8, "nightmare": 45, "hell": 80},
+    Quest("cain", 1, 5, {"normal": 8, "nightmare": 32, "hell": 62},
           "Cain identifies for free; Akara's reward", npc="akara",
           claim="talk"),
-    Quest("countess", 1, 25, {"normal": 10, "nightmare": 45, "hell": 80},
+    Quest("countess", 1, 25, {"normal": 10, "nightmare": 36, "hell": 73},
           "runes (rune collection)"),
     Quest("tools_of_the_trade", 1, 28,
-          {"normal": 13, "nightmare": 45, "hell": 80},
+          {"normal": 13, "nightmare": 34, "hell": 64},
           "Charsi imbues one item", npc="charsi", claim="talk"),
-    Quest("andariel", 1, 37, {"normal": 15, "nightmare": 50, "hell": 75},
+    Quest("andariel", 1, 37, {"normal": 15, "nightmare": 37, "hell": 67},
           "Act 2", boss=True),
     # ---- Act 2 ------------------------------------------------------
     # The cube first: Halls of the Dead are level 12-13 monsters, and the
     # Horadric Staff and Khalim's Will are both made in it. Not main: a
     # character found past Act 2 is not assumed to have it -- the script
     # sees whether it is carried or stashed.
-    Quest("horadric_cube", 2, 60, {"normal": 15, "nightmare": 47,
-                                   "hell": 80},
+    Quest("horadric_cube", 2, 60, {"normal": 15, "nightmare": 39,
+                                   "hell": 76},
           "the Horadric Cube (staff, Khalim's Will, recipes)"),
-    Quest("radament", 2, 49, {"normal": 18, "nightmare": 48, "hell": 91},
+    Quest("radament", 2, 49, {"normal": 18, "nightmare": 38, "hell": 69},
           "1 skill point (book)"),
     # The staff before the amulet: Maggot Lair hangs off the Far Oasis, on
     # the way to the Lost City and the Valley of Snakes. User, 2026-11-23:
@@ -198,66 +198,66 @@ DEFAULT_QUESTS = [
     # first and the staff had to wait for it. The staff script fetches the
     # Staff of Kings, then the Viper Amulet, then makes the staff; the
     # Tainted Sun is then only Drognan.
-    Quest("horadric_staff", 2, 64, {"normal": 19, "nightmare": 50,
-                                    "hell": 80},
+    Quest("horadric_staff", 2, 64, {"normal": 19, "nightmare": 40,
+                                    "hell": 79},
           "Horadric Staff: opens Tal Rasha's tomb", main=True,
           requires=["horadric_cube"]),
-    Quest("tainted_sun", 2, 61, {"normal": 19, "nightmare": 50, "hell": 80},
+    Quest("tainted_sun", 2, 61, {"normal": 19, "nightmare": 41, "hell": 77},
           "Viper Amulet (staff part)", main=True),
-    Quest("arcane_sanctuary", 2, 74, {"normal": 21, "nightmare": 52,
-                                      "hell": 80},
+    Quest("arcane_sanctuary", 2, 74, {"normal": 21, "nightmare": 42,
+                                      "hell": 73},
           "way to the Summoner", main=True,
           requires=["tainted_sun"]),       # the palace opens after it
-    Quest("summoner", 2, 74, {"normal": 21, "nightmare": 52, "hell": 80},
+    Quest("summoner", 2, 74, {"normal": 21, "nightmare": 42, "hell": 73},
           "way to Tal Rasha's tomb", main=True,
           requires=["arcane_sanctuary"]),
     # after Duriel, Jerhyn: Meshif only sails east once he has been told
-    Quest("duriel", 2, 73, {"normal": 22, "nightmare": 54, "hell": 78},
+    Quest("duriel", 2, 73, {"normal": 22, "nightmare": 43, "hell": 74},
           "Act 3", boss=True, npc="jerhyn", claim="talk",
           requires=["horadric_staff", "summoner"]),
     # ---- Act 3 ------------------------------------------------------
-    Quest("golden_bird", 3, 76, {"normal": 23, "nightmare": 55, "hell": 91},
+    Quest("golden_bird", 3, 76, {"normal": 23, "nightmare": 43, "hell": 73},
           "potion of life (+20 life)", npc="cain", claim="talk"),
-    Quest("gidbinn", 3, 78, {"normal": 23, "nightmare": 55, "hell": 91},
+    Quest("gidbinn", 3, 78, {"normal": 23, "nightmare": 44, "hell": 74},
           "a ring from Asheara", npc="ormus", claim="talk"),
-    Quest("lam_esen", 3, 94, {"normal": 24, "nightmare": 55, "hell": 91},
+    Quest("lam_esen", 3, 94, {"normal": 24, "nightmare": 47, "hell": 79},
           "5 stat points", npc="alkor", claim="talk"),
     # The council first: Khalim's Flail, the fourth part of the Will, drops
     # from them. It used to be the other way round (the temple needed the
     # Will), a deadlock -- neither could ever be done.
-    Quest("blackened_temple", 3, 83, {"normal": 25, "nightmare": 56,
-                                      "hell": 80},
+    Quest("blackened_temple", 3, 83, {"normal": 25, "nightmare": 48,
+                                      "hell": 76},
           "the council (drops Khalim's Flail)", main=True),
     # No requires: the eye, brain and heart can be picked up any time (on
     # the way to other quests -- user, 2026-12-13), and the script's own
     # flail step is the council fight.
-    Quest("khalims_will", 3, 85, {"normal": 25, "nightmare": 56,
-                                  "hell": 80},
+    Quest("khalims_will", 3, 85, {"normal": 25, "nightmare": 44,
+                                  "hell": 73},
           "Khalim's Will: breaks the Compelling Orb", main=True),
-    Quest("mephisto", 3, 102, {"normal": 25, "nightmare": 56, "hell": 80},
+    Quest("mephisto", 3, 102, {"normal": 25, "nightmare": 49, "hell": 77},
           "Act 4", boss=True, requires=["khalims_will",
                                         "blackened_temple"]),
     # ---- Act 4 ------------------------------------------------------
-    Quest("izual", 4, 105, {"normal": 24, "nightmare": 55, "hell": 91},
+    Quest("izual", 4, 105, {"normal": 24, "nightmare": 50, "hell": 77},
           "2 skill points", npc="tyrael", claim="talk"),
-    Quest("hellforge", 4, 107, {"normal": 27, "nightmare": 58, "hell": 91},
+    Quest("hellforge", 4, 107, {"normal": 27, "nightmare": 51, "hell": 79},
           "gems from the Hellforge"),
-    Quest("diablo", 4, 108, {"normal": 28, "nightmare": 60, "hell": 82},
+    Quest("diablo", 4, 108, {"normal": 28, "nightmare": 52, "hell": 79},
           "Act 5", boss=True),
     # ---- Act 5 ------------------------------------------------------
-    Quest("shenk", 5, 110, {"normal": 29, "nightmare": 68, "hell": 91},
+    Quest("shenk", 5, 110, {"normal": 29, "nightmare": 52, "hell": 74},
           "Larzuk sockets one item", npc="larzuk", claim="talk"),
-    Quest("rescue_barbarians", 5, 111, {"normal": 30, "nightmare": 68,
-                                        "hell": 91},
+    Quest("rescue_barbarians", 5, 111, {"normal": 30, "nightmare": 53,
+                                        "hell": 75},
           "three runes from Qual-Kehk", npc="qual_kehk", claim="talk"),
-    Quest("anya", 5, 114, {"normal": 34, "nightmare": 68, "hell": 91},
+    Quest("anya", 5, 114, {"normal": 34, "nightmare": 55, "hell": 77},
           "+10 all resistances (scroll)", npc="malah", claim="talk"),
-    Quest("nihlathak", 5, 124, {"normal": 36, "nightmare": 69, "hell": 91},
+    Quest("nihlathak", 5, 124, {"normal": 36, "nightmare": 58, "hell": 78},
           "Anya personalizes an item", npc="anya", claim="talk",
           requires=["anya"]),
-    Quest("ancients", 5, 120, {"normal": 38, "nightmare": 69, "hell": 88},
+    Quest("ancients", 5, 120, {"normal": 38, "nightmare": 62, "hell": 81},
           "way to the Worldstone Keep (level 20/40/60 needed)", main=True),
-    Quest("baal", 5, 132, {"normal": 38, "nightmare": 70, "hell": 90},
+    Quest("baal", 5, 132, {"normal": 38, "nightmare": 60, "hell": 79},
           "next difficulty", boss=True, requires=["ancients"]),
 ]
 
@@ -339,8 +339,8 @@ def merge_quests(saved: List[dict]) -> List["Quest"]:
 
 @dataclass
 class Progression:
-    level_for_nightmare: int = 45
-    level_for_hell: int = 72
+    level_for_nightmare: int = 30
+    level_for_hell: int = 61
     farm: List[FarmRule] = field(default_factory=lambda: list(DEFAULT_FARM))
     quests: List[Quest] = field(default_factory=lambda: list(DEFAULT_QUESTS))
     side_quests_enabled: bool = True
@@ -618,12 +618,23 @@ def _blocked_by(q: "Quest", cp: "CharProgress") -> List[str]:
     return blocked
 
 
+# Nightmare and Hell: a quest's area may be this many levels above the
+# character. 2026-12-14 Sparky (Fire Ball) cleared Nightmare Andariel at
+# about 37 (Catacombs Level 4: monster level 43) while the planner still
+# asked 45-50 for Nightmare Act 1. Quest levels in progression.json are the
+# area's monster level minus this too (never under the Normal level).
+HIGHER_DIFF_GAP = 6
+
+
 def _area_need(q: "Quest", difficulty: int,
                area_gap: Optional[int]) -> Optional[int]:
     """The character level the quest's area asks for (its monster level
-    minus area_gap), or None."""
+    minus area_gap -- HIGHER_DIFF_GAP at least in Nightmare and Hell), or
+    None."""
     if area_gap is None:
         return None
+    if difficulty > 0:
+        area_gap = max(area_gap, HIGHER_DIFF_GAP)
     from .area_levels import area_level
     alvl = area_level(q.area, difficulty)
     return (alvl - area_gap) if alvl else None
