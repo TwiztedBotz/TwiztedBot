@@ -1419,11 +1419,15 @@ def test_skill_tree_dropped_open_and_close():
                 if abs(x - tx) < 20 and abs(y - ty) < 15:
                     self.tab = i
                     return
-            fb = SORC_SKILLS["fire_ball"]
-            sx, sy = self.ui.skill_plus_xy(fb)
-            if fb.tree == self.tab and abs(x - sx) < 25 and abs(y - sy) < 25 and self.s[5] > 0:
-                self.s[5] -= 1
-                self.learned = "fire_ball"
+            # any Sorceress cell (2026-12-17: the plan comes from the build
+            # guide, so the level-19 skill is the guide's, not Fire Ball)
+            for name, cell in SORC_SKILLS.items():
+                sx, sy = self.ui.skill_plus_xy(cell)
+                if (cell.tree == self.tab and abs(x - sx) < 25
+                        and abs(y - sy) < 25 and self.s[5] > 0):
+                    self.s[5] -= 1
+                    self.learned = name
+                    return
 
         def stats(self):
             return dict(self.s)
@@ -1431,15 +1435,17 @@ def test_skill_tree_dropped_open_and_close():
     orig_sleep = prog.time.sleep
     prog.time.sleep = lambda s: None
     try:
-        # 1. Dropped initial 't' at level 19 -> retry re-opens, spends fire_ball, closes tree
+        # 1. Dropped initial 't' at level 19 -> retry re-opens, spends the plan's point, closes tree
         cfg = BotConfig()
         cfg.auto_spend_points = True
         g1 = _FakeGame(drop_first_t=True, locked=False)
         pm1 = ProgressionManager(cfg, g1)
         pm1.mem_stats = g1.stats
+        want = prog.choose_skills(pm1.plan, 19, 1)[0]
         spent = pm1.spend_all(19)
-        check("level 19 dropped initial T recovers, spends fire_ball, and closes tree",
-              spent == 1 and g1.s[5] == 0 and g1.learned == "fire_ball"
+        check("level 19 dropped initial T recovers, spends the plan's skill, "
+              "and closes tree",
+              spent == 1 and g1.s[5] == 0 and g1.learned == want
               and not g1.tree_open and not g1.char_open and "space" in g1.keys,
               (spent, g1.s, g1.learned, g1.tree_open, g1.keys))
 
@@ -1546,7 +1552,7 @@ def test_act1_to_5_npcs_and_act2_potion_vendor():
     mt.merc_needed = lambda: False
     mt.merc_gear = lambda r: 0
     mt.open_trade = lambda npc, tries=3, once_per_game=False: (opened.append(npc), 0x1000)[1]
-    mt.buy = lambda addr, codes, count, rep: (bought.append((opened[-1], codes, count)), 0)[1]
+    mt.buy = lambda addr, codes, count, rep, shift_ok=True: (bought.append((opened[-1], codes, count)), 0)[1]
     mt.run()
     check("Act 2 town trip buys HP & MP potions from Drognan",
           opened == ["drognan"] and any(b[0] == "drognan" for b in bought),
