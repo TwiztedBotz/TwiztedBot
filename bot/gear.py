@@ -45,14 +45,16 @@ S = dict(STR=0, ENE=1, DEX=2, VIT=3, MAXHP=7, MAXMANA=9, ED_DEF=16,
          ALL_RES=0x7FFF)
 
 # One point of each stat, in "score points". Tuned for leveling a caster;
-# a build profile can override any of them.
+# a build profile can override any of them. Magic find is worth more than
+# life, point for point (user, 2026-12-17: "I think we make mf higher than
+# life" -- a magic belt with +39 life had scored 58 to Goldwrap's 49).
 CASTER_WEIGHTS: Dict[int, float] = {
     S["STR"]: 1.0, S["ENE"]: 0.8, S["DEX"]: 0.5, S["VIT"]: 1.6,
     S["MAXHP"]: 1.0, S["MAXMANA"]: 0.8, S["HP_PCT"]: 1.5, S["MP_PCT"]: 1.0,
     S["FIRE_RES"]: 0.6, S["LIGHT_RES"]: 0.6, S["COLD_RES"]: 0.6,
     S["POIS_RES"]: 0.4, S["HP_REGEN"]: 1.0, S["MANA_REGEN"]: 0.3,
     S["FCR"]: 1.2, S["FRW"]: 0.6, S["FHR"]: 0.4, S["FBR"]: 0.1,
-    S["IAS"]: 0.05, S["MAGIC_FIND"]: 0.5, S["GOLD_FIND"]: 0.15,
+    S["IAS"]: 0.05, S["MAGIC_FIND"]: 1.2, S["GOLD_FIND"]: 0.15,
     S["EXP"]: 2.0, S["LAK"]: 1.0, S["MAK"]: 1.5, S["LEECH_HP"]: 0.5,
     S["LEECH_MP"]: 1.5, S["AR"]: 0.02, S["LIGHT_RADIUS"]: 0.5,
     S["DR"]: 1.0, S["MDR"]: 0.8, S["DR_PCT"]: 1.0, S["THORNS"]: 0.1,
@@ -64,7 +66,7 @@ MELEE_WEIGHTS: Dict[int, float] = {
     S["FIRE_RES"]: 0.7, S["LIGHT_RES"]: 0.7, S["COLD_RES"]: 0.7,
     S["POIS_RES"]: 0.4, S["HP_REGEN"]: 1.0, S["MANA_REGEN"]: 0.1,
     S["FCR"]: 0.1, S["FRW"]: 0.8, S["FHR"]: 0.8, S["FBR"]: 0.4,
-    S["IAS"]: 2.0, S["MAGIC_FIND"]: 0.4, S["GOLD_FIND"]: 0.15,
+    S["IAS"]: 2.0, S["MAGIC_FIND"]: 1.2, S["GOLD_FIND"]: 0.15,
     S["EXP"]: 2.0, S["LAK"]: 1.0, S["MAK"]: 0.5, S["LEECH_HP"]: 3.0,
     S["LEECH_MP"]: 2.0, S["AR"]: 0.15, S["LIGHT_RADIUS"]: 0.3,
     S["ED_DMG"]: 1.2, S["ED_MIN"]: 0.6, S["CRUSHING_BLOW"]: 3.5,
@@ -78,7 +80,7 @@ HYBRID_WEIGHTS: Dict[int, float] = {
     S["FIRE_RES"]: 0.65, S["LIGHT_RES"]: 0.65, S["COLD_RES"]: 0.65,
     S["POIS_RES"]: 0.4, S["HP_REGEN"]: 1.0, S["MANA_REGEN"]: 0.2,
     S["FCR"]: 0.9, S["FRW"]: 0.7, S["FHR"]: 0.6, S["FBR"]: 0.25,
-    S["IAS"]: 1.2, S["MAGIC_FIND"]: 0.45, S["GOLD_FIND"]: 0.15,
+    S["IAS"]: 1.2, S["MAGIC_FIND"]: 1.2, S["GOLD_FIND"]: 0.15,
     S["EXP"]: 2.0, S["LAK"]: 1.0, S["MAK"]: 1.0, S["LEECH_HP"]: 1.8,
     S["LEECH_MP"]: 1.5, S["AR"]: 0.08, S["LIGHT_RADIUS"]: 0.4,
     S["ED_DMG"]: 0.8, S["CRUSHING_BLOW"]: 2.0, S["DEADLY_STRIKE"]: 1.5,
