@@ -1461,10 +1461,13 @@ class BotEngine:
         from .memory.d2r_map import level_name
         obj = getattr(self, "objective", None)
         if obj is None or getattr(obj, "kind", None) != "farm" \
-                or seg.area is None or seg.area != getattr(obj, "area", None):
+                or seg.area is None:
             return
         nav = getattr(self, "mem_nav", None)
         key = (getattr(nav, "_game", None), seg.area)
+        if seg.area != getattr(obj, "area", None):
+            self._farm_transit_stall(key, seg, obj)
+            return
         if not seg.chickened and self._farm_too_slow(key, seg):
             return
         counts = self.__dict__.setdefault("_farm_empty", {})
@@ -1482,6 +1485,42 @@ class BotEngine:
             runner = getattr(self, "runner", None)
             if runner is not None:
                 runner.level_cleared = seg.area
+
+    FARM_STALL_RUNS = 8          # runs in a row in one level on the way
+    FARM_STALL_SEC = 180.0       # ... lasting this long, no kill, no xp
+
+    def _farm_transit_stall(self, key, seg, obj) -> bool:
+        """Runs that end in the same level on the way to the farm level,
+        none with a kill or experience: start a new game (a new map).
+        2026-12-17 23:11 ET to 12-18 04:35 ET: about 4,000 runs of 2-20 s
+        in Tower Cellar Level 1 on the way to Level 5, not one kill -- the
+        farm-level rules (_farm_too_slow, FARM_EMPTY_RUNS) only watch the
+        farm level itself, so nothing ever restarted."""
+        from .memory.d2r_map import level_name
+        st = self.__dict__.setdefault("_farm_stall", {})
+        for k in [k for k in st if k != key]:
+            del st[k]                    # another level or game: start over
+        if seg.chickened or seg.xp is None:
+            return False
+        if seg.kills or seg.xp:
+            st.pop(key, None)
+            return False
+        runs, secs = st.get(key, (0, 0.0))
+        runs += 1
+        secs += float(seg.seconds or 0.0)
+        if runs < self.FARM_STALL_RUNS or secs < self.FARM_STALL_SEC:
+            st[key] = (runs, secs)
+            return False
+        st.pop(key, None)
+        logger.info("FARM: %d runs (%.0f s) in %s on the way to %s, no kill "
+                    "and no experience: starting a new game", runs, secs,
+                    level_name(seg.area),
+                    level_name(getattr(obj, "area", None)))
+        runner = getattr(self, "runner", None)
+        if runner is not None:
+            runner.level_cleared = seg.area
+            self._farm_force_restart = True
+        return True
 
     def _finish_learning_session(self) -> None:
         """Close the open area and fight, log the scoreboard, save it."""

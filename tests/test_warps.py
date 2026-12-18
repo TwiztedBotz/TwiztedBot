@@ -83,6 +83,46 @@ def test_walks_to_the_entrance_room_then_clicks_the_tile():
     assert nav._warp_click[1] == (2, 13, 620, 618)
 
 
+def test_a_linked_room_without_the_stairs_sends_it_searching():
+    """2026-12-17 23:11 ET to 12-18 04:30 ET, Tower Cellar Level 1: the game
+    linked one room to Level 2, the character stood in its centre for five
+    hours and the only tile loaded was the way back up. Reached and empty,
+    the room no longer holds the bot: the rest of the level is searched."""
+    import math
+    from collections import Counter
+    link = RoomRect(addr=1, level=21, x=12540, y=5120, w=40, h=40)
+    other = RoomRect(addr=2, level=21, x=12600, y=5200, w=40, h=40)
+
+    class Nav(FakeNav):
+        def move_toward(self, goal, why=""):
+            self.moves.append((goal, why))
+            if math.hypot(goal[0] - self.player_xy[0],
+                          goal[1] - self.player_xy[1]) < 2:
+                return NavResult("blocked", False,
+                                 detail=f"{why}: already there")
+            return NavResult("moved", True, detail=why)
+
+        def _sweep_todo(self, here, p):
+            return [other]
+
+    nav = Nav(21, [tile(8, 12510, 5131)], [link], (12560.5, 5140.5))
+    nav.room_fail = Counter()
+    nav.warp_dest[(21, 8, 12510, 5131)] = 20       # the way back up
+    res = nav.warp_step(22)
+    assert res.moved, res
+    assert nav.moves[-1][0] == other.center, nav.moves
+    assert "looking for" in nav.moves[-1][1]
+    assert not nav.clicks
+    nav.moves.clear()
+    nav.warp_step(22)                              # straight to the search
+    assert nav.moves and nav.moves[0][0] == other.center, nav.moves
+    # still far from the linked room: it walks there first, as before
+    nav2 = Nav(21, [], [link], (12300, 5000))
+    nav2.room_fail = Counter()
+    nav2.warp_step(22)
+    assert nav2.moves[0][0] == link.center
+
+
 def test_a_tile_known_to_lead_elsewhere_is_skipped():
     nav = FakeNav(3, [tile(5, 50, 50), tile(9, 400, 400)], [], (45, 45))
     nav.warp_dest[(3, 5, 50, 50)] = 17           # that one is not the cave

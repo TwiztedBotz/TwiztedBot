@@ -920,6 +920,7 @@ class MemNavigator:
         self._warp_tries.clear()
         self._warp_rooms.clear()
         self.__dict__.get("_warp_miss", {}).clear()
+        self.__dict__.get("_warp_room_checked", set()).clear()
         self._border_prog.clear()
         self._warp_click = None
         self._warp_click_lift = None
@@ -1800,6 +1801,7 @@ class MemNavigator:
         return out
 
     WARP_CLICK_RANGE = 6.0
+    WARP_ROOM_REACHED = 8.0       # this close to a linked room's centre
     WARP_LIFTS = (45, 20, 70, 0, 95, -15)
 
     OBJECT_ENTRANCE_REACH = 10.0
@@ -2370,15 +2372,32 @@ class MemNavigator:
                     break
             return NavResult("moved", True,
                              detail=f"entering {level_name(target)}")
-        if rooms:
-            r = min(rooms, key=lambda r: math.hypot(r.center[0] - p.x,
-                                                    r.center[1] - p.y))
+        # Rooms the game links to the target, reached without an entrance
+        # tile loaded in them: 2026-12-17 23:11 ET to 12-18 04:30 ET, Tower
+        # Cellar Level 1 -- the room at 12560,5140 was the only one
+        # linked to Level 2, the character stood in its centre for five
+        # hours, and the only tile loaded was the way back up (8 of 14 rooms
+        # never walked). Where two levels touch, the game lists the next
+        # level's rooms as neighbours without the stairs being there. Once
+        # such a room is reached, the rest of the level is searched.
+        checked = self.__dict__.setdefault("_warp_room_checked", set())
+        left = [r for r in rooms if (here, target, r.addr) not in checked]
+        if left:
+            r = min(left, key=lambda r: math.hypot(r.center[0] - p.x,
+                                                   r.center[1] - p.y))
             res = self.move_toward(r.center, why=f"to the "
                                    f"{level_name(target)} entrance")
-            if not res.moved and res.status == "arrived":
-                return NavResult("blocked", moved=False,
-                                 detail=f"{level_name(target)} entrance not clickable")
-            return res
+            if res.moved:
+                return res
+            near = math.hypot(r.center[0] - p.x, r.center[1] - p.y) <= \
+                self.WARP_ROOM_REACHED
+            if not near and res.status != "arrived":
+                return res
+            checked.add((here, target, r.addr))
+            logger.info("WARP: no %s entrance loaded in the room at "
+                        "%.0f,%.0f the game links to it -- searching the "
+                        "rest of %s", level_name(target), *r.center,
+                        level_name(here))
         # where the entrance is is not known: sweep this level until a tile
         # shows up (rooms load as we pass)
         # rooms it could not get to are given up on, as in explore_step: the
@@ -2395,6 +2414,8 @@ class MemNavigator:
                 self.room_fail[r.addr] += 1
             return res
         self.visited[here] = set()
+        for k in [k for k in checked if k[0] == here and k[1] == target]:
+            checked.discard(k)
         try:
             lvl = self.maps.level_addr()
             for r in (self.maps.level_rooms(lvl) if lvl else []):

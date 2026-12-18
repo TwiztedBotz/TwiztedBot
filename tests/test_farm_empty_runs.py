@@ -134,6 +134,55 @@ def test_the_rate_check_can_be_turned_off_in_tuning():
         fsm.logger.setLevel(old)
 
 
+def _transit(segs, farm=25):
+    from bot.fsm import BotEngine
+    e = _engine(area=farm)
+    here = [None]
+    e.mem_nav = NS(_game=1, area=lambda: here[0])
+    fired = []
+    for s in segs:
+        here[0] = s.area
+        e.runner.level_cleared = None
+        e._farm_force_restart = False
+        BotEngine._note_farm_yield(e, s)
+        fired.append(e.runner.level_cleared == s.area)
+    return e, fired
+
+
+def test_stuck_on_the_way_to_the_farm_level_starts_a_new_game():
+    """2026-12-17 23:11 ET to 12-18 04:30 ET: runs of 2-20 s in Tower Cellar
+    Level 1 on the way to Level 5, no kill for five hours, no restart."""
+    from bot.fsm import BotEngine
+    fsm, old = _quiet()
+    try:
+        e, fired = _transit([seg(area=21, seconds=25.0)] * 8)
+        assert fired == [False] * 7 + [True], fired
+        assert BotEngine._farm_level_emptied(e) is True
+        # short runs: three minutes of them, not eight runs
+        _e, fired = _transit([seg(area=21, seconds=5.0)] * 40)
+        assert fired.index(True) == 35, fired
+    finally:
+        fsm.logger.setLevel(old)
+
+
+def test_transit_with_kills_or_moving_on_does_not_restart():
+    fsm, old = _quiet()
+    try:
+        runs = [seg(area=21, seconds=30.0)] * 5 + \
+            [seg(area=21, seconds=30.0, kills=2, xp=900)] + \
+            [seg(area=21, seconds=30.0)] * 5
+        _e, fired = _transit(runs)
+        assert not any(fired), fired
+        runs = [seg(area=20, seconds=30.0)] * 5 + \
+            [seg(area=21, seconds=30.0)] * 5 + [seg(area=22, seconds=30.0)] * 5
+        _e, fired = _transit(runs)
+        assert not any(fired), fired
+        _e, fired = _transit([seg(area=21, seconds=30.0, xp=None)] * 12)
+        assert not any(fired), fired
+    finally:
+        fsm.logger.setLevel(old)
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))
