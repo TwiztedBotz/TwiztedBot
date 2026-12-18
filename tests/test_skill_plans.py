@@ -38,25 +38,31 @@ def test_fire_ball_build_gets_the_fire_plan():
     check("no override -> cfg.build", plan_key_for(
         NS(build="orb", build_override="auto")) == "orb")
     check("an override without a plan of its own -> cfg.build",
-          plan_key_for(NS(build="blizzard", build_override="hammerdin"))
+          plan_key_for(NS(build="blizzard", build_override="hydra"))
           == "blizzard")
 
 
 def test_level_24_is_fire_ball_not_blizzard():
-    fire, bliz = fire_ball_plan(), blizzard_plan()
-    check("Blizzard plan: level 24 is Blizzard", at(bliz, 24) == ["blizzard"])
+    # 2026-12-17: the plans come from the build guides (bot/build_guides.py)
+    fire, bliz = SKILL_PLANS["fire_ball"](), SKILL_PLANS["blizzard"]()
+    check("Blizzard plan: level 24 is Blizzard", at(bliz, 24) == ["blizzard"],
+          at(bliz, 24))
     check("Fire Ball plan: level 24 is Fire Ball",
           at(fire, 24) == ["fire_ball"], at(fire, 24))
-    check("same first 23 levels (a character that followed either fits)",
-          [(s.at_level, s.skill) for s in fire if s.at_level < 24]
-          == [(s.at_level, s.skill) for s in bliz if s.at_level < 24])
-    check("no cold skill past 23 in the fire plan",
+    check("no cold damage skill in the fire plan",
           not any(s.skill in ("blizzard", "ice_blast", "glacial_spike",
                               "ice_bolt", "cold_mastery", "frozen_orb")
-                  for s in fire if s.at_level >= 24))
+                  for s in fire))
     check("every skill in the plan has a place on the tree",
           all(s.skill in SORC_SKILLS for s in fire))
-    check("registered", SKILL_PLANS["fire_ball"] is fire_ball_plan)
+    check("registered: the Fire Ball guide's plan",
+          [(x.at_level, x.skill) for x in fire] ==
+          [(x.at_level, x.skill) for x in fire_ball_guide()])
+
+
+def fire_ball_guide():
+    from bot.progression import guide_plan
+    return guide_plan("fire_ball")
 
 
 def test_use_build_switches_the_plan():
@@ -66,7 +72,7 @@ def test_use_build_switches_the_plan():
     check("switch to fire_ball", pm.use_build("fire_ball")
           and pm.plan_key == "fire_ball" and at(pm.plan, 24) == ["fire_ball"])
     check("same build again: no change", not pm.use_build("fire_ball"))
-    check("a build without a plan: no change", not pm.use_build("hammerdin")
+    check("a build without a plan: no change", not pm.use_build("hydra")
           and pm.plan_key == "fire_ball")
 
 
@@ -100,13 +106,16 @@ def test_sparky_without_blizzard_follows_fire_ball():
 
 
 def test_blizzard_plan_character_at_24_keeps_its_plan():
-    cold = dict(SPARKY, fire_ball=7)      # the plan's own points up to 23
+    # 2026-12-17: the Blizzard guide (Icy Veins) levels on Charged Bolt and
+    # Nova, not fire: a fire-levelled character detected as Fire Ball takes
+    # the Fire Ball guide, which holds all its points.
+    cold = dict(SPARKY, fire_ball=7)
     pm = _engine("blizzard", _prof(24, 1, "fire_ball", cold))
-    check("level 24, its point still unspent, detected 'Fire Ball': "
-          "stays on the Blizzard plan", pm.plan_key == "blizzard")
+    check("level 24, fire points, detected 'Fire Ball': the Fire Ball "
+          "guide", pm.plan_key == "fire_ball")
     pm = _engine("blizzard", _prof(25, 0, "blizzard",
                                    dict(cold, blizzard=2)))
-    check("Blizzard points in: stays", pm.plan_key == "blizzard")
+    check("detected Blizzard: stays", pm.plan_key == "blizzard")
 
 
 def test_setup_tab_build_still_wins():

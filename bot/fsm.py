@@ -159,6 +159,7 @@ class BotEngine:
 
         # combat casts the cheap one-target spell only once the skill binder
         # has put it on its key (skill_keys: role "single_target")
+        self.combat.difficulty_now = lambda: self._difficulty_index()
         self.combat.cheap_ready = lambda: "single_target" in (
             getattr(getattr(self, "skill_binder", None), "bound", None) or {})
         self.runner = QuestRunner(
@@ -236,6 +237,17 @@ class BotEngine:
             p = reader.player()
             return dict(p.stats) if p else None
         self.progression.mem_stats = _player_stats
+
+        def _hard_points():
+            """{skill id: hard points} of the class's own skills."""
+            info = reader.skill_info()
+            p = reader.player()
+            if info is None or p is None:
+                return None
+            return {int(x["id"]): int(x.get("hard", 0) or 0) for x in info
+                    if int(x.get("cls", 255)) == p.cls
+                    and int(x.get("hard", 0) or 0) > 0}
+        self.progression.mem_hard = _hard_points
         self.progression.on_bonus_skill = self._bonus_skill
         self.progression.spend_guard = self._spend_guard
         self.runner.seek_target = lambda: seek_point(self.cfg, reader)
@@ -3461,6 +3473,11 @@ class BotEngine:
         self._sync_cast_timing()
         if getattr(self, "combat", None) is not None:
             self.combat.character = prof
+            try:
+                from .playbook import playstyle
+                self.combat.playstyle = playstyle(prof.build)
+            except Exception:
+                self.combat.playstyle = {}
         if getattr(self, "progression", None) is not None:
             try:
                 self._follow_build(prof)
@@ -3814,7 +3831,24 @@ class BotEngine:
         if prof.overridden == "build":
             pm.use_build(prof.build)
             return
-        if prof.class_id != 1 or prof.build == pm.plan_key:
+        if prof.build == pm.plan_key:
+            return
+        # Build guides (bot/playbook.py): leave a plan the character does
+        # not fit -- it has points the guide never puts there -- for the
+        # detected build's guide when that one holds every point.
+        from .playbook import off_plan, resolve
+        if resolve(prof.build) and resolve(pm.plan_key):
+            own = {sk.id: sk.hard for sk in prof.skills
+                   if sk.cls == prof.class_id and sk.hard > 0}
+            if (off_plan(pm.plan_key, own, prof.level) > 0
+                    and off_plan(prof.build, own, prof.level) == 0):
+                old = pm.plan_key
+                if pm.use_build(prof.build):
+                    logger.info("Skill plan: %s -> %s guide (the character "
+                                "has points the %s guide never uses)",
+                                old, prof.build, old)
+            return
+        if prof.class_id != 1:
             return
         from .memory.d2r import SORC_SKILL_IDS
         names = {v: k for k, v in SORC_SKILL_IDS.items()}
@@ -3840,8 +3874,28 @@ class BotEngine:
         if prof is None:
             return None
         if prof.class_id != 1:
-            return (f"auto-spend is Sorceress-only ({prof.class_name} "
-                    f"skills use F-key binding)")
+            return (f"auto-spend is Sorceress-only until it has been "
+                    f"watched on a {prof.class_name} (its guide plan is "
+                    f"ready: bot/build_guides.py)")
+        from .playbook import off_plan, resolve
+        plan_key = getattr(self.progression, "plan_key", None)
+        if prof.overridden == "build" and resolve(plan_key):
+            return None        # the user set the build: follow its guide
+        if resolve(plan_key):
+            own = {sk.id: sk.hard for sk in prof.skills
+                   if sk.cls == prof.class_id and sk.hard > 0}
+            extra = off_plan(plan_key, own, prof.level)
+            if extra:
+                from .playbook import caps
+                from .skill_tree import SKILLS
+                cap = caps(plan_key, prof.level)
+                off = [SKILLS[i].name for i, n in own.items()
+                       if n > 1 and n > cap.get(i, 0) and i in SKILLS]
+                return ("points are already in " + ", ".join(off[:3])
+                        + f", which the {plan_key} guide never puts there "
+                        "(a build of its own -- set the build on the Setup "
+                        "tab to follow its guide anyway)")
+            return None
         from .memory.d2r import SORC_SKILL_IDS
         plan = {SORC_SKILL_IDS.get(st.skill) for st in self.progression.plan}
         off = [sk for sk in prof.skills

@@ -290,8 +290,9 @@ def test_progression():
         p = builder()
         total_p = sum(s.points for s in p)
         top = max(s.at_level for s in p)
+        from bot.progression import skill_slot
         check(f"{name} plan valid",
-              all(s.skill in SORC_SKILLS for s in p) and len(p) > 50
+              all(skill_slot(s.skill) is not None for s in p) and len(p) > 50
               and total_p <= 110 and top <= 99,
               f"{total_p} pts, top level {top}")
     check("nova plan is actually a lightning plan",

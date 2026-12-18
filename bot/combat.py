@@ -131,6 +131,12 @@ class SorceressCombat:
         self.character = None
         self._safe_trail: List[Tuple[float, float]] = []
         self.is_clear_ground: Optional[Callable[[float, float], Optional[bool]]] = None
+        # How the build fights (bot/build_guides.py, set by the engine with
+        # the character): rotation, aim, boss openers.
+        self.playstyle: dict = {}
+        self._ready_at: Dict[str, float] = {}      # key -> off cooldown at
+        self._rotation_said = False
+        self.difficulty_now: Optional[Callable[[], int]] = None
 
     # ------------------------------------------------------------------
     # Buffs
@@ -353,6 +359,7 @@ class SorceressCombat:
         left | chicken. Returns the summary, or None when no fight was
         open or it never met a monster."""
         f, self._fight = self._fight, None
+        self._rotation_said = False
         if f is None or f.first_count is None:
             return None
         hp = self._hp_now(f.hp_prev)
@@ -802,12 +809,15 @@ class SorceressCombat:
 
         # 3. Primary (or fallback) AoE on the densest cluster (or nearest for melee).
         target_cluster = nearest if kind == "melee" else densest
-        key = self.attack_key()
+        key = self._rotation_key(self.attack_key())
+        if key is None:
+            return self._cooldown_gap()
         logger.info("AoE [%s] on cluster of %d at (%d,%d) %.0fpx",
                     key, target_cluster.count, target_cluster.x,
                     target_cluster.y, target_cluster.distance_px)
         before = self._mana()
         self.input.cast_at(key, target_cluster.x, target_cluster.y)
+        self._note_cast(key)
         self.engage.casts += 1
         self.engage.consecutive_kites = 0
         time.sleep(self.cfg.timing.spell_sec())
@@ -817,6 +827,138 @@ class SorceressCombat:
             self._cast_cost = max(self._cast_cost * 0.7 + (before - after) * 0.3,
                                   float(self.cfg.combat.min_cast_mana))
         return True
+
+    # ---- playstyle: cooldowns, rotation, aim (bot/build_guides.py) ------
+    # Blizzard cannot be recast for 1.8 s, Meteor 1.2 s, Frozen Orb 1 s
+    # (skills.txt localdelay, bot/skill_tree.py). Pressing a skill that is
+    # cooling down does nothing, so the bot no longer spends a cast's sleep
+    # on it: the other rotation skill goes instead ("no global cooldown
+    # since patch 2.4: cast Frozen Orb and Blizzard during each other's
+    # cooldowns" -- Icy Veins), or it waits the gap out (the next tick
+    # kites if anything comes close).
+    AHEAD_FRACTION = 0.5     # aim "ahead": move the spell this much of its
+                             # radius toward you, so the pack walks into it
+                             # (the guides say "slightly ahead"; the half
+                             # radius is the bot's choice)
+    STATIC_BOSS_MIN = 30.0   # % life: below this the main spell finishes a
+                             # boss faster than more Static (bot's choice)
+
+    def _now_cd(self) -> float:
+        return time.monotonic()
+
+    def _key_skill(self, key: str) -> Optional[int]:
+        char = getattr(self, "character", None)
+        if char is None:
+            return None
+        k = self.cfg.keys
+        if key == k.primary_aoe:
+            return getattr(char, "attack", None)
+        if key == k.secondary_aoe:
+            return getattr(char, "secondary", None)
+        return None
+
+    def _cooldown(self, key: str) -> float:
+        sid = self._key_skill(key)
+        if sid is None:
+            return 0.0
+        from .skill_tree import SKILLS
+        info = SKILLS.get(sid)
+        return info.delay if info else 0.0
+
+    def _ready(self, key: str, now: Optional[float] = None) -> bool:
+        return (self._now_cd() if now is None else now) \
+            >= self._ready_at.get(key, 0.0)
+
+    def _rotation_ids(self) -> Set[int]:
+        char = getattr(self, "character", None)
+        names = (self.playstyle or {}).get("rotate") or ()
+        if char is None or not names:
+            return set()
+        from .skill_tree import lookup
+        out = set()
+        for n in names:
+            info = lookup(n, getattr(char, "class_id", None))
+            if info is not None:
+                out.add(info.id)
+        return out
+
+    def _rotation_key(self, key: str) -> Optional[str]:
+        """The key to press now: `key` when its skill is off cooldown, else
+        the build's other rotation skill when that one is ready, else
+        None (everything is cooling down)."""
+        now = self._now_cd()
+        if self._ready(key, now):
+            return key
+        k = self.cfg.keys
+        if key == k.primary_aoe and not self.engage.using_secondary:
+            sec = getattr(getattr(self, "character", None), "secondary", None)
+            if (sec is not None and sec in self._rotation_ids()
+                    and self._ready(k.secondary_aoe, now)):
+                if not self._rotation_said:
+                    logger.info("ROTATION: %s while %s cools down (%.1fs)",
+                                self._skill_name(sec),
+                                self._skill_name(self._key_skill(key)),
+                                self._ready_at.get(key, now) - now)
+                    self._rotation_said = True
+                return k.secondary_aoe
+        return None
+
+    def _skill_name(self, sid: Optional[int]) -> str:
+        from .skill_tree import SKILLS
+        info = SKILLS.get(sid) if sid is not None else None
+        return info.name if info else str(sid)
+
+    def _note_cast(self, key: str) -> None:
+        cd = self._cooldown(key)
+        if cd > 0:
+            self._ready_at[key] = self._now_cd() + cd
+
+    def _cooldown_gap(self) -> bool:
+        """Everything is cooling down: wait out the shortest gap (at most a
+        short tick; the next tick kites when monsters close in)."""
+        now = self._now_cd()
+        waits = [t - now for t in self._ready_at.values() if t > now]
+        time.sleep(max(0.03, min(0.15, min(waits) if waits else 0.1)))
+        return True
+
+    def _aim_ahead(self, key: str, t, here) -> Optional[Tuple[int, int]]:
+        """Screen point for a ground spell "ahead" of the pack: the target
+        moved toward you by part of the spell's radius (playstyle aim)."""
+        if (self.playstyle or {}).get("aim") != "ahead" or \
+                key != self.cfg.keys.primary_aoe:
+            return None
+        sid = self._key_skill(key)
+        from .skill_tree import SKILLS
+        info = SKILLS.get(sid) if sid is not None else None
+        w = getattr(t, "world", None)
+        if info is None or not info.radius or w is None or here is None:
+            return None
+        dx, dy = here[0] - w[0], here[1] - w[1]
+        d = math.hypot(dx, dy)
+        if d < 1.0:
+            return None
+        lead = min(info.radius * self.AHEAD_FRACTION, d * 0.3)
+        ax, ay = w[0] + dx / d * lead, w[1] + dy / d * lead
+        ox, oy = ax - here[0], ay - here[1]
+        sx = self.cfg.player_center_x + (ox - oy) * self.cfg.nav.world_scale_x
+        sy = self.cfg.player_center_y + (ox + oy) * self.cfg.nav.world_scale_y
+        return int(sx), int(sy)
+
+    def _static_worth(self, t) -> bool:
+        """Static Field takes 25% of current life but not below 33% in
+        Nightmare and 50% in Hell (Maxroll): no cast at the floor."""
+        lp = getattr(t, "life_pct", -1)
+        if lp is None or lp < 0:
+            return True
+        diff = 0
+        fn = getattr(self, "difficulty_now", None)
+        if callable(fn):
+            try:
+                diff = int(fn() or 0)
+            except Exception:
+                diff = 0
+        from .playbook import static_floor
+        return lp > static_floor(diff) + 5.0
 
     # ---- mana: the cheap one-target spell --------------------------------
     SPLASH = 6.0               # world units: another monster this near the
@@ -923,18 +1065,34 @@ class SorceressCombat:
             return True
         # cast
         every = self.cfg.combat.static_field_every_n_casts
-        if (every > 0 and self.engage.casts % every == 0
-                and self._knows_support_cast()
-                and t.distance_px <= self.cfg.combat.static_field_radius_px):
+        in_static = (self._knows_support_cast()
+                     and t.distance_px <= self.cfg.combat.static_field_radius_px)
+        boss_static = (choice.tier >= 2 and in_static
+                       and "Static Field" in (self.playstyle or {}).get(
+                           "boss", ())
+                       and getattr(t, "life_pct", -1) is not None
+                       and getattr(t, "life_pct", -1) > self.STATIC_BOSS_MIN)
+        if (in_static and self._static_worth(t)
+                and (boss_static
+                     or (every > 0 and self.engage.casts % every == 0))):
             self.input.cast_at(self.cfg.keys.static_field, t.x, t.y)
             time.sleep(self.cfg.timing.spell_sec())
-        key = self.attack_key()
+            if boss_static:
+                logger.info("STATIC: %s at %.0f%% life (opens bosses -- "
+                            "build guide)", "elite" if choice.tier < 3
+                            else "summoner", t.life_pct)
+        key = self._rotation_key(self.attack_key())
+        if key is None:
+            return self._cooldown_gap()
         cheap = self._cheap_cast(t, choice)
         if cheap is not None:
             key = cheap[0]
             choice_reason = f"{choice.reason}; {cheap[1]}"
         else:
             choice_reason = choice.reason
+        aim = self._aim_ahead(key, t, here)
+        if aim is not None:
+            choice_reason = f"{choice_reason}; ahead of the pack"
         life = getattr(t, "life", -1)
         logger.info("CAST [%s] at %s target %d (%d,%d) %.0fpx -- %s "
                     "[class %s, life %s]", key,
@@ -945,7 +1103,9 @@ class SorceressCombat:
                     life if life is not None and life >= 0 else
                     (f"{t.life_pct:.0f}%" if t.life_pct >= 0 else "unread"))
         before = self._mana()
-        self.input.cast_at(key, t.x, t.y)
+        ax, ay = aim if aim is not None else (t.x, t.y)
+        self.input.cast_at(key, ax, ay)
+        self._note_cast(key)
         self.engage.casts += 1
         self.engage.consecutive_kites = 0
         tactics.note_cast(t)

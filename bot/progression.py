@@ -201,13 +201,49 @@ def fire_ball_plan() -> List[SkillStep]:
     return plan
 
 
-SKILL_PLANS = {
+LEGACY_PLANS = {
     "fire_ball": fire_ball_plan,
     "blizzard": blizzard_plan,
     "orb": frozen_orb_plan,
     "meteor": meteor_plan,
     "nova": nova_plan,
 }
+
+
+def guide_plan(build: str) -> List[SkillStep]:
+    """The build guide's plan (bot/build_guides.py via bot/playbook.py) as
+    single-point steps: the class leveling table while it leads into the
+    build, then the guide's max order, prerequisites from the game data."""
+    from .playbook import schedule
+    from .skill_tree import SKILLS
+    return [SkillStep(lv, SKILLS[sid].key, 1) for lv, sid in schedule(build)]
+
+
+def _guide_plans() -> Dict[str, Callable[[], List[SkillStep]]]:
+    from . import build_guides as G
+    from .playbook import resolve
+    out: Dict[str, Callable[[], List[SkillStep]]] = {}
+    for key in list(G.BUILDS) + list(G.ALIASES):
+        real = resolve(key)
+        if real:
+            out[key] = (lambda b=real: guide_plan(b))
+    return out
+
+
+# User, 2026-12-17: follow the build guides, every class. Every guide build
+# (and the old plan names: orb, meteor) now spends by its guide.
+SKILL_PLANS = _guide_plans()
+
+
+def skill_slot(skill: str) -> Optional[SkillSlot]:
+    """Where a skill's '+' is: the verified Sorceress table first, then the
+    game data (skilldesc) for every class."""
+    slot = SORC_SKILLS.get(skill)
+    if slot is not None:
+        return slot
+    from .skill_tree import BY_KEY
+    info = BY_KEY.get(skill)
+    return SkillSlot(info.tab, info.row, info.col) if info else None
 
 
 def plan_key_for(cfg) -> str:
@@ -315,6 +351,11 @@ class ProgressionManager:
         # {stat id: value}. With it, points are counted from the game itself
         # and every click is confirmed.
         self.mem_stats: Optional[Callable[[], Optional[Dict[int, int]]]] = None
+        # Set by the engine: {skill id: hard points} of the character's
+        # skills. With it the next points come from the guide and what the
+        # character really has (playbook.next_points), not from "the last
+        # n steps of the schedule".
+        self.mem_hard: Optional[Callable[[], Optional[Dict[int, int]]]] = None
         # () -> None when the plan may spend, else why not (build_id)
         self.spend_guard: Optional[Callable[[], Optional[str]]] = None
         self.allocated: Dict[str, int] = {}
@@ -559,8 +600,29 @@ def spend_with_memory(pm: "ProgressionManager") -> Dict[str, int]:
 
     clear_key = getattr(pm.cfg.keys, "clear_screen", "space")
 
+    picks: Optional[List[str]] = []
     if skill_pts:
-        picks = choose_skills(pm.plan, level, skill_pts)
+        picks = None
+        hard = None
+        if callable(getattr(pm, "mem_hard", None)):
+            try:
+                hard = pm.mem_hard()
+            except Exception:
+                hard = None
+        if hard is not None:
+            from .playbook import next_points, resolve
+            from .skill_tree import SKILLS
+            if resolve(pm.plan_key):
+                picks = [SKILLS[sid].key for sid in
+                         next_points(pm.plan_key, level, hard, skill_pts)]
+                if not picks:
+                    logger.info("Unspent points (memory): %d skill -- the "
+                                "%s guide has nothing to put them in at "
+                                "level %d yet; saving them", skill_pts,
+                                pm.plan_key, level)
+        if picks is None:
+            picks = choose_skills(pm.plan, level, skill_pts)
+    if picks:
         logger.info("Spending %d skill point(s) at level %d: %s",
                     len(picks), level, ", ".join(picks))
         pm.input.press_key(clear_key)
@@ -571,7 +633,7 @@ def spend_with_memory(pm: "ProgressionManager") -> Dict[str, int]:
         tab = -1
         try:
             for skill in picks:
-                slot = SORC_SKILLS.get(skill)
+                slot = skill_slot(skill)
                 if slot is None:
                     logger.error("Plan names an unknown skill: %s", skill)
                     break

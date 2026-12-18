@@ -68,6 +68,10 @@ BUILDS: List[BuildSpec] = [
       all_of=(56, 64), secondary=(64,)),
     B("blizzard", "Blizzard Sorceress", 1, (59,), (39, 45, 55, 65),
       secondary=(55, 45, 64)),
+    # Icy Veins "Blizzard Orb": Blizzard and Frozen Orb both maxed, cast
+    # in each other's cooldowns (no global cooldown since patch 2.4)
+    B("blizzard_orb", "Blizzard Orb Sorceress", 1, (59, 64),
+      (65, 39, 55, 45), all_of=(59, 64), secondary=(64, 55)),
     B("frozen_orb", "Frozen Orb Sorceress", 1, (64,), (39, 65),
       secondary=(59, 45)),
     B("fire_ball", "Fire Ball Sorceress", 1, (47,), (36, 56, 61),
@@ -204,6 +208,9 @@ class CharacterProfile:
     confidence: float = 0.0
     alternatives: List[Tuple[str, float]] = field(default_factory=list)
     kind: str = ""
+    # the build guide that replaced the top-scoring build because that
+    # one's guide never uses some of the character's points ("" = none)
+    guide_fit: str = ""
     support: str = "not yet"
     attack: Optional[int] = None
     secondary: Optional[int] = None
@@ -259,6 +266,10 @@ class CharacterProfile:
                          f"{self.unspent} unspent = level "
                          f"{max(0, self.level - 1)} + {self.quest_points} "
                          f"from quests")
+        if self.guide_fit:
+            lines.insert(1, f"  build guide: the {self.guide_fit} guide never "
+                         f"uses some of these points -- {self.build_name} "
+                         "holds them all")
         return lines
 
     def as_dict(self) -> dict:
@@ -378,6 +389,22 @@ def _identify(class_id: Optional[int], level: int,
         total = sum(sc for sc, _ in ranked[:3])
         _apply_spec(prof, best, own)
         prof.confidence = best_sc / total if total else 0.0
+        # Build guides: the top score is a guess from the main skills; when
+        # its guide has no place for some of the points and another guide
+        # build holds every one, the character is that build (Sparky,
+        # 2026-12-17: Blizzard 20 + Frozen Orb 4 scored "Blizzard", whose
+        # guide never puts points in Frozen Orb -- Icy Veins' Blizzard Orb
+        # maxes both).
+        try:
+            from .playbook import fitting_build, off_plan, resolve
+            if resolve(best.key) and off_plan(best.key, own, prof.level):
+                fit = fitting_build(class_id, own, prof.level,
+                                    prefer=[b.key for _, b in ranked])
+                if fit and fit != best.key and fit in SPECS:
+                    _apply_spec(prof, SPECS[fit], own)
+                    prof.guide_fit = best.key
+        except Exception:
+            pass
         prof.alternatives = [(b.name, sc / total) for sc, b in ranked[1:3]
                              if sc / total >= 0.15]
     else:

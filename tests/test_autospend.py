@@ -88,8 +88,8 @@ try:
     n = pm.spend_all(3)
     check("level 3: 1 skill + 5 stat points spent, all confirmed",
           n == 6 and g.s[4] == 0 and g.s[5] == 0, f"n={n} s={g.s}")
-    check("the skill point went to Fire Bolt (plan, level 3)",
-          getattr(g, "learned", None) == "fire_bolt")
+    check("the skill point went to Charged Bolt (Blizzard guide, level 3)",
+          getattr(g, "learned", None) == "charged_bolt")
     check("stats: 2 to Strength (15->17), 3 to Vitality (10->13)",
           g.s[0] == 17 and g.s[3] == 13 and g.s[2] == 25, str(g.s))
     check("panels closed afterwards", not g.tree_open and not g.char_open)

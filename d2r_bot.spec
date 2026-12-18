@@ -43,6 +43,7 @@ a = Analysis(
         'bot.background_input',
         'bot.survival', 'bot.navigation', 'bot.combat', 'bot.pickit',
         'bot.progression', 'bot.routes', 'bot.quest_runner', 'bot.fsm',
+        'bot.skill_tree', 'bot.build_guides', 'bot.playbook',
         'bot.logkit', 'bot.belt', 'bot.targeting', 'bot.town',
         'bot.diagnostics', 'bot.remote', 'bot.calibrate_flow', 'bot.rl_learner',
         'gui', 'gui.app', 'gui.theme', 'bot.alerts', 'bot.valuables',
