@@ -34,13 +34,11 @@ from .quest_runner import QuestRunner, RunStats
 from .routes import CampaignStage, FARM_LOOPS, build_campaign
 from .survival import SurvivalMonitor, TelemetryState
 from .belt import BeltReader
-from .targeting import HeuristicTargets, MemoryTargets, TargetingSystem, YoloTargets
-from .town import TownManager
+from .targeting import MemoryTargets, TargetingSystem
 from .vision import ScreenCapture, Telemetry, TemplateStore
 from .memory.offsets import OffsetProfile, game_build_id
 from .memory.telemetry import HybridTelemetry, MemoryTelemetry
 from .memory.input_inject import InputInjector
-from .ai_api import AiApi
 
 logger = get_logger("fsm")
 
@@ -152,8 +150,6 @@ class BotEngine:
             getattr(self.state_data, "mana_pct", 100.0))
         self.pickit = PickitEngine(self.cfg, self.input, self.capture)
         self.belt = BeltReader(self.cfg, self.capture)
-        self.town = TownManager(self.cfg, self.input, self.capture,
-                                self.templates, UICoords.load(ui_path))
         self.progression = ProgressionManager(
             self.cfg, self.input, UICoords.load(ui_path), StatPlan())
 
@@ -201,10 +197,6 @@ class BotEngine:
         self._paused_route_ctx: Optional[Dict[str, object]] = None
         self._user_contradicted: bool = False
         self._resume_step_index: int = 0
-
-        # AI assistant API
-        self.ai_api: Optional[AiApi] = None
-        self.last_ai_prompt: Optional[dict] = None
 
         # Memory input injection
         self.input_injector: Optional[InputInjector] = None
@@ -862,8 +854,8 @@ class BotEngine:
                 problems.append(
                     "WEAK ENEMY DETECTION: running on colour clustering, which "
                     "fires on blood, fire and torches and cannot tell an NPC "
-                    "from a monster. Point yolo.weights_path at a trained "
-                    "d2_yolo.pt, or finish Tier B memory offsets.")
+                    "from a monster. Attach game memory (run as "
+                    "administrator) for exact targets.")
 
             # 1. Automap. Navigation has no fallback if this is off.
             try:
@@ -1039,26 +1031,6 @@ class BotEngine:
             logger.error("Remote channel failed to start: %s", exc)
             self.remote = None
             return False
-
-    def start_ai_api(self) -> bool:
-        """Start the local HTTP AI assistant API (ai_api.py)."""
-        if self.ai_api is not None:
-            return True
-        try:
-            self.ai_api = AiApi(self, self.cfg)
-            return self.ai_api.start()
-        except Exception as exc:
-            logger.error("AI API failed to start: %s", exc)
-            self.ai_api = None
-            return False
-
-    def stop_ai_api(self) -> None:
-        if self.ai_api is not None:
-            try:
-                self.ai_api.stop()
-            except Exception:
-                pass
-            self.ai_api = None
 
     def bind_hotkeys(self) -> bool:
         if self._hotkeys_bound or not _HAS_KEYBOARD:
@@ -1267,7 +1239,6 @@ class BotEngine:
         self._thread.start()
         self._start_profiler()
         self._start_hang_watch()
-        self.start_ai_api()
         logger.info("Bot started (dry_run=%s)", self.cfg.dry_run)
 
     def _start_profiler(self) -> None:
@@ -1528,7 +1499,6 @@ class BotEngine:
             logger.debug("scoreboard finish failed: %s", exc)
 
     def stop(self) -> None:
-        self.stop_ai_api()
         self._finish_learning_session()
         if getattr(self, "learner", None) is not None:
             self.learner.save()
@@ -3819,14 +3789,11 @@ class BotEngine:
         self._identify_character(why)
 
     def _follow_build(self, prof) -> None:
-        """Spend skill points by the plan of the build the character is.
-        A build set on the Setup tab always wins. Otherwise the configured
-        plan is kept while the character follows it, and dropped for the
-        detected build's plan once the character has skipped one of its
-        steps. User, 2026-12-13 20:49: Sparky, a Fire Ball sorceress with
-        no point in Blizzard, was asked for Blizzard at every start (the
-        default plan's level-24 step). A character on the Blizzard plan
-        has its Blizzard point from 24 on, so it stays on it."""
+        """Spend skill points by the guide of the build the character is
+        (bot/build_guides.py). A build set on the Setup tab always wins;
+        otherwise the plan changes only when the character has points its
+        guide never puts there and the detected build's guide holds them
+        all."""
         pm = self.progression
         if prof.overridden == "build":
             pm.use_build(prof.build)
@@ -3848,25 +3815,6 @@ class BotEngine:
                                 "has points the %s guide never uses)",
                                 old, prof.build, old)
             return
-        if prof.class_id != 1:
-            return
-        from .memory.d2r import SORC_SKILL_IDS
-        names = {v: k for k, v in SORC_SKILL_IDS.items()}
-        hard = {names[sk.id]: sk.hard for sk in prof.skills
-                if sk.id in names and sk.hard > 0}
-        # this level's step counts once its point is spent (not while it
-        # is still waiting to be: a Blizzard-plan character at 24 with its
-        # point unspent has no Blizzard yet and is still on the plan)
-        upto = prof.level if int(prof.unspent or 0) > 0 else prof.level + 1
-        off = pm.skipped(upto, hard)
-        if not off:
-            return
-        old = pm.plan_key
-        if pm.use_build(prof.build):
-            logger.info("Skill plan: the character has no points in %s "
-                        "(steps of the %s plan it skipped) -- following "
-                        "its own build, %s", ", ".join(off[:3]), old,
-                        prof.build_name)
 
     def _spend_guard(self):
         """None when the skill plan may spend points, else the reason."""
@@ -3877,34 +3825,24 @@ class BotEngine:
             return (f"auto-spend is Sorceress-only until it has been "
                     f"watched on a {prof.class_name} (its guide plan is "
                     f"ready: bot/build_guides.py)")
-        from .playbook import off_plan, resolve
+        from .playbook import caps, off_plan, resolve
         plan_key = getattr(self.progression, "plan_key", None)
-        if prof.overridden == "build" and resolve(plan_key):
+        if not resolve(plan_key):
+            return f"no build guide for the plan {plan_key!r}"
+        if prof.overridden == "build":
             return None        # the user set the build: follow its guide
-        if resolve(plan_key):
-            own = {sk.id: sk.hard for sk in prof.skills
-                   if sk.cls == prof.class_id and sk.hard > 0}
-            extra = off_plan(plan_key, own, prof.level)
-            if extra:
-                from .playbook import caps
-                from .skill_tree import SKILLS
-                cap = caps(plan_key, prof.level)
-                off = [SKILLS[i].name for i, n in own.items()
-                       if n > 1 and n > cap.get(i, 0) and i in SKILLS]
-                return ("points are already in " + ", ".join(off[:3])
-                        + f", which the {plan_key} guide never puts there "
-                        "(a build of its own -- set the build on the Setup "
-                        "tab to follow its guide anyway)")
+        own = {sk.id: sk.hard for sk in prof.skills
+               if sk.cls == prof.class_id and sk.hard > 0}
+        if not off_plan(plan_key, own, prof.level):
             return None
-        from .memory.d2r import SORC_SKILL_IDS
-        plan = {SORC_SKILL_IDS.get(st.skill) for st in self.progression.plan}
-        off = [sk for sk in prof.skills
-               if sk.cls == 1 and sk.hard > 0 and sk.id not in plan]
-        if off:
-            return ("points are already in " + ", ".join(
-                sk.label for sk in off[:3]) + ", which the skill plan "
-                "never uses (a build of its own)")
-        return None
+        from .skill_tree import SKILLS
+        cap = caps(plan_key, prof.level)
+        off = [SKILLS[i].name for i, n in own.items()
+               if n > 1 and n > cap.get(i, 0) and i in SKILLS]
+        return ("points are already in " + ", ".join(off[:3])
+                + f", which the {plan_key} guide never puts there (a build "
+                "of its own -- set the build on the Setup tab to follow its "
+                "guide anyway)")
 
     def _difficulty_index(self) -> int:
         qr = self._mem_quests() if hasattr(self, "_mem_quests") else None

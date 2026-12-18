@@ -91,13 +91,6 @@ class UIState:
             return None
         return bool(raw[index])
 
-    def open_panels(self) -> Optional[Dict[str, bool]]:
-        """{name: open} for every verified panel, None if unreadable."""
-        raw = self.flags()
-        if not self._sane(raw):
-            return None
-        return {name: bool(raw[i]) for i, name in NAMES.items()}
-
     def any_blocking(self) -> Optional[bool]:
         raw = self.flags()
         if not self._sane(raw):

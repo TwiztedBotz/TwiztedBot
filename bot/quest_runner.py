@@ -123,10 +123,9 @@ class QuestRunner:
     def _do_town(self, step: Step) -> StepResult:
         logger.info("TOWN: %s", step.note or "routine")
         if getattr(self, "mem_town", None) is None and self.on_town_trip is None:
-            logger.warning("TOWN step does NOT yet walk to town, portal, stash "
-                           "or restock -- TownManager is built but not wired "
-                           "into the route runner. This step only re-reads the "
-                           "belt and the character level.")
+            logger.warning("TOWN step without game memory: the town trip "
+                           "needs memory (MemTown). This step only re-reads "
+                           "the belt and the character level.")
         if self.on_town_trip:
             self.on_town_trip()
         if getattr(self, "mem_town", None) is None:

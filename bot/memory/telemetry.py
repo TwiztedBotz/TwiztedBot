@@ -320,8 +320,6 @@ class HybridTelemetry:
         return memory_value
 
     # Kept for callers/tests that still use the old name.
-    def _cross_check(self, memory_value: float) -> None:
-        self._guard(memory_value)
 
     # ---- pass-throughs the survival thread and GUI still use ----
 

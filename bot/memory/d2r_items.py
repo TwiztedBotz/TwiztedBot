@@ -519,11 +519,6 @@ def vendor_items(reader: D2RReader, npc_cls: int) -> List[OwnedItem]:
     return store_items(reader)
 
 
-def owned_items(reader: D2RReader, limit: int = 400) -> List[OwnedItem]:
-    p = reader.player()
-    return items_of(reader, p.addr, limit) if p else []
-
-
 # ---- the whole picture -----------------------------------------------------
 
 @dataclass

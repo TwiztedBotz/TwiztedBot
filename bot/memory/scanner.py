@@ -219,18 +219,6 @@ class ValueScan:
                     len(survivors))
         return len(survivors)
 
-    def read_all(self) -> Dict[int, float]:
-        out: Dict[int, float] = {}
-        for address in self.candidates:
-            data = self.source.read_or_none(address, self.width)
-            if data and len(data) >= self.width:
-                try:
-                    out[address] = struct.unpack(self.fmt, data)[0]
-                except struct.error:
-                    pass
-        return out
-
-
 # ----------------------------------------------------------------------
 # Turning an address into a stable pointer chain
 # ----------------------------------------------------------------------

@@ -299,23 +299,6 @@ def quest_title(key: str) -> str:
     return QUEST_TITLES.get(key, key.replace("_", " ").title())
 
 
-def _with_game_facts(q: "Quest") -> "Quest":
-    """Where a quest happens, who rewards it and whether it is an act boss
-    are facts of the game, not preferences: take them from the code, keep
-    only the user's level thresholds from progression.json.
-
-    2026-11-15 17:44: the file written at 13:47 still had the Countess in
-    the Forgotten Tower (20) instead of Tower Cellar 5 (25); the tiny tower
-    level counted as "swept" at once and the quest failed 3 times in a
-    second."""
-    d = next((x for x in DEFAULT_QUESTS if x.key == q.key), None)
-    if d is None:
-        return q
-    return Quest(q.key, d.act, d.area, dict(q.level), d.reward, boss=d.boss,
-                 npc=d.npc, claim=d.claim, main=d.main,
-                 requires=list(d.requires))
-
-
 def merge_quests(saved: List[dict]) -> List["Quest"]:
     """The quest list in the game's order (DEFAULT_QUESTS), with the level
     thresholds the user saved in progression.json. A file written before a

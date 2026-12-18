@@ -447,20 +447,6 @@ class D2RReader:
         xf, x, yf, y = struct.unpack("<HHHH", raw)
         return x + xf / 65536.0, y + yf / 65536.0
 
-    def _static_position(self, path: int) -> Optional[Tuple[float, float]]:
-        """World position of an object/item/warp, or None if it is not
-        placed in the world (an item in a bag or on the body)."""
-        raw = self.src.read_or_none(path, 0x18)
-        if raw is None or len(raw) < 0x18:
-            return None
-        room = struct.unpack_from("<Q", raw, SP_ROOM)[0]
-        if not room:
-            return None
-        x, y = struct.unpack_from("<II", raw, SP_X)
-        if not (0 < x < 100000 and 0 < y < 100000):
-            return None
-        return float(x), float(y)
-
     def _room_act(self, room1: int, cache: Dict[int, int]) -> int:
         if not room1:
             return 0

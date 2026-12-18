@@ -11,7 +11,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 
-from bot.ai_api import apply_config_patch, extract_config_patch   # noqa: E402
 from bot.build_id import identify                                 # noqa: E402
 from bot.config import BotConfig                                  # noqa: E402
 from bot.fsm import BotEngine, State                              # noqa: E402
@@ -212,7 +211,7 @@ def test_pause_resume_keeps_loop_unless_contradicted():
           (eng.state, eng._resume_step_index))
 
 
-def test_menu_nav_fallback_and_ai_patch_and_starter_warlock():
+def test_menu_nav_fallback_and_starter_warlock():
     clicks = []
     steps = build_navigation_steps(
         offline=True, char_name="TestLock", difficulty="nightmare",
@@ -248,14 +247,6 @@ def test_menu_nav_fallback_and_ai_patch_and_starter_warlock():
           and steps_norm[0].template == "ui/play"
           and clicks_norm == [(960, 970)],
           (ok_norm, steps_norm, clicks_norm))
-
-    ans = "Here is a fix:\n```json\n{\"config\": {\"nav.wp_prefer_dist\": 42.0}}\n```"
-    patch = extract_config_patch(ans)
-    eng = types.SimpleNamespace(cfg=BotConfig(), save_profile=lambda: None)
-    applied = apply_config_patch(eng, patch)
-    check("AI config patch extracts and applies cleanly",
-          eng.cfg.nav.wp_prefer_dist == 42.0 and applied == ["nav.wp_prefer_dist=42.0"],
-          applied)
 
     prof = identify(7, 1, [], {0: 15, 2: 20, 3: 25, 1: 20}, "TestLock")
     check("level 1 Warlock with 0 points spent is ranged & supported",

@@ -132,18 +132,6 @@ class MemorySource(ABC):
             address = pointed + offset
         return address
 
-    def cstring(self, address: int, max_len: int = 64) -> Optional[str]:
-        data = self.read_or_none(address, max_len)
-        if data is None:
-            return None
-        end = data.find(b"\x00")
-        raw = data if end < 0 else data[:end]
-        try:
-            return raw.decode("utf-8", errors="replace")
-        except Exception:
-            return None
-
-
 class ProcessHandle(MemorySource):
     """A handle on a running process. Read-only by default; open_write()
     attaches a second handle with PROCESS_VM_WRITE for input injection."""
@@ -257,9 +245,6 @@ class ProcessHandle(MemorySource):
                 f"({len(data)} bytes, wrote {got.value}, "
                 f"error {w.last_error()})")
         return int(got.value)
-
-    def write_u32(self, address: int, value: int) -> int:
-        return self.write(address, struct.pack("<I", value & 0xFFFFFFFF))
 
     def write_u8(self, address: int, value: int) -> int:
         return self.write(address, struct.pack("<B", value & 0xFF))

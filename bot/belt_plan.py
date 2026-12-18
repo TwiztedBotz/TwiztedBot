@@ -57,10 +57,6 @@ class BeltLayout:
     def columns_for(self, kind: str) -> List[int]:
         return [c for c, k in enumerate(self.kinds) if k == kind]
 
-    def as_town_columns(self) -> Tuple[str, ...]:
-        return self.kinds
-
-
 @dataclass
 class BeltView:
     """What is in the belt: per column, bottom potion first."""

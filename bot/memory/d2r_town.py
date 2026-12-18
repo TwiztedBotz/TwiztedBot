@@ -246,6 +246,23 @@ class TownReport:
         self.failed.append(what)
 
 
+
+def prune_shots(folder: str, keep: int) -> None:
+    """Delete all but the newest `keep` debug shots (HHMMSS_name.jpg/.png)
+    in `folder`."""
+    import re
+    try:
+        shots = [os.path.join(folder, f) for f in os.listdir(folder)
+                 if re.match(r"^\d{6}_.+\.(jpg|png)$", f, re.I)]
+        shots.sort(key=os.path.getmtime)
+        for old in shots[:-keep] if keep > 0 else shots:
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+    except OSError:
+        pass
+
 class MemTown:
     def __init__(self, cfg, reader: D2RReader, input_ctl, capture,
                  templates=None, nav=None,
@@ -381,32 +398,28 @@ class MemTown:
             out[key + "_score"] = round(score, 2)
         return out
 
-    def _save_shot(self, name: str, max_files: int = 50) -> None:
-        """Keep a screenshot of a failed action for diagnosis (logs/),
-        auto-pruning older debug PNGs so the folder stays bounded."""
+    # Debug screenshots of failed actions: JPEG, the newest 10 kept. User,
+    # 2026-12-17: trim clutter -- 50 full-screen PNGs of ~4 MB each had
+    # piled up to ~190 MB in logs/.
+    SHOT_KEEP = 10
+    SHOT_QUALITY = 85
+
+    def _save_shot(self, name: str, max_files: int = SHOT_KEEP) -> None:
+        """Keep a screenshot of a failed action for diagnosis (logs/), and
+        prune older ones (any HHMMSS_*.jpg/.png the bot wrote) to the
+        newest `max_files`."""
         try:
             import cv2
             img = self._grab()
-            if img is not None:
-                os.makedirs("logs", exist_ok=True)
-                path = os.path.join("logs", time.strftime("%H%M%S_") + name
-                                    + ".png")
-                cv2.imwrite(path, img)
-                logger.info("TOWN: screenshot saved: %s", path)
-                try:
-                    pngs = [
-                        os.path.join("logs", f) for f in os.listdir("logs")
-                        if f.lower().endswith(".png")
-                    ]
-                    if len(pngs) > max_files:
-                        pngs.sort(key=lambda p: os.path.getmtime(p))
-                        for old in pngs[:-max_files]:
-                            try:
-                                os.remove(old)
-                            except OSError:
-                                pass
-                except Exception:
-                    pass
+            if img is None:
+                return
+            os.makedirs("logs", exist_ok=True)
+            path = os.path.join("logs", time.strftime("%H%M%S_") + name
+                                + ".jpg")
+            cv2.imwrite(path, img, [int(cv2.IMWRITE_JPEG_QUALITY),
+                                    self.SHOT_QUALITY])
+            logger.info("TOWN: screenshot saved: %s", path)
+            prune_shots("logs", max_files)
         except Exception:
             pass
 
@@ -2208,10 +2221,6 @@ class MemTown:
 
     # identify_with_cain: defined once, further down (an older Act-1-only
     # copy here was silently overridden by it and has been removed).
-
-    def belt_view(self) -> Optional[BeltView]:
-        inv = self.inv()
-        return BeltView.from_inventory(inv) if inv else None
 
     def drink_strays(self, cols, report: TownReport) -> int:
         """Drink potions sitting in a column meant for another kind (keys

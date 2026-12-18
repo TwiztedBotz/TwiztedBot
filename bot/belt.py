@@ -66,10 +66,6 @@ class BeltState:
                     out[index] = out.get(index, 0) + 1
         return out
 
-    def column_has(self, column_index: int, kind: str) -> bool:
-        return any(len(row) > column_index and row[column_index] == kind
-                   for row in self.cells)
-
     def summary(self) -> str:
         if not self.cells:
             return "belt not read"
@@ -224,10 +220,3 @@ class BeltReader:
     def is_empty_of(self, kind: str) -> bool:
         state = self.read()
         return state.confident and state.count(kind) == 0
-
-    def needs_restock(self) -> bool:
-        state = self.read()
-        if not state.confident:
-            return False
-        capacity = state.rows * state.columns
-        return state.count(EMPTY) > capacity * 0.4

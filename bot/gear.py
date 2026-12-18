@@ -228,15 +228,6 @@ def potential_score(item: OwnedItem, prof: BuildProfile) -> float:
     return _score(item, prof, identified=True)
 
 
-def current_score(item: OwnedItem, prof: BuildProfile) -> float:
-    """What the item gives right now: nothing if broken, no magic bonuses
-    while unidentified."""
-    if item.broken:
-        return 0.0
-    return _score(item, prof, identified=item.identified
-                  or item.quality < Q_MAGIC)
-
-
 def _score(item: OwnedItem, prof: BuildProfile, identified: bool) -> float:
     info = item.info
     st = item.stats

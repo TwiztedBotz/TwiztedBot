@@ -394,30 +394,6 @@ class SorceressCombat:
                 pass
         return summary
 
-    def _rl_observe_outcome(self, cur_monsters: int, *,
-                            cleared: bool = False,
-                            abandoned: bool = False) -> None:
-        if self.learner is None or self._rl_prev_monsters is None:
-            return
-        cur_hp = (float(self.hp_pct_now())
-                  if callable(self.hp_pct_now) else self._rl_prev_hp)
-        r = self.learner.compute_combat_reward(
-            monsters_before=self._rl_prev_monsters,
-            monsters_after=cur_monsters,
-            hp_before=self._rl_prev_hp,
-            hp_after=cur_hp,
-            cleared=cleared,
-            abandoned=abandoned,
-        )
-        self.learner.record_combat_outcome(
-            r,
-            stance=self._rl_stance,
-            features=self._rl_features,
-            episode_done=cleared or abandoned,
-        )
-        self._rl_prev_monsters = cur_monsters
-        self._rl_prev_hp = cur_hp
-
     def _record_safe_pos(self) -> None:
         """Remember recently stood-on threat-free coordinates so kiting can
         retreat along cleared ground rather than blindly into new packs."""

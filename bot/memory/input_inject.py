@@ -305,13 +305,6 @@ class InputInjector:
                   center_x: int = 960, center_y: int = 470) -> bool:
         return self.cast_at(skill_key, center_x, center_y)
 
-    def press_key_ctrl(self, key: str) -> bool:
-        """Press a key with ctrl held."""
-        self.press_key("ctrl")
-        ok = self.tap_key(key)
-        self.release_key("ctrl")
-        return ok
-
     # ------------------------------------------------------------------
     # Shutdown
     # ------------------------------------------------------------------

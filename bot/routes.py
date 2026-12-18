@@ -56,13 +56,6 @@ class Step:
 
 
 @dataclass
-class Area:
-    name: str
-    immunities: Set[str] = field(default_factory=set)
-    level_hint: int = 1
-
-
-@dataclass
 class Route:
     name: str
     difficulty: str

@@ -14,7 +14,7 @@ import types
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from bot.progression import (SKILL_PLANS, SORC_SKILLS,          # noqa: E402
-                             blizzard_plan, fire_ball_plan, plan_key_for)
+                             plan_key_for)
 
 FAILS = []
 NS = types.SimpleNamespace
@@ -68,7 +68,7 @@ def fire_ball_guide():
 def test_use_build_switches_the_plan():
     from bot.progression import ProgressionManager
     pm = ProgressionManager.__new__(ProgressionManager)
-    pm.plan_key, pm.plan = "blizzard", blizzard_plan()
+    pm.plan_key, pm.plan = "blizzard", SKILL_PLANS["blizzard"]()
     check("switch to fire_ball", pm.use_build("fire_ball")
           and pm.plan_key == "fire_ball" and at(pm.plan, 24) == ["fire_ball"])
     check("same build again: no change", not pm.use_build("fire_ball"))

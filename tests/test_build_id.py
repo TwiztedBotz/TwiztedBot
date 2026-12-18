@@ -128,15 +128,14 @@ def test_every_class_has_builds_and_ids_are_own_class():
 def test_spend_guard():
     from types import SimpleNamespace
     from bot.fsm import BotEngine
-    from bot.progression import blizzard_plan
-    eng = SimpleNamespace(progression=SimpleNamespace(plan=blizzard_plan()))
+    eng = SimpleNamespace(progression=SimpleNamespace(plan_key="fire_ball"))
     guard = lambda: BotEngine._spend_guard(eng)          # noqa: E731
     eng.character = None
     assert guard() is None                                # unknown: as before
     eng.character = identify(1, 7, char(1, {36: 6, 42: 1}))
     assert guard() is None                                # on the plan
     eng.character = identify(1, 90, char(1, {53: 20, 49: 20, 38: 20}))
-    assert "never uses" in guard()                        # lightning sorc
+    assert "never puts" in guard()                        # lightning sorc
     eng.character = identify(3, 94, char(3, {112: 20, 113: 20}))
     assert "Paladin" in guard()
 

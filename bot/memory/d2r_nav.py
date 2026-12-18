@@ -339,12 +339,6 @@ def _suggested_links(a: int) -> List[Tuple[int, str]]:
     return out
 
 
-def _memory_blind(a: int, b: int) -> bool:
-    """Links room memory does not show: an object entrance or a one-way
-    portal (the Arcane Sanctuary portal, the Summoner's red portal)."""
-    return entrance_object_classes(a, b) is not None or (a, b) in ONE_WAY
-
-
 def contact(a: "RoomRect", b: "RoomRect", touch: float = 5.0
             ) -> Optional[Tuple[float, float, float, float]]:
     """Where room `a` touches room `b` (their rectangles share part of an
@@ -635,28 +629,6 @@ def walk_linked(a: Optional[int], b: Optional[int]) -> bool:
     if a is None or b is None:
         return False
     return any(nb == b and k == "walk" for nb, k, _s in links_of(a))
-
-
-def walk_hop(here: int, target: int) -> Optional[int]:
-    """Next level on a walking route from here to target, or None if the
-    target cannot be reached on foot (cave entrance / waypoint needed)."""
-    if here == target:
-        return None
-    prev = {here: None}
-    queue = [here]
-    while queue:
-        cur = queue.pop(0)
-        for nb, kind, _src in links_of(cur):
-            if kind != "walk" or nb in prev:
-                continue
-            prev[nb] = cur
-            if nb == target:
-                step = nb
-                while prev[step] != here:
-                    step = prev[step]
-                return step
-            queue.append(nb)
-    return None
 
 
 REACH_WALK = 18          # world units per click when walking

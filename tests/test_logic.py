@@ -18,7 +18,7 @@ from bot.config import (BotConfig, ROI, TimingConfig, frames_for_fcr,
 from bot.navigation import astar, snap_to_walkable
 from bot.pickit import (parse_rule_line, evaluate, DEFAULT_RULES,
                         QUALITY_ALIASES)
-from bot.progression import SORC_SKILLS, blizzard_plan, UICoords, SKILL_PLANS
+from bot.progression import SORC_SKILLS, UICoords, SKILL_PLANS
 from bot.routes import (all_routes, required_templates, build_campaign,
                         FARM_LOOPS, immunities_for, Kind)
 from bot.vision import (globe_fill_pct, bar_fill_pct, ellipse_area_px,
@@ -254,7 +254,7 @@ def test_pickit_rules():
 
 def test_progression():
     print("\n[Progression plans]")
-    plan = blizzard_plan()
+    plan = SKILL_PLANS["blizzard"]()     # the Blizzard guide (Icy Veins)
     check("plan is non-empty", len(plan) > 90, f"{len(plan)}")
     check("plan is level-ordered",
           all(plan[i].at_level <= plan[i + 1].at_level
@@ -273,9 +273,9 @@ def test_progression():
           min(s.at_level for s in plan if s.skill == "telekinesis")
           < min(s.at_level for s in plan if s.skill == "teleport"))
 
-    for synergy in ("ice_bolt", "ice_blast", "glacial_spike"):
+    for synergy in ("cold_mastery", "glacial_spike"):
         pts = sum(s.points for s in plan if s.skill == synergy)
-        check(f"{synergy} synergy maxed to 20", pts == 20, f"{pts}")
+        check(f"{synergy} maxed to 20 (guide order)", pts == 20, f"{pts}")
 
     total = sum(s.points for s in plan)
     # A level-99 character has exactly 110 skill points: 98 from levels 2-99

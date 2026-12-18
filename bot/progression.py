@@ -87,129 +87,6 @@ class SkillStep:
     points: int = 1
 
 
-def _append_run(plan: List[SkillStep], level: int, skill: str,
-                count: int) -> int:
-    """Append `count` single points into `skill`, one per level, capped at 99.
-
-    The cap matters: a character cannot be level 110, so any step scheduled
-    past 99 would never become due and those points would sit unspent.  The
-    12 skill points that come from quests rather than levels are exactly why
-    the plan has more points than levels, so the tail stacks at 99 and the
-    manager spends it once the points are actually available.
-    """
-    for _ in range(count):
-        plan.append(SkillStep(min(99, level), skill, 1))
-        level += 1
-    return level
-
-
-def blizzard_plan() -> List[SkillStep]:
-    """Leveling path for a Blizzard Sorceress.
-
-    Early game leans on Fire Bolt / Fire Ball because Blizzard is not
-    available until level 24 and a single-point cold skill cannot carry Act 1
-    Normal.  Static Field, Telekinesis and Teleport each take one point as
-    utility.  After 24, Blizzard and its three synergies (Ice Bolt, Ice Blast,
-    Glacial Spike) are maxed, then Cold Mastery.
-    """
-    plan: List[SkillStep] = [
-        SkillStep(2, "fire_bolt", 1),
-        SkillStep(3, "fire_bolt", 1),
-        SkillStep(4, "fire_bolt", 1),
-        SkillStep(5, "fire_bolt", 1),
-        SkillStep(6, "warmth", 1),
-        SkillStep(6, "static_field", 1),
-        SkillStep(7, "fire_bolt", 1),
-        SkillStep(8, "fire_bolt", 1),
-        SkillStep(9, "frozen_armor", 1),
-        SkillStep(10, "fire_bolt", 1),
-        SkillStep(11, "fire_bolt", 1),
-        SkillStep(12, "fire_ball", 1),
-        SkillStep(13, "fire_ball", 1),
-        SkillStep(14, "fire_ball", 1),
-        SkillStep(15, "fire_ball", 1),
-        SkillStep(16, "fire_ball", 1),
-        SkillStep(17, "telekinesis", 1),
-        SkillStep(18, "teleport", 1),
-        SkillStep(19, "fire_ball", 1),
-        SkillStep(20, "fire_ball", 1),
-        SkillStep(21, "ice_bolt", 1),
-        SkillStep(22, "ice_blast", 1),
-        SkillStep(23, "glacial_spike", 1),
-    ]
-    # 24+: Blizzard to 20, then synergies, then Cold Mastery.
-    level = 24
-    level = _append_run(plan, level, "blizzard", 20)
-    level = _append_run(plan, level, "ice_blast", 19)
-    level = _append_run(plan, level, "ice_bolt", 19)
-    # Cold Mastery is capped at 10 here, not 20: a level-99 character has
-    # exactly 110 skill points (98 from levels 2-99, plus 12 from the Den of
-    # Evil / Radament / Izual quests across all three difficulties), and the
-    # four maxed cold skills already account for 80 of them.  Anything past
-    # 110 is a plan that can never be completed.
-    level = _append_run(plan, level, "cold_mastery", 10)
-    level = _append_run(plan, level, "glacial_spike", 19)
-    return plan
-
-
-def frozen_orb_plan() -> List[SkillStep]:
-    plan = [s for s in blizzard_plan() if s.at_level < 24]
-    level = 24
-    level = _append_run(plan, level, "frozen_orb", 20)
-    level = _append_run(plan, level, "ice_bolt", 20)
-    level = _append_run(plan, level, "cold_mastery", 12)
-    level = _append_run(plan, level, "ice_blast", 20)
-    return plan
-
-
-def nova_plan() -> List[SkillStep]:
-    """Lightning Nova: Nova + Lightning Mastery, with Static as a staple."""
-    plan = [s for s in blizzard_plan() if s.at_level < 24]
-    level = 24
-    level = _append_run(plan, level, "nova", 20)
-    level = _append_run(plan, level, "lightning_mastery", 20)
-    level = _append_run(plan, level, "charged_bolt", 20)
-    level = _append_run(plan, level, "static_field", 19)
-    return plan
-
-
-def meteor_plan() -> List[SkillStep]:
-    plan = [s for s in blizzard_plan() if s.at_level < 24]
-    level = 24
-    level = _append_run(plan, level, "meteor", 20)
-    level = _append_run(plan, level, "fire_ball", 20)
-    level = _append_run(plan, level, "fire_mastery", 20)
-    level = _append_run(plan, level, "fire_bolt", 20)
-    return plan
-
-
-def fire_ball_plan() -> List[SkillStep]:
-    """Fire Ball Sorceress, kept fire past 24 (until a respec).
-
-    The same first 23 levels as the Blizzard plan -- a character that
-    followed it has its points in exactly those skills -- then Fire Ball to
-    20, Fire Bolt (its synergy) to 20 and Fire Mastery. User, 2026-12-13:
-    Sparky (Fire Ball, build set on the Setup tab) tried to put his level
-    24 point into Blizzard, the Blizzard plan's next step; the respec to
-    cold comes later (around level 30), so until then fire keeps the
-    points."""
-    plan = [s for s in blizzard_plan() if s.at_level < 24]
-    level = 24
-    level = _append_run(plan, level, "fire_ball", 13)
-    level = _append_run(plan, level, "fire_bolt", 12)
-    level = _append_run(plan, level, "fire_mastery", 20)
-    return plan
-
-
-LEGACY_PLANS = {
-    "fire_ball": fire_ball_plan,
-    "blizzard": blizzard_plan,
-    "orb": frozen_orb_plan,
-    "meteor": meteor_plan,
-    "nova": nova_plan,
-}
-
-
 def guide_plan(build: str) -> List[SkillStep]:
     """The build guide's plan (bot/build_guides.py via bot/playbook.py) as
     single-point steps: the class leveling table while it leads into the
@@ -373,14 +250,6 @@ class ProgressionManager:
         self.plan = SKILL_PLANS[build]()
         return True
 
-    def skipped(self, level: int, hard: Dict[str, int]) -> List[str]:
-        """Skills the plan put points into before `level` that the
-        character has none of: it is not following this plan."""
-        want: Dict[str, int] = {}
-        for s in self.plan:
-            if s.at_level < level:
-                want[s.skill] = want.get(s.skill, 0) + s.points
-        return [sk for sk, n in want.items() if n > 0 and not hard.get(sk)]
 
     # ------------------------------------------------------------------
 
@@ -396,9 +265,6 @@ class ProgressionManager:
             if len(out) >= lookahead:
                 break
         return out
-
-    def total_points_in(self, skill: str) -> int:
-        return self.allocated.get(skill, 0)
 
     # ------------------------------------------------------------------
 
@@ -471,50 +337,6 @@ class ProgressionManager:
             time.sleep(0.20)
         self.spent_through_level = level
         return spent
-
-    def spend_stat_points(self, level: int, points_available: int = 5) -> int:
-        """Strength/dex to target, then vitality."""
-        if not self.auto_spend_points or points_available <= 0:
-            if points_available > 0:
-                logger.info("%d stat point(s) owed (auto-spend is OFF)",
-                            points_available)
-            return 0
-        order: List[str] = []
-        if self.stat_points_spent["strength"] < self.stats.target_strength:
-            order.append("strength")
-        if self.stat_points_spent["dexterity"] < self.stats.target_dexterity:
-            order.append("dexterity")
-        if (self.stats.energy_every_n_levels
-                and level % self.stats.energy_every_n_levels == 0):
-            order.append("energy")
-        order.append("vitality")
-
-        self.input.press_key(self.cfg.keys.character_screen)
-        time.sleep(0.4)
-        spent = 0
-        try:
-            for _ in range(points_available):
-                stat = order[0]
-                if stat != "vitality":
-                    target = getattr(self.stats, f"target_{stat}", 0)
-                    if self.stat_points_spent[stat] >= target:
-                        order.pop(0)
-                        stat = order[0]
-                xy = self.ui.stat_plus.get(stat)
-                if not xy:
-                    break
-                self.input.click(*xy)
-                self.stat_points_spent[stat] += 1
-                spent += 1
-                time.sleep(0.15)
-        finally:
-            self.input.press_key(self.cfg.keys.character_screen)
-            time.sleep(0.15)
-            self.input.press_key(getattr(self.cfg.keys, "clear_screen", "space"))
-            time.sleep(0.20)
-        logger.info("Spent %d stat points (%s)", spent, self.stat_points_spent)
-        return spent
-
 
 # ----------------------------------------------------------------------
 # Memory-verified spending

@@ -24,7 +24,6 @@ def bare_engine(loops):
     e.autodiagnose = lambda why: None
     e._ensure_runnable_stage = lambda: None
     e._transition = lambda s: None
-    e.start_ai_api = lambda: None
     stop = threading.Event()
 
     def loop():

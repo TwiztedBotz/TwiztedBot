@@ -173,10 +173,6 @@ def main(src: str) -> None:
     w("    if s is not None and (cls is None or s.cls == cls):")
     w("        return s")
     w("    return None")
-    w("")
-    w("")
-    w("def class_skills(cls: int) -> Dict[int, SkillInfo]:")
-    w("    return {i: s for i, s in SKILLS.items() if s.cls == cls}")
     print("\n".join(out))
 
 

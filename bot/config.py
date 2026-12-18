@@ -329,24 +329,6 @@ class NavConfig:
 
 
 @dataclass
-class YoloConfig:
-    """Settings for a trained detector.
-
-    The weights must expose classes in the order (monster, loot_label,
-    npc_or_portal). The NPC class is not optional decoration -- it is what
-    stops the bot attacking Charsi, and the loader refuses weights whose
-    class order does not match rather than guessing.
-    """
-    weights_path: str = "d2_yolo.pt"
-    monster_conf: float = 0.45
-    loot_conf: float = 0.60
-    npc_conf: float = 0.50
-    # A monster box this close to a confident NPC box is suppressed.
-    npc_veto_radius_px: int = 70
-    device: str = ""          # "", "cpu", "0" ...
-
-
-@dataclass
 class TownConfig:
     """Town routine behaviour and the UI geometry it needs."""
     # OFF by default and deliberately so. An independent review found three
@@ -566,7 +548,6 @@ class BotConfig:
     combat: CombatConfig = field(default_factory=CombatConfig)
     nav: NavConfig = field(default_factory=NavConfig)
     pickit: PickitConfig = field(default_factory=PickitConfig)
-    yolo: YoloConfig = field(default_factory=YoloConfig)
     town: TownConfig = field(default_factory=TownConfig)
     cube: CubeConfig = field(default_factory=CubeConfig)
 
@@ -619,16 +600,6 @@ class BotConfig:
     # played / highlighted character).
     auto_new_game_character: str = ""
 
-    # ---- AI assistant API ----
-    # Local HTTP API the bot exposes so an external AI platform (Gemini,
-    # Claude, etc.) can read state and send prompts. Disabled by default.
-    ai_api_enabled: bool = False
-    ai_api_port: int = 8765
-    ai_api_key: str = ""             # bearer token required on every request
-    ai_api_platform: str = "custom"  # gemini | claude | custom | none
-    # Where the bot forwards user prompts (the AI platform's endpoint).
-    ai_forward_endpoint: str = ""    # e.g. https://api.example.com/v1/chat
-    ai_forward_api_key: str = ""     # key for the forward endpoint
 
     # ---- memory input injection ----
     # When user_control is set and this is true, the bot writes input directly
@@ -740,7 +711,7 @@ _DATACLASS_REGISTRY = {
     "ROI": ROI, "TimingConfig": TimingConfig, "Hotkeys": Hotkeys,
     "BeltConfig": BeltConfig, "SurvivalConfig": SurvivalConfig,
     "CombatConfig": CombatConfig, "NavConfig": NavConfig,
-    "PickitConfig": PickitConfig, "YoloConfig": YoloConfig,
+    "PickitConfig": PickitConfig,
     "TownConfig": TownConfig, "CubeConfig": CubeConfig,
 }
 

@@ -206,31 +206,6 @@ class AdaptiveBotLearner:
         if should_save:
             self.save()
 
-    @staticmethod
-    def compute_combat_reward(
-        *,
-        monsters_before: int,
-        monsters_after: int,
-        hp_before: float,
-        hp_after: float,
-        cleared: bool = False,
-        abandoned: bool = False,
-        chickened: bool = False,
-    ) -> float:
-        """Compute a dense reward from observed combat state changes."""
-        kills = max(0, int(monsters_before) - int(monsters_after))
-        hp_drop = max(0.0, float(hp_before) - float(hp_after))
-        reward = 0.35 * kills - 1.5 * (hp_drop / 100.0)
-        if kills == 0 and not cleared:
-            reward -= 0.02
-        if cleared:
-            reward += 0.8
-        if abandoned:
-            reward -= 1.0
-        if chickened:
-            reward -= 3.0
-        return reward
-
     # ------------------------------------------------------------------
     # Whole-fight learning (version 2)
     # ------------------------------------------------------------------

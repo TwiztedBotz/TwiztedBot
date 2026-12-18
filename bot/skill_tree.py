@@ -331,6 +331,3 @@ def lookup(name: str, cls: Optional[int] = None) -> Optional[SkillInfo]:
         return s
     return None
 
-
-def class_skills(cls: int) -> Dict[int, SkillInfo]:
-    return {i: s for i, s in SKILLS.items() if s.cls == cls}

@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 from bot.config import BotConfig                                   # noqa: E402
 from bot.progression import (ProgressionManager, SORC_SKILLS,       # noqa: E402
                              UICoords, choose_skills, choose_stats,
-                             StatPlan, blizzard_plan)
+                             StatPlan, SKILL_PLANS)
 
 FAILS = []
 
@@ -111,12 +111,12 @@ finally:
     time.sleep = _real_sleep
 
 # 4. Choosers
-plan = blizzard_plan()
-check("choose_skills: level 6 with 2 points -> Warmth + Static Field",
-      choose_skills(plan, 6, 2) == ["warmth", "static_field"],
+plan = SKILL_PLANS["blizzard"]()      # the Icy Veins leveling table
+check("choose_skills: level 6 with 2 points -> Frost Nova + Static Field",
+      choose_skills(plan, 6, 2) == ["frost_nova", "static_field"],
       str(choose_skills(plan, 6, 2)))
 check("choose_skills: a quest point extra takes the previous plan step",
-      choose_skills(plan, 3, 2) == ["fire_bolt", "fire_bolt"])
+      choose_skills(plan, 3, 2) == ["charged_bolt", "charged_bolt"])
 sp = StatPlan()
 check("choose_stats: Strength reaches 60 eventually, never more than 2/batch",
       choose_stats({0: 59, 2: 25}, sp, 5) == ["strength", "dexterity",

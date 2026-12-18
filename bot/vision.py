@@ -310,15 +310,6 @@ class TemplateStore:
         return Match(name, max_loc[0] + tw // 2, max_loc[1] + th // 2,
                      float(max_val))
 
-    def find_best(self, haystack_bgr: np.ndarray, names: List[str],
-                  threshold: float = 0.80) -> Optional[Match]:
-        best: Optional[Match] = None
-        for n in names:
-            m = self.find(haystack_bgr, n, threshold)
-            if m and (best is None or m.score > best.score):
-                best = m
-        return best
-
     def read_digits(self, roi_bgr: np.ndarray,
                     threshold: float = 0.72) -> Optional[int]:
         """Read a small integer (character level) using digits/0..9.png.

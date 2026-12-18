@@ -180,25 +180,3 @@ class StructReader:
             if unit is not None:
                 yield unit
             address = self.source.pointer(address + layout.p_list_next)
-
-    def nearby_monsters(self, module_base: int, origin: tuple,
-                        radius: int = 40) -> List[Unit]:
-        """Living monsters within `radius` game units of `origin`.
-
-        Returns [] when Tier B offsets are absent -- callers fall back to the
-        vision-based threat scan rather than acting on an empty list as if
-        the area were clear.
-        """
-        if not self.profile.tier_b_ready:
-            return []
-        player = self.player_unit(module_base)
-        if player is None:
-            return []
-        out: List[Unit] = []
-        ox, oy = origin
-        for unit in self.walk_list(player.address):
-            if unit.unit_type != UNIT_MONSTER or not unit.alive:
-                continue
-            if abs(unit.x - ox) <= radius and abs(unit.y - oy) <= radius:
-                out.append(unit)
-        return out

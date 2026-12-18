@@ -232,10 +232,6 @@ class MemLoot:
                                   stats, layered))
         return out
 
-    def _level(self) -> int:
-        p = self.r.player()
-        return int(p.stats.get(12, 1)) if p else 1
-
     def _record(self, item: GroundItem, decision: str, reason: str) -> None:
         key = (item.id, decision)
         if key in self._logged:
