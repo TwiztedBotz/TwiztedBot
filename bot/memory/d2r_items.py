@@ -14,7 +14,9 @@ Layout (build 7f2b08c15c71555c):
                                3 ground, 4 cursor          (verified 11:45)
   ItemData    +0x00 u32 quality, +0x18 u32 flags
               +0x54 u8 body location (1 head .. 10 gloves)
-              +0x55 u8 page (0 = bag; stash/cube values still unverified)
+              +0x55 u8 page (0 = bag, 4 = stash: personal, shared and
+                    stacking tabs, verified 2026-12-18)
+              +0x9C u8 count of a stacking-tab slot item (see below)
               +0xA0 owning Inventory, +0xA8 previous, +0xB0 next item
   item path   +0x10/+0x14: grid cell (stored), body location (equipped),
               belt slot 0..15 (belt; row = slot // 4)      (verified 11:45)
@@ -505,6 +507,118 @@ def store_items(reader: D2RReader) -> List[OwnedItem]:
     # the open store: the inventory with the most items for sale
     return max(groups.values(),
                key=lambda g: sum(1 for it in g if it.flags & F_STORE))
+
+
+# ---- stash tabs: shared tabs and the Gems / Materials / Runes tabs -----------
+#
+# Verified live 2026-12-18 03:40-04:30 ET (build 7f2b08c15c71555c, offline,
+# Sparky level 44, through the remote channel, read-only):
+#
+#  * The shared stash tabs and the stacking tabs are held by hidden PLAYER
+#    units (type 0, the character's class and name in PlayerData) in the unit
+#    pool next to the real character: side (+0x20) 0, mode 0, an inventory
+#    at +0x90. There were 12 of them, 9 empty; the character itself is the
+#    one unit with a side (mode 1). Its own inventory still holds the bag
+#    (page 0) and the personal stash (page 4).
+#  * One proxy holds every stacking-tab slot: ONE item unit per item class
+#    (gems, skulls, runes; essences and other materials would sit there too),
+#    mode 0, page 4. How many the slot holds is a byte at ItemData+0x9c:
+#    gsv 3, glg 4, gsg 4, r12 (Sol) 3, r09 (Ort) 3, r10 (Thul) 2 ... A class
+#    whose last one was taken out keeps its slot with 0 (gcy, gcb, r02, r06).
+#    pd2-resurrected (stash_stacks.cpp) reads the same byte; D2R refuses a
+#    deposit at 99.
+#  * The other two proxies with items are shared tabs: ordinary units (count
+#    byte 0), e.g. the Insight Colossus Voulge and its socketed runes.
+#  * Every count in memory was at least the number of deposits the bot's own
+#    logs show for that class (r12 3 >= 2 logged, r09 3 >= 1, glw 2 >= 1 ...).
+#
+# Gear never goes into a stacking tab, so only misc classes are counted.
+
+ID_TAB_COUNT = 0x9C          # u8: how many a stacking-tab slot item holds
+TAB_MAX = 99
+PAGE_STASH = 4
+
+
+def stash_proxies(reader: D2RReader) -> List[int]:
+    """Addresses of the hidden player units that hold the shared stash tabs
+    and the stacking tabs (type 0, no side, an inventory). Not the
+    character: it is the player unit with a side."""
+    from .d2r import SLOTS, UNIT_SIZE, U_SIDE
+    try:
+        blocks = reader._pool_blocks()
+    except Exception:
+        return []
+    me = None
+    try:
+        p = reader.player()
+        me = p.addr if p is not None else None
+    except Exception:
+        me = None
+    out: List[int] = []
+    for base, raw in blocks:
+        for i in range(SLOTS):
+            off = i * UNIT_SIZE
+            if len(raw) < off + U_INVENTORY + 8:
+                break
+            if struct.unpack_from("<I", raw, off)[0] != 0:
+                continue
+            if struct.unpack_from("<Q", raw, off + U_SIDE)[0]:
+                continue
+            if not struct.unpack_from("<Q", raw, off + U_INVENTORY)[0]:
+                continue
+            if base + off == me:
+                continue
+            out.append(base + off)
+    return out
+
+
+@dataclass
+class TabSlot:
+    """One stacking-tab slot: the slot item and how many it holds."""
+    item: OwnedItem
+    count: int
+
+    @property
+    def code(self) -> str:
+        return self.item.info.code
+
+
+def stash_tab_slots(reader: D2RReader) -> List[TabSlot]:
+    """Every stacking-tab slot item (count 0 included), from the stash
+    proxy that holds them. Empty when nothing can be read (no game, the
+    stash not loaded yet)."""
+    src = reader.src
+    out: List[TabSlot] = []
+    seen = set()
+    for owner in stash_proxies(reader):
+        slots: List[TabSlot] = []
+        for it in items_of(reader, owner):
+            if it.mode != MODE_STORED or it.page != PAGE_STASH:
+                continue
+            if it.cls < FIRST_MISC or it.addr in seen:
+                continue
+            data = src.pointer(it.addr + U_DATA)
+            raw = src.read_or_none(data + ID_TAB_COUNT, 1) if data else None
+            if not raw or raw[0] > TAB_MAX:
+                continue
+            seen.add(it.addr)
+            slots.append(TabSlot(it, raw[0]))
+        # The stacking proxy is the one with counted slots. A shared tab's
+        # misc items (a charm, a key) read 0 and are not slots.
+        if any(s.count > 0 for s in slots):
+            out.extend(slots)
+    return out
+
+
+def stash_tab_counts(reader: D2RReader) -> Dict[str, int]:
+    """{item code: how many} in the Gems / Materials / Runes stash tabs,
+    classes with at least one only. One slot per class; should two copies
+    of a slot ever show up, the larger count is kept (never summed)."""
+    counts: Dict[str, int] = {}
+    for s in stash_tab_slots(reader):
+        if s.count > 0:
+            counts[s.code] = max(counts.get(s.code, 0), s.count)
+    return counts
 
 
 def vendor_items(reader: D2RReader, npc_cls: int) -> List[OwnedItem]:

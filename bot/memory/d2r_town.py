@@ -35,8 +35,8 @@ from ..readiness import SupplyNeeds, plan_supplies
 from .d2r import D2RReader, OBJ_STASH, UNIT_MONSTER, UNIT_OBJECT
 from .d2r_items import (Inventory, MODE_BELT,
                         MODE_EQUIP, OwnedItem, cursor_item, items_of,
-                        merc_items, store_item_groups, unit_copies,
-                        vendor_items)
+                        merc_items, stash_tab_slots, store_item_groups,
+                        unit_copies, vendor_items)
 
 logger = get_logger("town.mem")
 
@@ -2337,10 +2337,24 @@ class MemTown:
                              self.layout))
         return moved
 
+    def tab_count(self, code: str) -> Optional[int]:
+        """How many of `code` the Gems / Materials / Runes stash tabs hold
+        (ItemData+0x9c of the class's slot item, verified 2026-12-18), or
+        None when the tabs cannot be read."""
+        try:
+            slots = stash_tab_slots(self.r)
+        except Exception:
+            return None
+        if not slots:
+            return None
+        return max((s.count for s in slots if s.code == code), default=0)
+
     def stash(self, d: Decision, report: TownReport) -> bool:
         it = self._item(d.item.id)
         if it is None or it.location != "bag":
             return False
+        code = it.info.code
+        before = self.tab_count(code) if it.info.category == "misc" else None
         self._mod_click("ctrl", self._bag_point(it))
 
         def moved():
@@ -2352,11 +2366,16 @@ class MemTown:
                 and self.cursor_item() is None
         if self.wait_until(moved, 1.5):
             cur = self._item(it.id)
-            report.ok(f"stashed {it.describe()} -> "
-                      f"{cur.location if cur else 'a stacking tab'} "
-                      f"({d.reason})")
+            where = cur.location if cur else "a stacking tab"
+            after = None
+            if cur is None and before is not None:
+                after = self.tab_count(code)
+                if after is not None:
+                    where = f"a stacking tab ({code} {before} -> {after})"
+            report.ok(f"stashed {it.describe()} -> {where} ({d.reason})")
             self.log("stash", item=it.as_dict(), reason=d.reason,
-                     where=cur.location if cur else None)
+                     where=cur.location if cur else None,
+                     tab_before=before, tab_after=after)
             return True
         report.fail(f"stash {it.describe()}")
         self._clear_cursor(it)

@@ -11,10 +11,11 @@ transmute, in order. bot/memory/d2r_cube.py carries them out.
   runes   3 of a rune -> the next rune, El (r01) .. Ort (r09) only: from
           Thul up the game wants a gem too. Off unless a top rune is set.
 
-Only items the game lists as units are used: the bag and the cube. Gems and
-runes in the stash's stacking tabs are not units (bot/memory/d2r_town.py,
-stash()), and items in the stash would need the stash open as well -- so
-gems are cubed in town before the stash trip puts them away.
+Only the bag and the cube are used. Gems and runes in the stash's stacking
+tabs can now be counted (bot/memory/d2r_items.py stash_tab_counts(), verified
+2026-12-18), but taking one out is not automated yet, and items in the stash
+would need the stash open as well -- so gems are cubed in town before the
+stash trip puts them away.
 """
 
 from __future__ import annotations

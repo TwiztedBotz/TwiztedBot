@@ -130,6 +130,7 @@ class RemoteChannel(threading.Thread):
             "character": self.c_character,
             "alerts": self.c_alerts,
             "merc": self.c_merc,
+            "stash_tabs": self.c_stash_tabs,
             "objective": self.c_objective,
         }
         self._snapshots: Dict[str, tuple] = {}
@@ -826,6 +827,28 @@ class RemoteChannel(threading.Thread):
                 "active": len(center.active()) if center else None,
                 "valuable_finds": vals.recent(int(args.get("finds", 30)))
                 if vals else None}
+
+    def c_stash_tabs(self, args, rid):
+        """The Gems / Materials / Runes stash tabs from memory: every slot
+        item with its count, the {code: count} the crafting code uses, and
+        the stash proxy units they were found in. args.shared: also list the
+        items in the shared stash tabs. Read-only."""
+        from .memory.d2r_items import (items_of, stash_proxies,
+                                       stash_tab_counts, stash_tab_slots)
+        r = self._d2r_reader()
+        proxies = stash_proxies(r)
+        slots = stash_tab_slots(r)
+        out = {"counts": stash_tab_counts(r),
+               "slots": [{"code": s.code, "count": s.count, "cls": s.item.cls,
+                          "id": s.item.id, "addr": hex(s.item.addr)}
+                         for s in slots],
+               "proxies": [hex(a) for a in proxies]}
+        if args.get("shared"):
+            slot_addrs = {s.item.addr for s in slots}
+            out["shared"] = [it.describe() for a in proxies
+                             for it in items_of(r, a)
+                             if it.addr not in slot_addrs]
+        return out
 
     def c_merc(self, args, rid):
         """The mercenary from memory: type, level, life, resistances, what it
