@@ -254,3 +254,61 @@ def test_palace_needs_drognan_then_jerhyn_then_the_journal():
     # already inside the palace (an earlier session): no talks
     s = stage_for("arcane_sanctuary", QuestFacts(52, set(), set()))
     assert s.name == "journal"
+
+
+
+# ---- Tyrael after Duriel: walked to, then talked to (2026-12-19 14:01 ET) --
+# He stood 80 away in his chamber, not loaded; the talk found no one and the
+# step was marked done for the game. The Seven Tombs stayed open in the
+# game's quest log (0x0024).
+
+def _engine_at_lair(units_after_walk, talk_ok=True):
+    import types
+    from bot.fsm import BotEngine
+    e = BotEngine.__new__(BotEngine)
+    e.AFTER_BOSS_WALK_SEC = 2.0
+    pos = {"x": 100.0, "y": 100.0}
+    walks = []
+    loaded = {"on": False}
+
+    def units(types_, with_stats=False):
+        if not loaded["on"]:
+            return []
+        return [types.SimpleNamespace(cls=251, x=40.0, y=60.0)]
+
+    def move_far(goal, why=""):
+        walks.append(goal)
+        pos["x"], pos["y"] = (pos["x"] + goal[0]) / 2, (pos["y"] + goal[1]) / 2
+        if len(walks) >= units_after_walk:
+            loaded["on"] = True
+            pos["x"], pos["y"] = 42.0, 61.0
+        return types.SimpleNamespace(moved=True)
+    e.d2r = types.SimpleNamespace(
+        player=lambda: types.SimpleNamespace(x=pos["x"], y=pos["y"]),
+        units=units)
+    talked = []
+    e.mem_town = types.SimpleNamespace(
+        _npc_classes=lambda npc: {251}, interrupted=lambda: False,
+        talk=lambda npc: talked.append(npc) or talk_ok)
+    nav = types.SimpleNamespace(
+        _game=7, move_far=move_far, move_toward=move_far,
+        preset_goal=lambda classes, ptype=1, why="":
+            types.SimpleNamespace(x=40.0, y=60.0))
+    return e, nav, walks, talked
+
+
+def test_tyrael_is_walked_to_from_his_placement_then_talked_to():
+    e, nav, walks, talked = _engine_at_lair(units_after_walk=3)
+    e._after_boss_talk("duriel", nav)
+    assert walks and walks[0] == (40.0, 60.0)
+    assert talked == ["tyrael_lair"]
+    assert (7, "duriel") in e._after_boss_talked
+
+
+def test_a_talk_that_did_not_happen_is_tried_again():
+    e, nav, walks, talked = _engine_at_lair(units_after_walk=1,
+                                            talk_ok=False)
+    e._after_boss_talk("duriel", nav)
+    assert (7, "duriel") not in e._after_boss_talked
+    e._after_boss_talk("duriel", nav)
+    assert talked == ["tyrael_lair", "tyrael_lair"]

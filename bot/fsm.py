@@ -3469,24 +3469,88 @@ class BotEngine:
     # gives the 2 skill points -- user 2026-12-14: the bot did not)
     AFTER_BOSS_TALK = {"duriel": "tyrael_lair", "izual": "izual_ghost"}
 
+    AFTER_BOSS_WALK_SEC = 45.0     # to the NPC's placement, then talk
+    AFTER_BOSS_NEAR = 6.0
+
     def _after_boss_talk(self, quest, nav) -> None:
+        """Walk to the NPC (its unit, else its placement in the level) and
+        talk. Recorded per game only when the talk worked: 2026-12-19 14:01
+        ET Tyrael stood 80 away in his chamber, not loaded; the talk found
+        no one, the step was marked done and the Seven Tombs stayed open in
+        the game's quest log (Duriel 0x0024, not done; user: "after killing
+        duriel there is a missed step in talking to tyrael"). Without the
+        mark the next visit to the lair tries again."""
         game = getattr(nav, "_game", None)
         done = getattr(self, "_after_boss_talked", set())
         self._after_boss_talked = done
         if (game, quest) in done:
             return
-        done.add((game, quest))
         town = getattr(self, "mem_town", None)
         if town is None:
             return
         npc = self.AFTER_BOSS_TALK[quest]
         try:
-            ok = town.talk(npc)
+            classes = set(town._npc_classes(npc))
+        except Exception:
+            classes = set()
+        reached = self._walk_to_npc(nav, classes, f"quest: {quest} -- {npc}") \
+            if classes else True
+        try:
+            ok = bool(reached) and town.talk(npc)
         except Exception as exc:
             ok = False
             logger.debug("after-boss talk failed: %s", exc)
+        if ok:
+            done.add((game, quest))
         logger.info("QUEST: %s -- talked to %s: %s", quest, npc,
-                    "yes" if ok else "not found (going on)")
+                    "yes" if ok else "could not reach or talk (trying again "
+                    "next time in the level)")
+
+    def _walk_to_npc(self, nav, classes, why: str) -> bool:
+        """Toward the nearest monster unit of `classes`, or its placement
+        when it is not loaded yet, until within AFTER_BOSS_NEAR. False when
+        it is not placed, or no step gets closer for a while."""
+        import math
+        from .memory.d2r import UNIT_MONSTER
+        reader = getattr(self, "d2r", None)
+        town = getattr(self, "mem_town", None)
+        if reader is None or nav is None:
+            return False
+        end = time.monotonic() + self.AFTER_BOSS_WALK_SEC
+        best, stalls = None, 0
+        while time.monotonic() < end:
+            if town is not None and town.interrupted():
+                return False
+            p = reader.player()
+            if p is None:
+                return False
+            try:
+                units = [u for u in reader.units((UNIT_MONSTER,),
+                                                 with_stats=False)
+                         if u.cls in classes]
+            except Exception:
+                units = []
+            if units:
+                u = min(units, key=lambda u: math.hypot(u.x - p.x, u.y - p.y))
+                goal = (u.x, u.y)
+            else:
+                pr = nav.preset_goal(classes, ptype=1, why=why) \
+                    if hasattr(nav, "preset_goal") else None
+                if pr is None:
+                    return False
+                goal = (pr.x, pr.y)
+            d = math.hypot(goal[0] - p.x, goal[1] - p.y)
+            if units and d <= self.AFTER_BOSS_NEAR:
+                return True
+            if best is None or d < best - 1.0:
+                best, stalls = d, 0
+            else:
+                stalls += 1
+                if stalls >= 12:
+                    return False
+            move = getattr(nav, "move_far", nav.move_toward)
+            move(goal, why=why)
+        return False
 
     def _boss_missing(self, obj, nav) -> bool:
         """The boss's level is swept but the boss was not seen dead: sweep
