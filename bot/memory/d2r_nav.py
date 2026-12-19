@@ -3461,6 +3461,8 @@ class MemNavigator:
         moved = self._wait_arrival(p.x, p.y, wp, teleport, why=why)
         if not teleport:
             self._note_pace(moved, time.monotonic() - t_click)
+        else:
+            self._note_teleport(moved, getattr(self, "_tele_landed", None))
         level = self._area if self._area is not None else -1
         q = self.r.player()
         if q is not None:
@@ -3469,6 +3471,7 @@ class MemNavigator:
             if getattr(self, "_last_wait_threat", False):
                 return NavResult("blocked", moved=False,
                                  detail=f"{why} (threat)", target=wp)
+            self._log_no_progress(m, p, wp, teleport, force_wall, why)
             self.stuck += 1
             self._mark(level, wp[0], wp[1], 4.0)
             logger.debug("nav: no progress toward %s (%s) x%d", wp, why,
@@ -3500,12 +3503,15 @@ class MemNavigator:
             total = math.hypot(wp[0] - x0, wp[1] - y0)
             arrive_dist = max(arrive_dist, total * left)
         self._last_wait_threat = False
+        self._tele_landed = None
         self.sleep(0.08)
         while time.monotonic() < deadline and not self.interrupted():
             q = self.r.player()
             if q is None:
                 break
             moved = math.hypot(q.x - x0, q.y - y0)
+            if teleport and moved >= STUCK_MOVE and self._tele_landed is None:
+                self._tele_landed = time.monotonic() - started
             if math.hypot(q.x - wp[0], q.y - wp[1]) < arrive_dist:
                 break
             if (not teleport and why != "jiggle"
@@ -3517,10 +3523,58 @@ class MemNavigator:
             if math.hypot(q.x - last[0], q.y - last[1]) > 0.3:
                 last = (q.x, q.y)
                 still_since = time.monotonic()
-            elif time.monotonic() - still_since > 0.12:
+                if teleport:
+                    break                   # landed: a teleport is one jump
+            elif not teleport and time.monotonic() - still_since > 0.12:
+                # standing still while walking: the click is done. Not for
+                # a teleport: it stands still until the cast lands, all at
+                # once (2026-12-19: 451 side-steps in Spider Forest, where
+                # she teleported; the wait for the jump was cut at 0.2 s)
                 break
             self.sleep(0.05)
         return moved
+
+    TELE_EVERY = 20                # teleports between summary lines
+
+    def _note_teleport(self, moved: float, landed) -> None:
+        """How teleports went, every TELE_EVERY casts: how many moved her,
+        and after how long the jump was seen."""
+        acc = self.__dict__.setdefault("_tele_acc", [0, 0, []])
+        acc[0] += 1
+        if moved >= STUCK_MOVE:
+            acc[1] += 1
+        if landed is not None:
+            acc[2].append(landed)
+        if acc[0] >= self.TELE_EVERY:
+            ts = sorted(acc[2])
+            logger.info("nav: teleport -- %d casts, %d moved her; jump seen "
+                        "after %s s (median %s)", acc[0], acc[1],
+                        "%.2f-%.2f" % (ts[0], ts[-1]) if ts else "-",
+                        "%.2f" % ts[len(ts) // 2] if ts else "-")
+            acc[:] = [0, 0, []]
+
+    def _log_no_progress(self, m, p, wp, teleport: bool, force_wall: bool,
+                         why: str) -> None:
+        """A click or a teleport that moved her less than STUCK_MOVE: what
+        was tried, from where, and what the map said about it (at most one
+        line in 2 s). The debug line this replaces never reached the log:
+        2026-12-19, 451 side-steps in Spider Forest with no word on why."""
+        now = time.monotonic()
+        if now - getattr(self, "_nop_logged_at", 0.0) < 2.0:
+            return
+        self._nop_logged_at = now
+        q = self.r.player()
+        cell = m.cell(wp[0], wp[1])
+        on_map = cell is not None
+        walk_ok = bool(on_map and m.walk[cell[1], cell[0]])
+        logger.info("nav: no progress -- %s from %.1f,%.1f to %.0f,%.0f "
+                    "(%.0f away, %s): now at %s; target on the loaded map: "
+                    "%s, walkable there: %s, straight line walkable: %s",
+                    "teleport" if teleport else "walk", p.x, p.y, wp[0],
+                    wp[1], math.hypot(wp[0] - p.x, wp[1] - p.y), why or "-",
+                    "%.1f,%.1f" % (q.x, q.y) if q is not None else "?",
+                    "yes" if on_map else "no", "yes" if walk_ok else "no",
+                    "no" if force_wall else "yes")
 
     PACE_EVERY = 30.0          # seconds of walking between pace lines
 
