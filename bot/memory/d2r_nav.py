@@ -2642,7 +2642,19 @@ class MemNavigator:
                 < self.EXIT_FAIL]
         if not todo:
             return None
-        x, y, nx, ny = todo[0]
+        # One contact at a time, the one crossed at before first. 2026-12-19
+        # 14:16 ET Kurast Docks: the first pick (5180,5000) was where every
+        # earlier crossing had been (top edge, ~45% along, 28 times); 5 s
+        # later another contact was nearer as the crow flies and the bot
+        # switched, then again and again -- "its weird town exploration
+        # thing", also seen in Normal.
+        cur = self.__dict__.setdefault("_exit_current", {})
+        ck = (game, here, target)
+        pick = cur.get(ck)
+        if pick is None or pick not in todo:
+            pick = self._exits_by_crossings(here, target, todo)[0]
+            cur[ck] = pick
+        x, y, nx, ny = pick
         k = (game, here, int(x), int(y))
         why = f"the {level_name(target)} border at {x:.0f},{y:.0f}"
         said = self.__dict__.setdefault("_exit_said", set())
@@ -2681,6 +2693,37 @@ class MemNavigator:
                         if self.__dict__.get("_exit_tries", {}).get(k, 0)
                         >= self.FAR_TRIES else "no closer in 4 tries")
         return res
+
+    def _exits_by_crossings(self, here: int, target: int, todo: list) -> list:
+        """Contacts with `target` ordered by the character's own crossings
+        (memory/border_stats.py): on the edge crossed most often, nearest
+        to where along it the crossings were. Without stats, as given
+        (nearest first)."""
+        try:
+            ranked = self._border_stats().ranked(here, target)
+            row = self._border_stats().data.get(f"{here}>{target}") or {}
+            fracs = [float(f) for f in row.get("fracs", [])]
+            lvl = self.maps.level_addr()
+            rect = self.maps.level_rect(lvl) if lvl else None
+        except Exception:
+            return list(todo)
+        if not ranked or not fracs or rect is None:
+            return list(todo)
+        from .border_stats import edge_of
+        edge0 = ranked[0][0]
+
+        def score(c):
+            edge, frac = edge_of(rect, c[0], c[1])
+            return (edge != edge0, min(abs(frac - f) for f in fracs))
+        out = sorted(todo, key=score)          # stable: nearest among equals
+        if out and out[0] is not todo[0]:
+            edge, frac = edge_of(rect, out[0][0], out[0][1])
+            logger.info("EXIT: %s -> %s: crossed on the %s edge %d time(s), "
+                        "about %.0f%% along -- trying %.0f,%.0f first",
+                        level_name(here), level_name(target), edge0,
+                        ranked[0][1], 100 * sum(fracs) / len(fracs),
+                        out[0][0], out[0][1])
+        return out
 
     def _likely_edge_first(self, lvl, left, here, level_no) -> list:
         """Of the edge rooms left, those on the edge the character crossed
