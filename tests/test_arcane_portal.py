@@ -319,6 +319,16 @@ def test_a_far_pad_across_a_gap_is_not_walked_to():
     assert nav.pad_step((1100.0, 1400.0), "journal") is None
 
 
+def test_a_near_pad_on_the_next_platform_is_not_chosen():
+    # 10:16 ET: the pad nearest the goal, 28 away, was across a gap; the one
+    # on our own platform leads on
+    nav, p = pad_nav((1000.0, 1000.0), [(1028.0, 1040.0), (1010.0, 1000.0)],
+                     {(1010.0, 1000.0): (1100.0, 1300.0)})
+    _ground(nav, p)                       # walkway y 990..1010 only
+    res = nav.pad_step((1100.0, 1400.0), "journal")
+    assert res.status == "arrived" and nav.objects.clicked == [(1010.0, 1000.0)]
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

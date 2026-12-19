@@ -180,6 +180,60 @@ def test_the_missile_bit_is_logged_once_where_the_walking_map_has_a_wall():
     said = [x for x in seen if "missile bit" in x]
     assert len(said) == 1 and said[0].endswith("the shot is clear"), said
 
+# ---- a caster stands back (2026-12-19 12:19 ET) ---------------------------
+# "it ran right up into the pack on the platform instead of standing back
+# and casting": the spot to shoot from was 5-11 units from the Summoner,
+# on his platform among 15 monsters; she chickened at 26% life.
+
+def _caster(m, mons=()):
+    tac, moves = make(m)
+    tac.ranged = True
+    tac.r = types.SimpleNamespace(hostiles=lambda max_dist=60.0: [
+        types.SimpleNamespace(x=x, y=y) for x, y in mons])
+    return tac, moves
+
+
+def test_a_caster_shoots_from_12_to_18_away():
+    import math
+    tac, _ = _caster(Map(wall_x=30))
+    c = tac.choose([T(3, 58, 40, 20)], (20, 20))   # behind the wall
+    assert c.action == "move" and c.vantage is not None
+    d = math.hypot(c.vantage[0] - 40, c.vantage[1] - 20)
+    assert 11.5 <= d <= 18.5, d
+
+
+def test_a_caster_never_picks_a_spot_in_the_pack():
+    import math
+    pack = [(40 + dx, 20 + dy) for dx in (-14, -12, -10, 10, 12, 14)
+            for dy in (-14, -10, -6, -2, 2, 6, 10, 14)]
+    tac, _ = _caster(Map(wall_x=30), mons=pack)
+    c = tac.choose([T(3, 58, 40, 20)], (20, 20))
+    if c.action == "move":
+        near = sum(1 for x, y in pack
+                   if math.hypot(c.vantage[0] - x, c.vantage[1] - y) <= 6.0)
+        assert near < 3
+    else:                                           # no safe spot: wait
+        assert c.action == "skip"
+
+
+def test_no_safe_spot_means_not_walking_in():
+    m = Map()
+    m.walk[:, 30:] = False                          # the void ...
+    m.walk[18:23, 38:43] = True                     # ... and his platform
+    tac, moves = _caster(m)
+    c = tac.choose([T(3, 58, 40, 20)], (20, 20))
+    assert c.action == "skip" and not moves
+    assert tac.ignored(3)                           # other targets first
+
+
+def test_melee_still_walks_up_close():
+    import math
+    tac, _ = make(Map(wall_x=30))                   # ranged False
+    c = tac.choose([T(3, 58, 40, 20)], (20, 20))
+    assert c.action == "move"
+    assert math.hypot(c.vantage[0] - 40, c.vantage[1] - 20) <= 11.5
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

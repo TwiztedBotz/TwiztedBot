@@ -2625,8 +2625,20 @@ class BotEngine:
         d = math.hypot(o.x - p.x, o.y - p.y)
         from .memory.d2r_objects import CLICK_RANGE
         if d > CLICK_RANGE:
-            res = nav.move_toward((o.x, o.y), why=f"quest: {stage.note}")
+            # through the level's rooms and teleport pads: 2026-12-19 10:17
+            # ET the Journal was loaded but on the next platform; three
+            # walks that got nowhere used up its tries ("all 1 stones
+            # touched, no portal yet") and counted a failure
+            move = getattr(nav, "move_far", nav.move_toward)
+            res = move((o.x, o.y), why=f"quest: {stage.note}")
             if not getattr(res, "moved", False):
+                # stuck short of it: a teleport pad we can walk up to is
+                # the way on, not a try used up
+                pad = getattr(nav, "pad_step", None)
+                pres = pad((o.x, o.y), f"quest: {stage.note}") \
+                    if callable(pad) else None
+                if pres is not None and getattr(pres, "moved", False):
+                    return True
                 tries[1][o.id] = tries[1].get(o.id, 0) + 1
             return True
         if stage.insert:
@@ -2831,6 +2843,8 @@ class BotEngine:
         st["clicked"].add(o.id)
         return True
 
+    BOSS_FIRST_STANDOFF = 18.0   # world units (~500 px): casters stop here
+
     def _quest_boss_first(self, quest, stage, p) -> bool:
         """A monster of stage.boss_first is alive near the object: go for
         it (the fight takes over in range) instead of using the object.
@@ -2850,9 +2864,25 @@ class BotEngine:
             said.add(key)
             logger.info("QUEST: %s -- monster %d is alive: killing it before "
                         "%s", quest, b.cls, stage.note)
-        if math.hypot(b.x - p.x, b.y - p.y) > 12.0:
-            self.mem_nav.move_toward((b.x, b.y), why=f"quest: {quest} -- "
-                                     "the boss first")
+        # a caster stops at casting distance and lets the fight take over
+        # (2026-12-19 12:19 ET: walked onto the Summoner's platform, among
+        # 15 monsters, and chickened); melee goes in
+        kind = "ranged"
+        try:
+            kind = self.combat._combat_kind()
+        except Exception:
+            pass
+        stand = 12.0 if kind in ("melee", "nova") else self.BOSS_FIRST_STANDOFF
+        if math.hypot(b.x - p.x, b.y - p.y) > stand:
+            # through the level's rooms (and its teleport pads): 2026-12-19
+            # 10:18 ET the Summoner stood on the end platform of the pad arm
+            move = getattr(self.mem_nav, "move_far", self.mem_nav.move_toward)
+            why = f"quest: {quest} -- the boss first"
+            res = move((b.x, b.y), why=why)
+            if not getattr(res, "moved", False):
+                pad = getattr(self.mem_nav, "pad_step", None)
+                if callable(pad):
+                    pad((b.x, b.y), why)
         return True
 
     HOLD_RANGE = 18.0          # world units from the anchor counted as "at"

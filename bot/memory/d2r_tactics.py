@@ -73,6 +73,16 @@ CLOSE_TILES = 10.0         # "close" for shooting something else meanwhile
 NO_PROGRESS_CASTS = 2      # casts at one target without its life dropping
 MAX_REPOSITIONS = 6        # then leave it alone for IGNORE_SEC
 IGNORE_SEC = 30.0
+# A spot with a clear shot at a target behind a wall: this far from it. 5-11
+# suits melee; a caster went to 5-11 units from the Summoner, onto his
+# platform among 15 monsters, and chickened at 26% life (2026-12-19 12:19 ET;
+# user: "it ran right up into the pack on the platform instead of standing
+# back and casting"). Casters keep 12-18 off (340-510 px on screen).
+VANTAGE_RADII = (5.0, 8.0, 11.0)
+CASTER_VANTAGE_RADII = (12.0, 15.0, 18.0)
+CROWD_RADIUS = 6.0         # a spot with this many monsters within this
+CROWD_MAX = 3              # radius is not a spot to cast from
+NO_SPOT_SEC = 4.0          # no safe spot: other targets first for this long
 MAP_TTL = 0.6
 # 2026-11-23 Sewers: the bot fired ~11 Fire Balls in 20 s at one "unique"
 # monster whose life never moved, all over the screen, while real monsters
@@ -186,6 +196,9 @@ class Tactics:
         self._moves: Dict[int, int] = {}
         self._ignored: Dict[int, float] = {}
         self._last_pick: Optional[int] = None
+        # set by the combat loop each tick: a caster keeps its distance
+        # (find_vantage); False here keeps the melee distances
+        self.ranged = False
 
     # ---- reading ---------------------------------------------------------
     def addr_of(self, unit_id: int) -> Optional[int]:
@@ -359,19 +372,32 @@ class Tactics:
     ) -> Optional[Tuple[float, float]]:
         """Pick a nearby walkable point with unobstructed line-of-sight to
         target_xy so the character flanks around pillars/doorways instead of
-        walking straight into an obstacle."""
+        walking straight into an obstacle. A caster's point is 12-18 units
+        from the target and never one with CROWD_MAX monsters around it;
+        with no such point, None (a melee character then walks at it)."""
+        ranged = bool(getattr(self, "ranged", False))
+        fallback = None if ranged else target_xy
         if player_xy is None or target_xy is None:
-            return target_xy
+            return fallback
         m = self.local_map()
         if m is None:
-            return target_xy
+            return fallback
         ax, ay = player_xy
         tx, ty = target_xy
         base_ang = math.atan2(ay - ty, ax - tx)
         h, w = m.walk.shape
         best_pt: Optional[Tuple[float, float]] = None
         best_dist = 1e9
-        for r in (5.0, 8.0, 11.0):
+        mons: List[Tuple[float, float]] = []
+        if ranged:
+            try:
+                mons = [(u.x, u.y) for u in self.r.hostiles(max_dist=60.0)]
+            except Exception:
+                mons = []
+        radii = tuning.get("tactics.caster_vantage_radii",
+                           CASTER_VANTAGE_RADII) if ranged else \
+            tuning.get("tactics.vantage_radii", VANTAGE_RADII)
+        for r in radii:
             for deg in (35.0, -35.0, 65.0, -65.0, 95.0, -95.0, 130.0, -130.0, 0.0):
                 ang = base_ang + math.radians(deg)
                 cx_w = tx + r * math.cos(ang)
@@ -382,12 +408,16 @@ class Tactics:
                     continue
                 if math.hypot(cx_w - ax, cy_w - ay) < 2.5:
                     continue
+                if mons and sum(1 for mx, my in mons
+                                if math.hypot(cx_w - mx, cy_w - my)
+                                <= CROWD_RADIUS) >= CROWD_MAX:
+                    continue
                 if line_clear(m.walk, m.x0, m.y0, (cx_w, cy_w), target_xy) is True:
                     d_me = math.hypot(cx_w - ax, cy_w - ay)
                     if d_me < best_dist:
                         best_dist = d_me
                         best_pt = (cx_w, cy_w)
-        return best_pt if best_pt is not None else target_xy
+        return best_pt if best_pt is not None else fallback
 
     def _reposition(self, t, why: str,
                     player_xy: Optional[Tuple[float, float]] = None) -> Choice:
@@ -402,6 +432,15 @@ class Tactics:
                         MAX_REPOSITIONS, IGNORE_SEC)
             return Choice(t, "skip", "unreachable for now")
         vantage = self.find_vantage(player_xy, getattr(t, "world", None))
+        if vantage is None and getattr(self, "ranged", False):
+            # no spot at a caster's distance with a clear shot and no crowd:
+            # never walk into the pack for it -- other targets meanwhile
+            self._ignored[t.unit_id] = self.clock() + NO_SPOT_SEC
+            logger.info("TACTICS: %s -- no spot %s with a clear shot and no "
+                        "crowd: not walking in, other targets first",
+                        describe(t.type_id, self.flags(t.unit_id)),
+                        "12-18 away")
+            return Choice(t, "skip", "no safe spot to cast from")
         return Choice(t, "move", why, vantage=vantage)
 
     # ---- the decision ----------------------------------------------------

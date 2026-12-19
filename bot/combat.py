@@ -992,6 +992,8 @@ class SorceressCombat:
         here = pos() if callable(pos) else None
         if here is None:
             return False
+        # a caster keeps its distance when it repositions (d2r_tactics)
+        tactics.ranged = self._combat_kind() not in ("melee", "nova")
         choice = tactics.choose(self._targets, here)
         if choice is None:
             return False

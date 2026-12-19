@@ -2052,12 +2052,16 @@ class MemNavigator:
                        and math.hypot(u.x - p.x, u.y - p.y) <= walk_reach]
         except Exception:
             return None
-        pads = [u for u in near_by
-                if math.hypot(u.x - p.x, u.y - p.y) <= reach]
-        farther = [u for u in near_by if u not in pads]
-        if farther:
-            ok = self._walkable_to([(u.x, u.y) for u in farther])
-            pads += [u for u, good in zip(farther, ok) if good]
+        # only pads the character can walk up to: 10:13 and 10:16 ET the
+        # pad nearest the goal (28 away) stood on the next platform, and the
+        # bot walked at it until the arm's end was given up. Without a map
+        # to check, the pads within PAD_REACH as before.
+        ok = self._walkable_to([(u.x, u.y) for u in near_by])
+        if ok is None:
+            pads = [u for u in near_by
+                    if math.hypot(u.x - p.x, u.y - p.y) <= reach]
+        else:
+            pads = [u for u, good in zip(near_by, ok) if good]
         game = getattr(self, "_game", None)
         st = self.__dict__.setdefault("_pad_state", {})
         if st.get("game") != game:
@@ -2106,10 +2110,12 @@ class MemNavigator:
                         "?" if after is None else f"{after:.0f}")
         return NavResult("arrived", True, detail="teleport pad")
 
-    def _walkable_to(self, points) -> List[bool]:
+    def _walkable_to(self, points) -> Optional[List[bool]]:
         """For each point (a pad, cut out of the walk grid with its
         clearance): can the character walk up next to it on the ground
-        loaded now?"""
+        loaded now? None when there is no map to tell."""
+        if not points:
+            return []
         out = [False] * len(points)
         try:
             p = self.r.player()
@@ -2117,12 +2123,12 @@ class MemNavigator:
             start = m.cell(p.x, p.y) if (m is not None and p is not None) \
                 else None
             if start is None:
-                return out
+                return None
             walk = self._walk_grid(m, start)
             dist = distance_field(walk, start)
         except Exception as exc:
             logger.debug("pad reach check failed: %s", exc)
-            return out
+            return None
         ring = int(math.ceil(PAD_CLEARANCE)) + 3
         h, w = dist.shape
         for i, (x, y) in enumerate(points):
