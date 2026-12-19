@@ -105,6 +105,35 @@ def test_tab_change_seen_in_the_rows():
     assert W.tab_changed(TOWN, other)
 
 
+def test_through_the_journals_portal_the_summoner_is_done():
+    # 2026-12-19 13:02 ET: through the portal, then the waypoint back to the
+    # Arcane Sanctuary to look for a Summoner already dead
+    import types
+    from bot.fsm import BotEngine
+    from bot.quests import arcane_sanctuary_stage, QuestFacts
+    e = BotEngine.__new__(BotEngine)
+    cp = CharProgress(difficulty=1)
+    cp.set_done("summoner", False)                     # the user's old mark
+    e._char_progress = cp
+    e._progress_path = os.path.join(tempfile.mkdtemp(), "p.json")
+    where = {"area": 74}
+    e.mem_nav = types.SimpleNamespace(area=lambda: where["area"],
+                                      move_toward=lambda *a, **k: None)
+    e.d2r = types.SimpleNamespace(player=lambda: types.SimpleNamespace(
+        x=100.0, y=100.0))
+
+    def enter(portal, arrived, wait=6.0):
+        where["area"] = 46                             # Canyon of the Magi
+        return arrived()
+    e.mem_objects = types.SimpleNamespace(enter=enter)
+    e._plan_objective = lambda: None
+    stage = arcane_sanctuary_stage(QuestFacts(area=74, codes=set(),
+                                              steps={"drognan", "jerhyn"}))
+    portal = types.SimpleNamespace(x=101.0, y=100.0, cls=60)
+    assert e._quest_portal("arcane_sanctuary", stage, portal)
+    assert cp.is_done("summoner") and "nightmare:summoner" not in cp.manual
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

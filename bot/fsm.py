@@ -2477,6 +2477,9 @@ class BotEngine:
         nav.objective_clear = bool(getattr(stage, "clear", False))
         if stage is None:
             cp.mark_claimed(obj.quest)
+            # finished by the bot itself: an earlier "not done" mark from
+            # the Setup tab no longer applies
+            getattr(cp, "manual", {}).pop(cp.key(obj.quest), None)
             cp.save(self._progress_path)
             logger.info("QUEST: %s finished", obj.quest)
             self._open_quest_log(f"{obj.quest} finished")
@@ -3249,6 +3252,19 @@ class BotEngine:
             from .memory.d2r_map import level_name
             logger.info("QUEST: %s -- through the portal to %s", quest,
                         level_name(stage.portal_to))
+            if quest == "arcane_sanctuary":
+                # the Journal's red portal opens only once the Summoner is
+                # dead: his quest is done too. 2026-12-19 13:02 ET the bot
+                # went through it, then took the waypoint back to the
+                # Arcane Sanctuary to look for him (user: "it used the wp to
+                # travel back to the arcane sancuary to keep clearing")
+                cp = self._char_progress
+                if not cp.is_done("summoner"):
+                    cp.mark_claimed("summoner")
+                    cp.manual.pop(cp.key("summoner"), None)
+                    cp.save(self._progress_path)
+                    logger.info("QUEST: summoner -- dead (the Journal's "
+                                "portal opens only after he dies): recorded")
             self._quest_inv = None
             self._plan_objective()
         else:
