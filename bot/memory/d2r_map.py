@@ -472,6 +472,7 @@ class MapReader:
             return out
         t = self.LINK_TOUCH
         other_rooms: Dict[int, List[RoomRect]] = {}
+        rect_of = getattr(self, "_room2_rect", None)
         for room in rooms:
             for n2 in self._near_room2(room.addr):
                 lv = self._room2_level(n2)
@@ -480,12 +481,36 @@ class MapReader:
                     continue
                 if no not in other_rooms:
                     other_rooms[no] = self.level_rooms(lv)
+                # the neighbour room itself first: the other level's room
+                # list can be empty or partial while the game is still
+                # setting it up (2026-12-19: Far Oasis -> Lost City read
+                # "walk" at 06:29 MT and was saved as "warp" later, which
+                # sent her looking for an entrance that does not exist)
+                cand = list(other_rooms[no])
+                own = rect_of(n2) if callable(rect_of) else None
+                if own is not None:
+                    cand.append(own)
+                if not cand:
+                    continue                  # nothing to tell walk from
                 walk = any(room.x - t <= o.x + o.w and o.x - t <= room.x
                            + room.w and room.y - t <= o.y + o.h and o.y - t
-                           <= room.y + room.h for o in other_rooms[no])
+                           <= room.y + room.h for o in cand)
                 if walk or out.get(no) != "walk":
                     out[no] = "walk" if walk else "warp"
         return out
+
+    def _room2_rect(self, room2: int) -> Optional[RoomRect]:
+        """One Room2's rectangle (world units), or None."""
+        try:
+            raw = self.src.read_or_none(room2, R2_LEVEL + 8)
+        except Exception:
+            return None
+        if raw is None or len(raw) < R2_LEVEL + 8:
+            return None
+        x, y, w, h = struct.unpack_from("<4I", raw, R2_TILES)
+        if not (0 < w <= 200 and 0 < h <= 200):
+            return None
+        return RoomRect(room2, 0, x * TILE, y * TILE, w * TILE, h * TILE)
 
     @staticmethod
     def share_edge(a: RoomRect, b: RoomRect) -> bool:

@@ -440,9 +440,19 @@ def record_level_links(a: int, links: Dict[int, str],
     changed = False
     for b, kind in links.items():
         if cur.get(b) != kind:
+            if cur.get(b) == "walk" and kind == "warp":
+                # "walk" was read from rooms that touch; "warp" only from
+                # rooms not seen touching, which is also what a level not
+                # set up yet looks like. 2026-12-19: Far Oasis -> Lost City
+                # read "walk" at 06:29 MT, was overwritten with "warp", and
+                # from 09:03 to 09:55 ET she looked for an entrance there.
+                continue
             if b not in cur:
                 logger.info("LINKS: %s -> %s (%s), read from memory",
                             _lname(a), _lname(b), kind)
+            else:
+                logger.info("LINKS: %s -> %s is %s, not %s (read from "
+                            "memory)", _lname(a), _lname(b), kind, cur[b])
             cur[b] = kind
             changed = True
     before = _mem_reads.get(a, 0)

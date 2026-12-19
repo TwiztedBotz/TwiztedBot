@@ -146,3 +146,46 @@ def test_an_entrance_link_needs_the_graph_or_a_crossing():
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))
+
+
+# ---- 2026-12-19: Far Oasis -> Lost City saved as "warp" ---------------------
+
+def test_a_walk_border_is_not_turned_into_an_entrance():
+    """Read "walk" at 06:29 MT, overwritten with "warp" by a later read
+    while Lost City's rooms were not set up; from 09:03 to 09:55 ET she
+    looked for a Lost City entrance in the Far Oasis."""
+    fresh()
+    read_twice(43, {44: "walk", 42: "walk", 62: "warp"})
+    read_twice(43, {44: "warp", 42: "walk", 62: "warp"})
+    assert N.route_hop(43, 44) == (44, "walk")
+    # an entrance read as a border once rooms are seen touching: walk wins
+    fresh()
+    read_twice(43, {44: "warp"})
+    read_twice(43, {44: "walk"})
+    assert N.route_hop(43, 44) == (44, "walk")
+
+
+def _reader(other_rooms, n2_rect):
+    m = MapReader.__new__(MapReader)
+    here = [RoomRect(1, 43, 0, 0, 60, 60)]
+    lv = {0x43: here, 0x44: other_rooms}
+    m.level_no = lambda a: {0x43: 43, 0x44: 44}.get(a)
+    m.level_rooms = lambda a: lv.get(a, [])
+    m._near_room2 = lambda addr: [2]
+    m._room2_level = lambda r2: 0x44
+    m._room2_rect = lambda r2: n2_rect
+    return m
+
+
+def test_the_neighbour_room_itself_shows_a_border():
+    # Lost City's room list not set up yet, the neighbour room touches
+    m = _reader([], RoomRect(2, 0, 60, 0, 60, 60))
+    assert m.level_links(0x43) == {44: "walk"}
+
+
+def test_nothing_to_tell_from_is_no_link():
+    m = _reader([], None)
+    assert m.level_links(0x43) == {}
+    # a real entrance: the room across it lies elsewhere in the act's map
+    m = _reader([], RoomRect(2, 0, 900, 900, 60, 60))
+    assert m.level_links(0x43) == {44: "warp"}
