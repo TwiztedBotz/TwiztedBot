@@ -1762,6 +1762,12 @@ class MemTown:
     # ------------------------------------------------------------ shopping
     SHOP_MIN_BUDGET = 150
     SHOP_COOLDOWN_SEC = 60.0
+    # A walk to a vendor ONLY to look at its stock: at most this often per
+    # vendor, or after a level up. 2026-12-17..19 the bot looked at Akara's
+    # and Charsi's stock 234 times (a walk of 10-20 s each, nearly every
+    # trip); 13 looks found an upgrade, 8 items were bought. A vendor
+    # visited anyway (selling, potions, repair) is still looked at.
+    SHOP_VISIT_SEC = 600.0
     SHOP_VENDORS = {
         1: ("akara", "charsi"),
         40: ("drognan", "fara"),
@@ -1846,9 +1852,28 @@ class MemTown:
         from ..shopping import budget
         if budget(inv) < self.SHOP_MIN_BUDGET:
             return False
+        return bool(self._shop_due(inv))
+
+    def _shop_due(self, inv) -> List[str]:
+        """This town's vendors worth a walk just to look at their stock:
+        not looked at for SHOP_VISIT_SEC, or the character has levelled
+        since."""
+        nav = getattr(self, "nav", None)
+        try:
+            cur = nav.area() if nav is not None and hasattr(nav, "area") \
+                else 1
+        except Exception:
+            cur = 1
+        vendors = self.SHOP_VENDORS.get(cur, ("akara", "charsi"))
+        seen = getattr(self, "_shop_seen", {}) or {}
         now = time.monotonic()
-        return (inv.level != getattr(self, "_last_shop_level", None)
-                or now - getattr(self, "_last_shop_at", -1e9) >= 300.0)
+        level = getattr(inv, "level", None)
+        due = []
+        for v in vendors:
+            at, at_level = seen.get(v, (-1e9, None))
+            if now - at >= self.SHOP_VISIT_SEC or level != at_level:
+                due.append(v)
+        return due
 
     def _shop_open_vendor(self, npc: str, addr: int,
                           rep: TownReport) -> None:
@@ -1869,6 +1894,8 @@ class MemTown:
                         "dead and the gold is kept for the resurrect", npc)
             return
         self.__dict__.setdefault("_shopped_this_trip", set()).add(npc)
+        self.__dict__.setdefault("_shop_seen", {})[npc] = (
+            time.monotonic(), getattr(inv, "level", None))
         stock = self.vendor_stock(addr)
         cands = candidates(inv, stock, self.prof)
         logger.info("TOWN: shopping %s (spare budget %d gold): %d upgrade "
@@ -1903,16 +1930,9 @@ class MemTown:
                     else 1)
         vendors = vendors or self.SHOP_VENDORS.get(cur_town, ("akara", "charsi"))
         shopped = self.__dict__.setdefault("_shopped_this_trip", set())
-        remaining = [v for v in vendors if v not in shopped]
-        now = time.monotonic()
+        due = set(self._shop_due(inv))
+        remaining = [v for v in vendors if v not in shopped and v in due]
         if not remaining:
-            if shopped:
-                self._last_shop_at = now
-                self._last_shop_level = inv.level
-            return
-        if (inv.level == getattr(self, "_last_shop_level", None)
-                and now - getattr(self, "_last_shop_at", -1e9)
-                < self.SHOP_COOLDOWN_SEC):
             return
         for npc in remaining:
             if self.interrupted():
@@ -3181,14 +3201,23 @@ class MemTown:
             return True
         return False
 
+    @staticmethod
+    def _worn_gear(inv) -> List[OwnedItem]:
+        """Worn gear worth a walk to the smith: below 3/4 of its
+        durability. Any lost point used to send her there: 2026-12-18/19,
+        21 repairs, most of them "1 items for 0 gold"."""
+        if inv is None:
+            return []
+        return [i for i in inv.items if i.mode == MODE_EQUIP and i.durability
+                and i.durability[1] > 0
+                and i.durability[0] < 0.75 * i.durability[1]]
+
     def has_work(self) -> bool:
         inv, plan, need = self.plan("town")
         if inv is None or plan is None:
             return False
         has_sell = bool(plan.sell)
-        worn = any(i.mode == MODE_EQUIP and i.durability
-                   and i.durability[0] < 0.75 * i.durability[1]
-                   for i in inv.items)
+        worn = bool(self._worn_gear(inv))
         can_repair = bool((plan.repair and (inv.gold >= 10 or has_sell))
                           or (worn and inv.gold > 200))
         can_id = self._can_identify_now(inv, plan)
@@ -3505,8 +3534,7 @@ class MemTown:
         if self.interrupted() or self._in_town() is False:
             return rep
         inv, plan, need = self.plan("town")
-        worn = [i for i in inv.items if i.mode == MODE_EQUIP and i.durability
-                and i.durability[0] < i.durability[1]] if inv else []
+        worn = self._worn_gear(inv)
         no_belt = inv is not None and inv.in_slot("belt") is None
         want_repair = bool(
             (plan and plan.repair and (inv.gold >= 10 or plan.sell))
