@@ -304,14 +304,20 @@ def record_piece(level: int, piece: int, classes,
 
 def piece_holds(level: int, piece: Optional[int], classes) -> Optional[bool]:
     """True/False when the piece has been seen with/without one of
-    `classes`, None when it has never been seen filled in."""
+    `classes`, None when it has never been seen filled in. A quest room
+    the game names (lvlprest_table.QUEST_PIECES: "Arcane Summoner N" holds
+    the Summoner and Horazon's Journal) counts as seen."""
     if piece is None:
         return None
     if not _pieces_loaded:
         _load_pieces()
     got = _pieces.get(f"{level}:{piece}")
     if got is None:
-        return None
+        from ..lvlprest_table import QUEST_PIECES
+        named = QUEST_PIECES.get(piece)
+        if named is None:
+            return None
+        got = list(named[1])
     return any(int(c) in got for c in classes)
 
 
@@ -1087,6 +1093,10 @@ class MemNavigator:
                         level_name(a))
             if self._area is not None:
                 note_crossing(self._area, a)
+                # which level this one was entered from (this game): its
+                # "Prev" rooms lead back there (exit_rooms_by_piece)
+                self.__dict__.setdefault("_entered_from", {})[
+                    (getattr(self, "_game", None), a)] = self._area
             inv_fn = getattr(getattr(self, "input", None),
                              "invalidate_active_skill", None)
             if callable(inv_fn):
@@ -1821,6 +1831,88 @@ class MemNavigator:
                         level_name(here), *out[0].center)
         return out
 
+    # ---- map reading: the game's names for rooms (bot/lvlprest_table.py)
+
+    def _room_pieces(self) -> Dict[int, Optional[int]]:
+        """Room2 address -> LvlPrest Def for every room of this level, read
+        once per level (the layout does not change within a game)."""
+        maps = getattr(self, "maps", None)
+        piece_fn = getattr(maps, "room_piece", None)
+        if maps is None or not callable(piece_fn):
+            return {}
+        try:
+            lvl = maps.level_addr()
+            if not lvl or not self._level_is_here(lvl):
+                return {}
+            rooms = maps.level_rooms(lvl)
+        except Exception:
+            return {}
+        cache = self.__dict__.setdefault("_pieces_cache", {})
+        key = (getattr(self, "_game", None), lvl, len(rooms))
+        hit = cache.get(key)
+        if hit is not None:
+            return hit
+        out: Dict[int, Optional[int]] = {}
+        for r in rooms:
+            try:
+                out[r.addr] = piece_fn(r)
+            except Exception:
+                out[r.addr] = None
+        if len(cache) > 64:
+            cache.clear()
+        cache[key] = out
+        return out
+
+    def _piece_label(self, room) -> str:
+        from ..lvlprest_table import PIECES
+        piece = self._room_pieces().get(room.addr)
+        hit = PIECES.get(piece)
+        return hit[0] if hit else f"piece {piece}"
+
+    EXIT_KIND_ORDER_ON = ("next", "down", "entrance", "prev")
+    EXIT_KIND_ORDER_BACK = ("prev", "next", "down", "entrance")
+
+    def exit_rooms_by_piece(self, target: int) -> list:
+        """Rooms of this level whose LvlPrest name marks a way out (next,
+        down, prev, entrance), the likely one for `target` first: the way
+        back ("prev") when `target` is the level this one was entered from,
+        else the way on; nearest first within a kind. [] when the level's
+        rooms carry no such names."""
+        from ..lvlprest_table import piece_kind
+        here = self.area()
+        pieces = self._room_pieces()
+        if not pieces:
+            return []
+        try:
+            lvl = self.maps.level_addr()
+            rooms = self.maps.level_rooms(lvl) if lvl else []
+        except Exception:
+            return []
+        game = getattr(self, "_game", None)
+        came = self.__dict__.get("_entered_from", {}).get((game, here))
+        order = self.EXIT_KIND_ORDER_BACK if target == came \
+            else self.EXIT_KIND_ORDER_ON
+        p = self.r.player()
+        found = []
+        for r in rooms:
+            kind = piece_kind(pieces.get(r.addr))
+            if kind in order:
+                d = math.hypot(r.center[0] - p.x, r.center[1] - p.y) \
+                    if p is not None else 0.0
+                found.append((order.index(kind), d, r))
+        found.sort(key=lambda t: (t[0], t[1]))
+        out = [r for _k, _d, r in found]
+        said = self.__dict__.setdefault("_exit_named_said", set())
+        if out and (game, here, target) not in said:
+            said.add((game, here, target))
+            logger.info("MAP: %s names %d way(s) out: %s -- for %s, the %s "
+                        "room at %.0f,%.0f first", level_name(here), len(out),
+                        ", ".join(sorted({self._piece_label(r)
+                                          for r in out})),
+                        level_name(target), self._piece_label(out[0]),
+                        *out[0].center)
+        return out
+
     WARP_CLICK_RANGE = 6.0
     WARP_ROOM_REACHED = 8.0       # this close to a linked room's centre
     WARP_LIFTS = (45, 20, 70, 0, 95, -15)
@@ -2488,6 +2580,30 @@ class MemNavigator:
                         "%.0f,%.0f the game links to it -- asking again and "
                         "searching the rest of %s", level_name(target),
                         *r.center, level_name(here))
+        # Rooms the game's own tile names mark as a way out of this level
+        # (bot/lvlprest_table.py: "Crypt Next W" holds the stairs down,
+        # "Crypt Prev W" the way back): walked to straight, nearest first,
+        # before any search -- what players call map reading (user,
+        # 2026-12-19: "in the black marsh tower if you always go left you
+        # will find the next level entrance").
+        named = [r for r in self.exit_rooms_by_piece(target)
+                 if (here, target, r.addr) not in checked
+                 and self.room_fail[r.addr] < ROOM_FAIL_LIMIT]
+        if named:
+            r = named[0]
+            res = self.move_far(r.center, why=f"to the {level_name(target)} "
+                                f"entrance ({self._piece_label(r)})")
+            if res.moved:
+                return res
+            near = r.contains(p.x, p.y) or math.hypot(
+                r.center[0] - p.x, r.center[1] - p.y) <= self.WARP_ROOM_REACHED
+            if not near:
+                self.room_fail[r.addr] += 1
+                return res
+            checked.add((here, target, r.addr))
+            logger.info("WARP: no %s entrance loaded in the %s room at "
+                        "%.0f,%.0f -- trying the next one", level_name(target),
+                        self._piece_label(r), *r.center)
         # where the entrance is is not known: sweep this level until a tile
         # shows up (rooms load as we pass)
         # rooms it could not get to are given up on, as in explore_step: the
