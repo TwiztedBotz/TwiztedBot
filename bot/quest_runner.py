@@ -35,6 +35,15 @@ from .vision import ScreenCapture, TemplateStore
 logger = get_logger("quest")
 
 
+def _look_inv(town):
+    """The inventory for a check that only looks (gold, belt, readiness):
+    the reader process's reading up to 0.3 s old will do."""
+    try:
+        return town.inv(max_age=0.3)
+    except TypeError:                      # a town without max_age
+        return town.inv()
+
+
 class Outcome(Enum):
     OK = auto()
     SKIPPED = auto()
@@ -605,7 +614,7 @@ class QuestRunner:
             return getattr(self, "_ready_last", None)
         self._ready_at = now
         from .readiness import assess, BOSS_AREAS
-        inv = town.inv()
+        inv = _look_inv(town)
         if inv is None:
             return None
         hp = getattr(self, "hp_pct_now", lambda: 100.0)()
@@ -714,7 +723,7 @@ class QuestRunner:
         tgt = getattr(nav, "target_area", None)
         if tgt is not None and tgt != area:
             return None
-        inv = town.inv()
+        inv = _look_inv(town)
         if inv is None:
             return None
         r = assess(inv, town.prof, columns=town.columns,
@@ -906,7 +915,7 @@ class QuestRunner:
                             town = getattr(self, "mem_town", None)
                             if loot is not None and town is not None:
                                 try:
-                                    inv_l = town.inv()
+                                    inv_l = _look_inv(town)
                                     if inv_l is not None:
                                         tg = int(inv_l.gold or 0) + int(
                                             getattr(inv_l, "gold_stash", 0) or 0)

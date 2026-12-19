@@ -36,6 +36,11 @@ READ_FUNCS = {"read", "read_or_none", "u8", "u16", "u32", "u64", "i32",
 FOCUS = ("explore_step", "_toward")
 
 
+def _in_memory_pkg(path: str) -> bool:
+    path = path.replace("\\", "/")
+    return "/bot/memory/" in path and not path.endswith("/world_proc.py")
+
+
 def _where(code, lineno=None) -> str:
     path = code.co_filename
     if path.startswith(ROOT):
@@ -65,6 +70,7 @@ class Sampler(threading.Thread):
         self.self_lines: Counter = Counter()
         self.total_funcs: Counter = Counter()
         self.read_from: Counter = Counter()
+        self.read_entry: Counter = Counter()
         self.focus = {name: Counter() for name in FOCUS}
         self.samples = 0
         self.started = time.monotonic()
@@ -86,6 +92,18 @@ class Sampler(threading.Thread):
                 if up is not None:
                     key += f" < {up.f_code.co_name}"
                 self.read_from[key] += 1
+                # the reader call the bot's own code made (the outermost
+                # frame inside bot/memory/): which reading the wait was for
+                # (2026-12-19: "memory reads from" names only the line
+                # that read, e.g. stats_of, not whether a player, monster
+                # or inventory reading asked for it)
+                entry = None
+                g = f
+                while g is not None and _in_memory_pkg(g.f_code.co_filename):
+                    entry = g
+                    g = g.f_back
+                if entry is not None:
+                    self.read_entry[_where(entry.f_code)] += 1
         seen = set()
         focus_seen = set()
         child = None
@@ -118,6 +136,8 @@ class Sampler(threading.Thread):
                 f"{fmt(self.total_funcs)}"
                 + (f" || memory reads from: {fmt(self.read_from)}"
                    if self.read_from else "")
+                + (f" || memory reads for: {fmt(self.read_entry)}"
+                   if self.read_entry else "")
                 + "".join(f" || {name} at: {fmt(c)}"
                           for name, c in self.focus.items() if c))
         logger.info(line)

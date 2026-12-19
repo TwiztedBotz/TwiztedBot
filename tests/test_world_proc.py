@@ -150,6 +150,78 @@ def test_off_by_default():
     assert BotConfig().memory_world_process is False
 
 
+# ---- one pass per round, her own unit and inventory (2026-12-19 08:31) ------
+
+def test_one_pass_reads_every_wanted_kind_once():
+    from bot.memory.world_child import read_round
+    calls, stats = [], []
+
+    class R:
+        def _units_read(self, types, with_stats):
+            calls.append((types, with_stats))
+            return [Unit(addr=1, type=1, cls=5, id=1, mode=1),
+                    Unit(addr=2, type=2, cls=9, id=2, mode=0),
+                    Unit(addr=3, type=4, cls=7, id=3, mode=3)]
+
+        def _populate_unit_stats(self, u):
+            stats.append(u.type)
+            u.stats = {6: 1}
+    wanted = [((UNIT_MONSTER,), True), ((2,), False), ((UNIT_ITEM,), False)]
+    out, phases = read_round(R(), wanted)
+    assert calls == [((1, 2, 4), False)]           # one scan, all kinds
+    assert stats == [1]                             # stats for monsters only
+    got = {k: [u.type for u in units] for k, _at, units in out}
+    assert got == {((1,), True): [1], ((2,), False): [2], ((4,), False): [4]}
+    assert phases["units"] == 3 and "scan" in phases and "stats" in phases
+
+
+def test_her_own_unit_from_the_reader_while_fresh():
+    r = reader()
+    r.world_live = True
+    w = WorldProcess(r, 42, clock=time.monotonic)
+    me = Unit(addr=0x77, type=0, cls=1, id=9, mode=1, x=10.0, y=20.0,
+              side=5, stats={12: 49})
+    now = time.monotonic()
+    w.take(("units", now, [], 0.01, {"player": (now, me)}))
+    got = r.player()
+    assert (got.x, got.y, got.stats[12]) == (10.0, 20.0, 49)
+    assert got is not me and r._side == 5 and r._player_addr == 0x77
+    # too old: read from memory as before (LiveSrc reads nothing)
+    r._world_player = (time.monotonic() - 1.0, me)
+    assert r.player() is None
+    # the reader process not running: never used
+    r._world_player = (time.monotonic(), me)
+    r.world_live = False
+    assert r.player() is None
+
+
+def test_inventory_from_the_reader_only_for_looks():
+    from bot.memory.d2r_items import Inventory
+    r = reader()
+    r.world_live = True
+    w = WorldProcess(r, 42, clock=time.monotonic)
+    inv = Inventory(items=["a", "b"], level=49, strength=53, dexterity=25,
+                    gold=1000, char_class="sorceress")
+    now = time.monotonic()
+    w.take(("units", now, [], 0.01, {"inv": (now, inv)}))
+    looked = Inventory.read(r, "sorceress", max_age=0.3)
+    assert looked.items == ["a", "b"] and looked.gold == 1000
+    assert looked.items is not inv.items
+    # a click checked against the inventory reads it now (max_age 0)
+    assert Inventory.read(r, "sorceress") is None
+    # too old for the look: read now
+    r._world_inv = (time.monotonic() - 1.0, inv)
+    assert Inventory.read(r, "sorceress", max_age=0.3) is None
+
+
+def test_the_profiler_names_the_reader_call():
+    from bot.profiler import _in_memory_pkg
+    assert _in_memory_pkg("C:\\bot\\bot\\memory\\d2r.py")
+    assert _in_memory_pkg("/x/bot/memory/d2r_items.py")
+    assert not _in_memory_pkg("/x/bot/memory/world_proc.py")
+    assert not _in_memory_pkg("/x/bot/quest_runner.py")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

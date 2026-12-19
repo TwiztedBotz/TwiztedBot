@@ -63,6 +63,9 @@ class WorldProcess:
         self.ages: List[float] = []
         self.errors = 0
         self._keys_seen: Dict[Key, int] = {}
+        self.phases: Dict[str, float] = {}
+        self.phase_n: Dict[str, int] = {}
+        self.phase_units = 0
 
     # ---- control -----------------------------------------------------------
     def start(self) -> None:
@@ -108,9 +111,27 @@ class WorldProcess:
     def take(self, msg) -> int:
         """One ("units", ...) message into the reader's cache. Returns how
         many readings were stored."""
-        _tag, sent_at, out, seconds = msg
+        _tag, sent_at, out, seconds = msg[:4]
+        extra = msg[4] if len(msg) > 4 else {}
         arrived = self.clock()
         cache = self.r.__dict__.setdefault("_units_cache", {})
+
+        def stamp_of(read_at: float) -> float:
+            return arrived - max(0.0, float(sent_at) - float(read_at))
+        pl = extra.get("player")
+        if pl is not None and pl[1] is not None:
+            # her own unit, read at the end of the round (memory/d2r.py
+            # player() takes it while it is fresh)
+            self.r._world_player = (stamp_of(pl[0]), pl[1])
+        iv = extra.get("inv")
+        if iv is not None and iv[1] is not None:
+            self.r._world_inv = (stamp_of(iv[0]), iv[1])
+        for name, sec in (extra.get("phases") or {}).items():
+            if name == "units":
+                self.phase_units += int(sec)
+            else:
+                self.phases[name] = self.phases.get(name, 0.0) + float(sec)
+                self.phase_n[name] = self.phase_n.get(name, 0) + 1
         n = 0
         for key, read_at, units in out:
             if units is None:
@@ -137,9 +158,15 @@ class WorldProcess:
             for k in sorted(self._keys_seen, key=str))
         ages = sorted(self.ages)
         mid = ages[len(ages) // 2] if ages else 0.0
+        parts = ", ".join(
+            f"{name} {1000.0 * self.phases[name] / max(1, self.phase_n[name]):.0f}"
+            for name in ("scan", "stats", "player", "inv")
+            if name in self.phases)
         return (f"WORLD (process): {self.batches / max(window, 1e-6):.0f} "
                 f"readings/s, {1000.0 * self.read_sec / n:.0f} ms of reading "
-                f"each in the reader, {1000.0 * self.unpack_sec / n:.1f} ms "
+                f"each in the reader ({parts or 'no phases'} ms; "
+                f"{self.phase_units / n:.0f} units), "
+                f"{1000.0 * self.unpack_sec / n:.1f} ms "
                 f"to unpack here, {1000.0 * mid:.0f} ms old on arrival "
                 f"({what or 'nothing asked for'}), {self.errors} errors")
 
@@ -194,6 +221,9 @@ class WorldProcess:
                     self.batches, self.read_sec, self.unpack_sec = 0, 0.0, 0.0
                     self.ages.clear()
                     self._keys_seen.clear()
+                    self.phases.clear()
+                    self.phase_n.clear()
+                    self.phase_units = 0
         except (EOFError, OSError) as exc:
             if not self._halt.is_set():
                 self.error = f"pipe closed: {exc}"

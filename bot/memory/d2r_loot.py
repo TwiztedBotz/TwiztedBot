@@ -294,7 +294,8 @@ class MemLoot:
         try:
             from .d2r_items import Inventory
             cls_name = prof.char_class if prof is not None else "sorceress"
-            return Inventory.read(self.r, char_class=cls_name)
+            # what to pick up: room and supplies, a look only
+            return Inventory.read(self.r, char_class=cls_name, max_age=0.3)
         except Exception:
             return None
 
@@ -488,7 +489,7 @@ class MemLoot:
     def _belt_state(self):
         try:
             from .d2r_items import Inventory
-            inv = Inventory.read(self.r)
+            inv = Inventory.read(self.r, max_age=0.3)
         except Exception:
             inv = None
         if inv is None:

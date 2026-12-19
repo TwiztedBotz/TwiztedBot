@@ -305,8 +305,10 @@ class MemTown:
         self.log_path = log_path or os.path.join("logs", "town_decisions.jsonl")
 
     # ------------------------------------------------------------ reading
-    def inv(self) -> Optional[Inventory]:
-        return Inventory.read(self.r, self.prof.char_class)
+    def inv(self, max_age: float = 0.0) -> Optional[Inventory]:
+        """The inventory read now; max_age > 0 lets a look-only check use
+        the reader process's reading up to that old."""
+        return Inventory.read(self.r, self.prof.char_class, max_age=max_age)
 
     def _gold(self) -> int:
         inv = self.inv()

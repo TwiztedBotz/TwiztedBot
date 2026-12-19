@@ -592,7 +592,20 @@ class D2RReader:
         side = struct.unpack_from("<Q", raw, off + U_SIDE)[0]
         return Unit(addr, t, c, uid, mode, side=side)
 
+    # s: while the reader process runs (memory/world_proc.py), her own unit
+    # read this recently there is used instead of reading it here
+    WORLD_PLAYER_MAX_AGE = 0.06
+
     def player(self) -> Optional[Unit]:
+        if getattr(self, "world_live", False):
+            hit = getattr(self, "_world_player", None)
+            if hit is not None and hit[1] is not None and \
+                    time.monotonic() - hit[0] <= self.WORLD_PLAYER_MAX_AGE:
+                u = hit[1]
+                if not u.dead:
+                    self._player_addr, self._side = u.addr, u.side
+                    return Unit(u.addr, u.type, u.cls, u.id, u.mode, u.x,
+                                u.y, u.side, dict(u.stats), u.non_hostile)
         base = self.block_base()
         if not base:
             return None

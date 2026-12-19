@@ -662,8 +662,22 @@ class Inventory:
     char_class: str = "sorceress"
 
     @classmethod
-    def read(cls, reader: D2RReader, char_class: str = "sorceress"
-             ) -> Optional["Inventory"]:
+    def read(cls, reader: D2RReader, char_class: str = "sorceress",
+             max_age: float = 0.0) -> Optional["Inventory"]:
+        """The character's items, read now. max_age > 0: the reader
+        process's reading (memory/world_proc.py) up to that old will do --
+        for checks that only look (gold, belt, bag room), never for a
+        click that is checked against the inventory."""
+        if max_age > 0 and getattr(reader, "world_live", False):
+            import time as _time
+            hit = getattr(reader, "_world_inv", None)
+            if hit is not None and hit[1] is not None and \
+                    _time.monotonic() - hit[0] <= max_age:
+                inv = hit[1]
+                return cls(items=list(inv.items), level=inv.level,
+                           strength=inv.strength, dexterity=inv.dexterity,
+                           gold=inv.gold, gold_stash=inv.gold_stash,
+                           char_class=char_class)
         p = reader.player()
         if p is None:
             return None
