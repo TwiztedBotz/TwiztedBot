@@ -284,7 +284,9 @@ def test_warp_lift_learning_and_early_poll():
     )
     r = types.SimpleNamespace(
         player=lambda: types.SimpleNamespace(x=617.0, y=616.0),
-        warps=lambda: [tile(13, 620.0, 618.0)] if area_box[0] == 2 else [],
+        # class 250: no row in the game's LvlWarp table, so the learned
+        # lift is what places the click (rows there: tests below)
+        warps=lambda: [tile(250, 620.0, 618.0)] if area_box[0] == 2 else [],
         hostiles=lambda max_dist=5.5: hostiles_box[0],
         world_to_screen=lambda wx, wy, px, py: (
             960 + (wx - px) * 10, 530 + (wy - py) * 10),
@@ -296,8 +298,8 @@ def test_warp_lift_learning_and_early_poll():
     assert res.status == "arrived" and res.moved
     # 1 hover sleep (0.08) + 1 reactive poll (0.05), not the full 20 polls
     assert len(sleeps) == 2, sleeps
-    assert nav.warp_lift.get((2, 13)) == 45
-    assert _N.load_warp_lifts(_N.WARP_LIFT_FILE).get((2, 13)) == 45
+    assert nav.warp_lift.get((2, 250)) == 45
+    assert _N.load_warp_lifts(_N.WARP_LIFT_FILE).get((2, 250)) == 45
 
     # Learned lift takes priority on the next entrance click
     clicks.clear()
@@ -305,7 +307,7 @@ def test_warp_lift_learning_and_early_poll():
     area_box[0] = 2
     nav2 = MemNavigator(BotConfig(), r, inp, maps=_Maps(),
                         sleep=lambda s: sleeps.append(s))
-    nav2.warp_lift[(2, 13)] = 70
+    nav2.warp_lift[(2, 250)] = 70
     nav2.warp_step(8)
     expected_y = int(530 + (618.0 - 616.0) * 10) - 70
     assert clicks and clicks[0][1] == expected_y, (clicks, expected_y)
@@ -325,6 +327,57 @@ def test_warp_lift_learning_and_early_poll():
     res3 = nav3.warp_step(8)
     assert res3.status == "moved"
     assert len(sleeps) == 2, sleeps
+
+
+def test_a_click_lands_inside_the_entrances_clickable_area():
+    """2026-12-19 15:15-15:26 ET, Spider Cavern: 528 clicks at the way
+    out's ground point, none took it. The game's LvlWarp row for that tile
+    (52, "Act 3 Spider to Jungle") puts the clickable area 10-90 px right
+    of the ground point and 100 px up to 10 px down (original pixels)."""
+    from bot.lvlwarp_table import warp_select_box
+    assert warp_select_box(52) == (10, -100, 80, 110)
+    assert warp_select_box(51) == (-60, -70, 70, 90)
+    nav = FakeNav(85, [tile(52, 7599, 6546)], [], (7598.5, 6547.5))
+    nav.r.screen_w = 1920
+    nav.warp_step(76)
+    assert len(nav.clicks) == 1
+    gx, gy = 960 + (7599 - 7598.5) * 10, 530 + (6546 - 6547.5) * 10
+    k = 28.5 / 16
+    x, y = nav.clicks[0]
+    assert gx + 10 * k <= x <= gx + 90 * k, (x, gx)
+    assert gy - 100 * k <= y <= gy + 10 * k, (y, gy)
+    assert abs(x - (gx + 50 * k)) <= 1 and abs(y - (gy - 45 * k)) <= 1
+    assert nav._warp_click_lift is None        # nothing to learn as a lift
+    # the next tries stay inside the area too
+    for _ in range(7):
+        nav.warp_step(76)
+    for x, y in nav.clicks:
+        assert gx + 10 * k <= x <= gx + 90 * k
+        assert gy - 100 * k <= y <= gy + 10 * k
+
+
+def test_walking_stuck_short_of_an_entrance_clicks_it_from_there():
+    """2026-12-19 15:07-15:13 ET, Spider Forest: the walk to the Spider
+    Cavern entrance got no closer than 13 units (171 side-steps); the bot
+    only clicks from 14 or nearer. On screen, the entrance is now clicked
+    from where the character stands."""
+    class Stuck(FakeNav):
+        def move_toward(self, goal, why=""):
+            self.moves.append((goal, why))
+            return NavResult("blocked", False, detail=why)
+    # 20 units away along the screen's x axis: on screen
+    nav = Stuck(76, [tile(51, 5080, 4451)], [], (5090, 4461))
+    nav.r.screen_w = 1920
+    nav.r.world_to_screen = lambda wx, wy, px, py: (
+        960 + (wx - px - (wy - py)) * 28.5, 530 + (wx - px + wy - py) * 14.25)
+    nav.warp_step(85)
+    assert nav.clicks, "stuck 14 away: the entrance was not clicked"
+    # off screen: no click, as before
+    nav2 = Stuck(76, [tile(51, 5080, 4451)], [], (5180, 4551))
+    nav2.r.screen_w = 1920
+    nav2.r.world_to_screen = nav.r.world_to_screen
+    nav2.warp_step(85)
+    assert not nav2.clicks
 
 
 if __name__ == "__main__":

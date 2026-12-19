@@ -42,6 +42,7 @@ from .. import looptime as _looptime
 from ..logkit import get_logger
 from .d2r import D2RReader, LEVEL, MANA, MAXMANA, UNIT_MONSTER, UNIT_OBJECT
 from .. import tuning
+from ..lvlwarp_table import warp_select_box
 from .d2r_map import (TOWN_EXIT, TOWNS, LocalMap, MapReader, RoomRect,
                       level_name)
 
@@ -1916,6 +1917,34 @@ class MemNavigator:
     WARP_CLICK_RANGE = 6.0
     WARP_ROOM_REACHED = 8.0       # this close to a linked room's centre
     WARP_LIFTS = (45, 20, 70, 0, 95, -15)
+    # where inside an entrance's clickable area to click, try by try
+    # (fractions of its width and height from the top-left corner)
+    WARP_BOX_POINTS = ((0.5, 0.5), (0.5, 0.3), (0.5, 0.7), (0.3, 0.5),
+                       (0.7, 0.5), (0.5, 0.15))
+    # the original game's pixels -> this screen's at 1080p: 16 px per
+    # tile step across there, ISO_A_1080 (28.5) here
+    WARP_BOX_SCALE = 28.5 / 16.0
+
+    def _warp_box_point(self, t, p, box, n: int):
+        """Screen point inside tile `t`'s clickable area for try `n`."""
+        try:
+            sx, sy = self.r.world_to_screen(t.x, t.y, p.x, p.y)
+        except Exception:
+            return None
+        fx, fy = self.WARP_BOX_POINTS[n % len(self.WARP_BOX_POINTS)]
+        w = float(getattr(self.r, "screen_w", 1920) or 1920)
+        h = float(getattr(self.r, "screen_h", 1080) or 1080)
+        k = self.WARP_BOX_SCALE
+        bx = box[0] + fx * box[2]
+        by = box[1] + fy * box[3]
+        return (int(round(sx + bx * k * w / 1920.0)),
+                int(round(sy + by * k * h / 1080.0)))
+
+    def _on_play_area(self, sx: float, sy: float) -> bool:
+        """On screen, clear of the edges and the bottom panel."""
+        w = float(getattr(self.r, "screen_w", 1920) or 1920)
+        h = float(getattr(self.r, "screen_h", 1080) or 1080)
+        return 40 <= sx <= w - 40 and 40 <= sy <= h * 0.85
 
     OBJECT_ENTRANCE_REACH = 10.0
 
@@ -2500,30 +2529,50 @@ class MemNavigator:
             cands = guessed_away
         if cands:
             rank, d, t, key = min(cands, key=lambda c: (c[0], c[1]))
+            n = self._warp_tries[key]
+            box = warp_select_box(t.cls)
+            box_pt = self._warp_box_point(t, p, box, n) if box else None
             if d > self.WARP_CLICK_RANGE:
                 res = self.move_toward((t.x, t.y),
                                        why=f"to the {level_name(target)} "
                                        "entrance")
                 if res.moved:
                     return res
-                if d > 14.0:
+                # Walking gets no closer. A click on the entrance's own
+                # clickable area makes the game walk there by itself:
+                # 2026-12-19 15:07-15:13 ET Spider Forest, 171 side-steps
+                # 13-60 away from the Spider Cavern entrance; the user then
+                # walked there in 6 s and clicked it from 3.5 away.
+                if d > 14.0 and not (box_pt is not None
+                                     and self._on_play_area(*box_pt)):
                     return res
             intr = getattr(self, "interrupted", None)
             if callable(intr) and intr():
                 return NavResult("blocked", False, detail="interrupted")
-            n = self._warp_tries[key]
-            learned_lift = getattr(self, "warp_lift", {}).get((here, t.cls))
-            if learned_lift is not None:
-                lifts = (learned_lift,) + tuple(
-                    v for v in self.WARP_LIFTS if v != learned_lift)
+            if box_pt is not None:
+                # inside the area the game takes a click on (LvlWarp
+                # SelectX/Y/DX/DY): 2026-12-19 15:15-15:26 ET the bot clicked
+                # Spider Cavern's way out 528 times at the tile's ground
+                # point, which is left of that area, and never got out
+                sx, sy = box_pt
+                lift = None
+                fx, fy = self.WARP_BOX_POINTS[n % len(self.WARP_BOX_POINTS)]
+                how = f"point {fx:.2f},{fy:.2f} of its clickable area"
             else:
-                lifts = self.WARP_LIFTS
-            lift = lifts[n % len(lifts)]
-            sx, sy = self.r.world_to_screen(t.x, t.y, p.x, p.y)
-            sy -= int(lift * self.r.screen_h / 1080)
+                learned_lift = getattr(self, "warp_lift", {}).get(
+                    (here, t.cls))
+                if learned_lift is not None:
+                    lifts = (learned_lift,) + tuple(
+                        v for v in self.WARP_LIFTS if v != learned_lift)
+                else:
+                    lifts = self.WARP_LIFTS
+                lift = lifts[n % len(lifts)]
+                sx, sy = self.r.world_to_screen(t.x, t.y, p.x, p.y)
+                sy -= int(lift * self.r.screen_h / 1080)
+                how = f"lift {lift}"
             logger.info("WARP: clicking the entrance (tile %d at %.0f,%.0f, "
-                        "%.0f away, try %d, lift %d) for %s", t.cls, t.x, t.y,
-                        d, n + 1, lift, level_name(target))
+                        "%.0f away, try %d, %s) for %s", t.cls, t.x, t.y,
+                        d, n + 1, how, level_name(target))
             if self.input is not None:
                 self.input.move_to(int(sx), int(sy))
                 self.sleep(0.08)
