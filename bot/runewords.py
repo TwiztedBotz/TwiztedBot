@@ -579,9 +579,11 @@ def plan_runewords(bases: Iterable[Base], runes: Dict[str, int], prof,
 # last row holding Cham/Zod at the corners). Screen = layout * LAYOUT_SCALE
 # at 1920x1080 -- the same factor that maps the layout's tab buttons and
 # stash grid onto STASH_TABS / STASH_GRID. Source: a mod's copy of the
-# 3.x layout (bankexpansionlayouthd.json), NOT measured on this game yet:
-# every click is checked against the tab counts in memory (the rune that
-# came out must be the one asked for), so a wrong spot shows up at once.
+# 3.x layout (bankexpansionlayouthd.json). Checked live for the first row:
+# Ral at (517, 185) and Ort at (577, 185) took exactly one Ral / one Ort
+# out (2026-12-18 23:31 and 23:46 MT). Every click is still checked
+# against the tab counts in memory (the rune that came out must be the one
+# asked for), so a wrong spot in another row shows up at once.
 LAYOUT_SCALE = 0.5807
 _ROW_X = (114, 218, 322, 426, 530, 634, 738, 842, 946)
 RUNE_SLOT_LAYOUT: Dict[str, Tuple[int, int]] = {}

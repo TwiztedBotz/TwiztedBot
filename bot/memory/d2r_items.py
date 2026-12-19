@@ -398,26 +398,42 @@ def cursor_item(reader: D2RReader) -> Optional[OwnedItem]:
     The scan reads the unit block directly: D2RReader.units() skips units
     without a map position, and a held item has none (17:41 live: every
     "drop" reported "could not pick it up" although the click had worked).
+
+    Every block of the pool is scanned, not only the first: 2026-12-18
+    23:31 and 23:46 MT a rune clicked out of the Runes tab (its count went
+    down by one) was found neither in the bag nor on the cursor with only
+    the first block read; the runeword was given up.
     """
     from .d2r import SLOTS, UNIT_SIZE, U_SIDE
+    blocks = []
     try:
-        base = reader.block_base()
-        raw = reader.src.read_or_none(base, UNIT_SIZE * SLOTS) if base \
-            else None
+        pool = getattr(reader, "_pool_blocks", None)
+        blocks = list(pool()) if callable(pool) else []
     except Exception:
-        return None
-    if not raw:
-        return None
-    for i in range(SLOTS):
-        off = i * UNIT_SIZE
-        t, _c, _uid, mode = struct.unpack_from("<IIII", raw, off)
-        if t != 4 or mode != MODE_CURSOR:
-            continue
-        if not struct.unpack_from("<Q", raw, off + U_SIDE)[0]:
-            continue
-        got = _item_at(reader, base + off)
-        if got is not None:
-            return got[0]
+        blocks = []
+    if not blocks:
+        try:
+            base = reader.block_base()
+            raw = reader.src.read_or_none(base, UNIT_SIZE * SLOTS) if base \
+                else None
+        except Exception:
+            return None
+        if not raw:
+            return None
+        blocks = [(base, raw)]
+    for base, raw in blocks:
+        for i in range(SLOTS):
+            off = i * UNIT_SIZE
+            if len(raw) < off + 16:
+                break
+            t, _c, _uid, mode = struct.unpack_from("<IIII", raw, off)
+            if t != 4 or mode != MODE_CURSOR:
+                continue
+            if not struct.unpack_from("<Q", raw, off + U_SIDE)[0]:
+                continue
+            got = _item_at(reader, base + off)
+            if got is not None:
+                return got[0]
     return None
 
 

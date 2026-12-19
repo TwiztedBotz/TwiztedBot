@@ -2787,9 +2787,17 @@ class MemTown:
             logger.warning("TOWN runewords: nothing came out of the Runes "
                            "tab at %s for %s", pt, code)
             return None
-        self.sleep(0.15)
+        def landed() -> bool:
+            if self.cursor_item() is not None:
+                return True
+            now = self.inv()
+            return any(i.id not in bag0 and i.info.type == 75
+                       for i in (now.bag() if now else []))
+        # the rune shows up on the cursor (a click hands it over) or in
+        # the bag; 23:31 MT one checked only once after 0.15 s was missed
+        self.wait_until(landed, 1.5)
         held = self.cursor_item()
-        if held is not None:              # a click hands the rune over
+        if held is not None:
             for _ in range(3):
                 self._place_back(held)
                 if self.wait_until(lambda: self.cursor_item() is None, 1.0):
@@ -2803,6 +2811,15 @@ class MemTown:
         self.log("rune_out", code=code, how=how, point=list(pt),
                  down={c: [before.get(c, 0), after.get(c, 0)] for c in down},
                  new=[i.info.code for i in new])
+        if down == [code] and not new:
+            # out of the tab but not found: never leave a rune on the
+            # cursor (the next click in town would drop it on the ground)
+            logger.error("TOWN runewords: %s left the Runes tab but is not "
+                         "in the bag or on the cursor", code)
+            self._save_shot("rune_not_found")
+            self._clear_cursor()
+            self._runeword_failed_now().add("all")
+            return None
         if down != [code]:
             logger.error("TOWN runewords: the Runes tab gave %s for %s "
                          "(slot point %s) -- putting it back; no more "

@@ -322,7 +322,7 @@ class SimStash:
     `swap` makes the Runes tab hand out another rune than the one clicked
     (a wrong slot position)."""
 
-    def __init__(self, swap=None):
+    def __init__(self, swap=None, to_bag_after=None, vanish=False):
         import types
         from bot.memory import d2r_town as T
         self.T = T
@@ -335,6 +335,12 @@ class SimStash:
         self.held = []
         self.swap = swap or {}
         self.clicks = []
+        # the game puts the rune straight into the bag, a few reads later
+        # (2026-12-18 23:31 MT: the count went down, the rune was not seen
+        # 0.15 s after); or never shows it at all
+        self.to_bag_after = to_bag_after
+        self.vanish = vanish
+        self.pending = []
         t = T.MemTown.__new__(T.MemTown)
         t.k = 1.0
         t.r = None
@@ -344,9 +350,7 @@ class SimStash:
             release_key=self.held.remove)
         t.sleep = lambda s: None
         t.interrupted = lambda: False
-        t.inv = lambda: Inventory(items=[i for i in self.items
-                                         if i is not self.cursor],
-                                  level=46, strength=48, dexterity=25)
+        t.inv = self.inv
         t.cursor_item = lambda: self.cursor
         t._held = lambda expected=None: self.cursor
         t.log = lambda *a, **k: None
@@ -357,6 +361,23 @@ class SimStash:
         T.items_of = lambda r, addr: [object()] * len(self.inside) \
             if addr == self.base.addr else []
         self.base.addr = 0xBA5E
+
+    def inv(self):
+        for p in list(self.pending):
+            p[1] -= 1
+            if p[1] <= 0:
+                self.pending.remove(p)
+                free = [(cx, cy) for cy in range(4) for cx in range(10)
+                        if not any(i.page == 0 and i is not self.cursor
+                                   and i.x <= cx < i.x + i.size[0]
+                                   and i.y <= cy < i.y + i.size[1]
+                                   for i in self.items)]
+                p[0].mode, p[0].page = 0, 0
+                p[0].x, p[0].y = free[-1]
+                self.items.append(p[0])
+        return Inventory(items=[i for i in self.items
+                                if i is not self.cursor],
+                         level=46, strength=48, dexterity=25)
 
     def click(self, x, y, button="left"):
         T = self.T
@@ -378,6 +399,11 @@ class SimStash:
                     if self.counts.get(got, 0) > 0:
                         self.counts[got] -= 1
                         r = item(got, {}, q=2, flags=0x10, mode=4, page=0)
+                        if self.vanish:
+                            return
+                        if self.to_bag_after is not None:
+                            self.pending.append([r, self.to_bag_after])
+                            return
                         self.items.append(r)
                         self.cursor = r
                     return
@@ -449,6 +475,35 @@ def test_town_puts_a_wrong_rune_back_and_stops_for_the_game():
         assert "all" in sim.t._runeword_failed_now()
         assert any(c[0] == "shot" for c in sim.clicks)
         assert fails
+    finally:
+        _restore(sim)
+
+
+def test_a_rune_that_lands_in_the_bag_a_moment_later_is_used():
+    sim = SimStash(to_bag_after=4)
+    try:
+        job = RW.Job(RW.BY_NAME["Rhyme"], RW.Base(sim.base, "personal"),
+                     "char", "left_hand", ("r13", "r05"), 109.0, 67.0)
+        rep, oks, fails = _rep()
+        assert sim.T.MemTown.make_runeword(sim.t, job, rep), fails
+        assert sim.inside == ["r13", "r05"] and sim.base.runeword
+    finally:
+        _restore(sim)
+
+
+def test_a_rune_nowhere_to_be_seen_stops_runewords_for_the_game():
+    sim = SimStash(vanish=True)
+    cleared = []
+    sim.t._clear_cursor = lambda *a, **k: cleared.append(1) or True
+    try:
+        job = RW.Job(RW.BY_NAME["Rhyme"], RW.Base(sim.base, "personal"),
+                     "char", "left_hand", ("r13", "r05"), 109.0, 67.0)
+        rep, oks, fails = _rep()
+        assert not sim.T.MemTown.make_runeword(sim.t, job, rep)
+        assert sim.inside == []
+        assert "all" in sim.t._runeword_failed_now()
+        assert cleared                                  # cursor made safe
+        assert any(c[0] == "shot" for c in sim.clicks)
     finally:
         _restore(sim)
 
