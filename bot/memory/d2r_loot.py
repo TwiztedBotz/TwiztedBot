@@ -64,6 +64,21 @@ WEAPON_STATS = {21, 22, 23, 24, 159, 160}
 PICK_RANGE = 4.5          # world units: close enough to click the item
 ITEM_LIFT_1080 = 8        # px above the ground point (the item sprite)
 MAX_TRIES = 2
+# Valuables (runes, uniques, sets, charms, jewels) get more: a Ral was left
+# on the ground 2026-12-14 and a Tal 2026-12-18 09:26 ET (Tower Cellar
+# Level 5, two clicks each, then "could not pick it up -- leaving it" for
+# the rest of the game; the potions, an armor, a bow and a weapon rack at
+# the same spot failed the same minute). Each try clicks a different spot
+# of the item; from the third, a character standing on the item steps off
+# it first (its own sprite is drawn over the item); a valuable that still
+# stays is screenshotted and tried again later in the game.
+VALUABLE_TRIES = 6
+PICK_SPOTS_1080 = ((0, 0), (0, -16), (0, 14), (-20, -4), (20, -4), (0, -30))
+STEP_OFF_DIST = 2.0       # nearer than this, the character covers the item
+STEP_OFF_TO = 3.5         # ... and steps this far from it (in click range)
+VALUABLE_RETRY_SEC = 30.0
+VALUABLE_ROUNDS = 3       # rounds of VALUABLE_TRIES per game
+VALUABLE_TYPES = {75, 58, 83, 84, 85}   # rune, jewel, charms (small..grand)
 
 
 @dataclass
@@ -199,6 +214,10 @@ class MemLoot:
         self._last_reasons: Dict[int, str] = {}
         self._logged: set = set()
         self._given_up: set = set()
+        # valuables: id -> (monotonic time given up, rounds so far)
+        self._valuable_wait: Dict[int, Tuple[float, int]] = {}
+        # name -> screenshot (MemTown._save_shot), set by the engine
+        self.shot: Optional[Callable[[str], None]] = None
         # (game, item id) the bot dropped on purpose (MemTown.dropped_ids)
         self.never_ids: set = set()
 
@@ -316,9 +335,14 @@ class MemLoot:
 
         reasons: Dict[int, str] = {}
         out = []
+        now = time.monotonic()
         for it in self.ground_items():
             if it.id in self._given_up:
-                continue
+                wait = self._valuable_wait.get(it.id)
+                if (wait is None or wait[1] >= VALUABLE_ROUNDS
+                        or now - wait[0] < VALUABLE_RETRY_SEC):
+                    continue
+                self._given_up.discard(it.id)     # another round
             if math.hypot(it.x - p.x, it.y - p.y) > radius:
                 continue
             if (getattr(self.nav, "_game", None), it.id) in self.never_ids:
@@ -485,6 +509,7 @@ class MemLoot:
         game = getattr(self.nav, "_game", None)
         if game != getattr(self, "_game", None):
             self._given_up.clear()          # item ids restart every game
+            self._valuable_wait.clear()
             self._logged.clear()
             self._game = game
         deadline = time.monotonic() + budget_sec
@@ -496,7 +521,8 @@ class MemLoot:
             if self.threats():
                 logger.info("loot: monsters back in range -- stopping")
                 break
-            items = [i for i in self.wanted() if tries[i.id] < MAX_TRIES]
+            items = [i for i in self.wanted()
+                     if tries[i.id] < self._max_tries(i)]
             if only is not None:
                 items = [i for i in items if only(i)]
             p = self.r.player()
@@ -514,8 +540,23 @@ class MemLoot:
                 if not res.moved:
                     tries[it.id] += 1
                 continue
+            n = tries[it.id]
+            if (n >= 2 and d < STEP_OFF_DIST and self.nav is not None
+                    and self._valuable(it)):
+                # standing on it: the character's sprite takes the click
+                ax, ay = (p.x - it.x, p.y - it.y) if d > 0.3 else (1.0, 1.0)
+                k = STEP_OFF_TO / max(0.3, math.hypot(ax, ay))
+                try:
+                    self.nav.move_toward((it.x + ax * k, it.y + ay * k),
+                                         why="loot: step off the item")
+                except Exception:
+                    pass
+                p = self.r.player() or p
             sx, sy = self.r.world_to_screen(it.x, it.y, p.x, p.y)
-            sy -= int(ITEM_LIFT_1080 * self.r.screen_h / 1080)
+            kpx = self.r.screen_h / 1080
+            sy -= int(ITEM_LIFT_1080 * kpx)
+            ox, oy = PICK_SPOTS_1080[n % len(PICK_SPOTS_1080)]
+            sx, sy = sx + int(ox * kpx), sy + int(oy * kpx)
             reason = (getattr(self, "_last_reasons", {}).get(it.id)
                       or self.rule(it, int(p.stats.get(12, 1)))
                       or self._extra(it) or "")
@@ -542,8 +583,52 @@ class MemLoot:
                 self._check_potion_landing(it, predicted)
             else:
                 tries[it.id] += 1
-                if tries[it.id] >= MAX_TRIES:
+                if tries[it.id] >= self._max_tries(it):
                     self._given_up.add(it.id)
                     self._record(it, "failed", reason)
-                    logger.info("[LOOT]   could not pick it up -- leaving it")
+                    if self._valuable(it):
+                        self._valuable_failed(it, p)
+                    else:
+                        logger.info("[LOOT]   could not pick it up -- "
+                                    "leaving it")
         return picked
+
+    def _valuable(self, it: "GroundItem") -> bool:
+        if it.quality in (Q_SET, Q_UNIQUE):
+            return True
+        try:
+            from .d2r_items import item_info
+            return item_info(it.cls).type in VALUABLE_TYPES
+        except Exception:
+            return False
+
+    def _max_tries(self, it: "GroundItem") -> int:
+        return VALUABLE_TRIES if self._valuable(it) else MAX_TRIES
+
+    def _valuable_failed(self, it: "GroundItem", p) -> None:
+        """A valuable that would not come up: a screenshot, a warning, and
+        another round later in the game (VALUABLE_ROUNDS)."""
+        t0, rounds = self._valuable_wait.get(it.id, (0.0, 0))
+        rounds += 1
+        self._valuable_wait[it.id] = (time.monotonic(), rounds)
+        try:
+            from .d2r_items import item_info
+            code = item_info(it.cls).code
+        except Exception:
+            code = str(it.cls)
+        if callable(self.shot):
+            try:
+                self.shot(f"loot_fail_{code}")
+            except Exception:
+                pass
+        dist = math.hypot(it.x - p.x, it.y - p.y) if p is not None else -1
+        if rounds < VALUABLE_ROUNDS:
+            logger.warning("[LOOT]   VALUABLE %s at %.0f,%.0f would not come "
+                           "up after %d clicks (standing %.1f away) -- trying "
+                           "again in %.0f s (round %d of %d)", it.describe(),
+                           it.x, it.y, VALUABLE_TRIES, dist,
+                           VALUABLE_RETRY_SEC, rounds, VALUABLE_ROUNDS)
+        else:
+            logger.warning("[LOOT]   VALUABLE %s at %.0f,%.0f left on the "
+                           "ground after %d rounds -- pick it up by hand",
+                           it.describe(), it.x, it.y, rounds)

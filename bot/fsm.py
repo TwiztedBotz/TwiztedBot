@@ -398,6 +398,7 @@ class BotEngine:
                 self.mem_loot.extra_rule = _for_merc
                 # never pick up again what a town/field trip dropped
                 self.mem_loot.never_ids = self.mem_town.dropped_ids
+                self.mem_loot.shot = self.mem_town._save_shot
                 self.mem_loot.profile_fn = (
                     lambda: self.mem_town.prof
                     if getattr(self, "mem_town", None) else None)
