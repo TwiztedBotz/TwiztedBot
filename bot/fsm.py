@@ -605,6 +605,20 @@ class BotEngine:
                                     hz=getattr(self.cfg, "memory_sample_hz",
                                                100.0))
         self.vitals.start()
+        # monsters, ground items and objects read in the background
+        # (memory/world.py): decisions use the latest reading instead of
+        # waiting for memory reads
+        old_world = getattr(self, "world", None)
+        if old_world is not None:
+            try:
+                old_world.stop()
+            except Exception:
+                pass
+        self.world = None
+        if getattr(self.cfg, "memory_world_reader", True):
+            from .memory.world import WorldReader
+            self.world = WorldReader(reader)
+            self.world.start()
         self.memory_telemetry = D2RTelemetry(reader, sampler=self.vitals)
         self.telemetry_reader = HybridTelemetry(self.vision_telemetry,
                                                 self.memory_telemetry,

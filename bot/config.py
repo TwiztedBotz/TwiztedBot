@@ -564,6 +564,9 @@ class BotConfig:
     memory_offline_confirmed: bool = False
     # Reads per second of the vitals loop (life/mana). 100 = every 10 ms.
     memory_sample_hz: float = 100.0
+    # monsters, ground items and objects read by a background thread
+    # (bot/memory/world.py); off = every reading made when asked for
+    memory_world_reader: bool = True
     # Town trips from memory: sell junk, restock, identify, wear upgrades,
     # Repair All, stash keepers (bot/memory/d2r_town.py).
     memory_town: bool = True

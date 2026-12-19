@@ -762,6 +762,9 @@ class D2RReader:
         return sid in ids
 
     UNITS_TTL = 0.04             # s: one game frame (the game runs at 25)
+    # s: while the background reader runs (memory/world.py), a reading this
+    # old is used rather than stopping to read: three game frames
+    WORLD_MAX_AGE = 0.12
 
     def units(self, types=(UNIT_MONSTER,), with_stats: bool = True
               ) -> List[Unit]:
@@ -776,11 +779,16 @@ class D2RReader:
             return self._units_read(types, with_stats)
         key = (tuple(types), bool(with_stats))
         now = time.monotonic()
+        # what is asked for: the background reader (memory/world.py) keeps
+        # these readings fresh
+        self.__dict__.setdefault("_units_wanted", {})[key] = now
         cache = self.__dict__.setdefault("_units_cache", {})
         hit = cache.get(key)
         if hit is None and not with_stats:
             hit = cache.get((key[0], True))     # a reading with stats will do
-        if hit is not None and now - hit[0] < self.UNITS_TTL:
+        max_age = (self.WORLD_MAX_AGE if getattr(self, "world_live", False)
+                   else self.UNITS_TTL)
+        if hit is not None and now - hit[0] < max_age:
             return list(hit[1])
         out = self._units_read(types, with_stats)
         cache[key] = (now, out)

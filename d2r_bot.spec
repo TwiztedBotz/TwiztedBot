@@ -54,7 +54,7 @@ a = Analysis(
         'bot.memory.unit_discovery', 'bot.memory.d2r',
         'bot.memory.d2r_targets', 'bot.memory.d2r_map',
         'bot.memory.d2r_nav', 'bot.memory.d2r_loot', 'bot.memory.vitals',
-        'bot.memory.d2r_items', 'bot.memory.d2r_town',
+        'bot.memory.d2r_items', 'bot.memory.d2r_town', 'bot.memory.world',
         'bot.memory.d2r_objects', 'bot.memory.item_table',
         'bot.memory.d2r_tactics', 'bot.memory.d2r_bosses',
         'bot.memory.d2r_waypoints', 'bot.memory.d2r_ui',
