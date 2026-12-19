@@ -477,10 +477,38 @@ def _lname(no: int) -> str:
         return str(no)
 
 
+# Links that did not take the character across in this game: the level
+# layout changes every game, and a border remembered from another game may
+# not be there (2026-12-19 16:30-16:44 ET: Spider Forest -> Flayer Jungle,
+# crossed on the top edge in an earlier game; this game every top-edge room
+# was given up, Flayer Jungle was never set up, and the search started over
+# again and again while Great Marsh -- set up, next door, its waypoint
+# known -- was never tried). Cleared on a new game.
+_not_this_game: set = set()
+
+
+def rule_out_link(a: int, b: int) -> None:
+    _not_this_game.add((a, b))
+
+
+def clear_ruled_out_links(target: Optional[int] = None) -> None:
+    if target is None:
+        _not_this_game.clear()
+    else:
+        for k in [k for k in _not_this_game if k[1] == target]:
+            _not_this_game.discard(k)
+
+
 def links_of(a: int) -> List[Tuple[int, str, str]]:
     """(neighbour, "walk" | "warp", "memory" | "suggested") for level a."""
     if not _links_loaded:
         load_level_links()
+    if _not_this_game:
+        return [t for t in _links_of(a) if (a, t[0]) not in _not_this_game]
+    return _links_of(a)
+
+
+def _links_of(a: int) -> List[Tuple[int, str, str]]:
     mem = _mem_links.get(a)
     out: List[Tuple[int, str, str]] = []
     if mem:
@@ -931,6 +959,7 @@ class MemNavigator:
 
     def reset(self) -> None:
         """New game: the map, the gate and every address are different."""
+        clear_ruled_out_links()
         self.visited.clear()
         self.heat.clear()
         self.room_fail.clear()
@@ -3033,6 +3062,9 @@ class MemNavigator:
             # the game had not built the next level yet ("levels [75, 76]"),
             # and the sweep went nearest-first through all 192 rooms (18
             # seen), logging nothing.
+            res = self._set_up_way_first(here, level_no, lvl)
+            if res is not None:
+                return res
             edge = self._edge_rooms(lvl, rooms, here)
             seen = self.visited.get(here, set())
             left = [r for r in edge if r.addr not in seen
@@ -3053,6 +3085,10 @@ class MemNavigator:
                                     level_name(level_no), len(left),
                                     len(edge), level_name(here))
                     return res
+            if edge:
+                res = self._other_way(here, level_no, len(edge))
+                if res is not None:
+                    return res
             # 2026-11-23 Lost City: the nearest unvisited room could not be
             # reached and the sweep tried it again for an hour. Rooms that
             # make no progress are given up like border rooms are.
@@ -3068,6 +3104,61 @@ class MemNavigator:
             return NavResult("cleared", detail=f"{level_name(here)} swept; "
                              f"{level_name(level_no)} not found")
         return NavResult("blocked", detail=f"{level_name(level_no)} unknown")
+
+    def _set_up_way_first(self, here: int, level_no: int, lvl
+                          ) -> Optional[NavResult]:
+        """`level_no` is not set up, and this game's links of `here` (read
+        from memory now) do not reach it -- the link is only remembered
+        from another game. When another route starts with a level that
+        this game's links do reach, go that way first; the edge search
+        here comes back if that way fails (_other_way). User, 2026-12-19:
+        "the great marsh comes after the spider forest" -- Flayer Jungle
+        was never set up from Spider Forest this game, nor next to it in
+        the game before (links read 13:13 MT: Docks, Great Marsh, Spider
+        Cavern)."""
+        fn = getattr(self.maps, "level_links", None)
+        if not callable(fn) or not lvl:
+            return None
+        try:
+            now = fn(lvl) or {}
+        except Exception:
+            return None
+        if level_no in now or (here, level_no) in _not_this_game:
+            return None
+        rule_out_link(here, level_no)
+        hop = route_hop(here, level_no)
+        if hop is None or hop[0] not in now:
+            _not_this_game.discard((here, level_no))
+            return None
+        logger.info("ROUTE: %s is not set up and %s does not reach it in "
+                    "this game (its links now: %s) -- going by %s first",
+                    level_name(level_no), level_name(here),
+                    ", ".join(level_name(b) for b in sorted(now)) or "none",
+                    level_name(hop[0]))
+        return NavResult("blocked", moved=False,
+                         detail=f"{level_name(level_no)} not next door; "
+                         f"going by {level_name(hop[0])}")
+
+    def _other_way(self, here: int, level_no: int, n_edge: int
+                   ) -> Optional[NavResult]:
+        """Every edge room of `here` checked or given up, and `level_no`
+        never set up: the border is not where it was in another game. When
+        the level graph has another way there, that link is ruled out for
+        this game and the route goes the other way (the next route_hop
+        picks it). None when there is no other way: then everything is
+        tried again."""
+        rule_out_link(here, level_no)
+        hop = route_hop(here, level_no)
+        if hop is None:
+            clear_ruled_out_links(level_no)
+            return None
+        logger.info("ROUTE: all %d edge rooms of %s checked or given up and "
+                    "%s was never set up -- not next door this game; going "
+                    "by %s instead", n_edge, level_name(here),
+                    level_name(level_no), level_name(hop[0]))
+        return NavResult("blocked", moved=False,
+                         detail=f"{level_name(level_no)} not next door; "
+                         f"going by {level_name(hop[0])}")
 
     def move_toward(self, goal: Tuple[float, float], why: str = ""
                     ) -> NavResult:
