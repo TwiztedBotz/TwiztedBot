@@ -148,6 +148,12 @@ class KeepRules:
     socket_bases_per_kind: int = 2   # 0 = never keep runeword bases
     socket_counts: List[int] = field(default_factory=lambda: [2, 3, 4])
     rare_min_score: float = 60.0     # rares at least this good are kept
+    # charms (bot/charms.py): bag cells they may take, cells left free for
+    # loot after town, value per cell that makes a charm strong / worthless
+    charm_cells: int = 12
+    charm_min_free: int = 14
+    charm_min_per_cell: float = 5.0
+    charm_worthless_per_cell: float = 1.0
     keep_upgrades_for_later: bool = True
     keep_codes: List[str] = field(default_factory=lambda: [
         "pk1", "pk2", "pk3", "dhn", "bey", "mbr", "fed", "toa", "tes",
@@ -469,12 +475,18 @@ def plan_gear(inv: Inventory, prof: Optional[BuildProfile] = None,
             k = (s.info.type, s.sockets)
             counted[k] = counted.get(k, 0) + 1
     gold_full = inv.gold >= GOLD_DROP_FRACTION * inv.gold_cap
+    charms: List[OwnedItem] = []
     for item in inv.items:
         if item.location not in ("bag", "equipped") or item.id in chosen_ids:
             continue
         if item.location == "equipped":
             # a worn item that lost its slot: the equip above swaps it out
             pass
+        if item.location == "bag" and item.info.type in CHARM_TYPES \
+                and item.info.code not in prof.keep.keep_codes \
+                and item.info.code not in prof.keep.sell_codes:
+            charms.append(item)      # decided together below (space)
+            continue
         keep, reason = _keep_or_throw(item, inv, prof, chosen, counted,
                                       failed_equips)
         if keep == "bag":
@@ -495,39 +507,73 @@ def plan_gear(inv: Inventory, prof: Optional[BuildProfile] = None,
                                               "keeper: identify it"))
             plan.stash.append(Decision(item, "stash", reason))
         else:
-            if (item.quality >= Q_MAGIC and not item.identified
-                    and where == "town" and not gold_full):
-                # 2026-11-15 12:57: an unidentified rare went to the vendor
-                # for 137 gold. Identified, it sells for several times that.
-                plan.identify.append(Decision(
-                    item, "identify",
-                    "identify before selling: it sells for more"))
-            if where == "town" and not gold_full:
-                plan.sell.append(Decision(item, "sell", reason))
-            elif where == "town":
-                plan.drop.append(Decision(
-                    item, "drop", reason + "; gold at the cap, selling wastes it"))
-            elif (item.quality == Q_MAGIC and item.identified
-                    and bag_tight
-                    and inv.gold >= comfortable_gold(inv.level)):
-                plan.drop.append(Decision(
-                    item, "drop",
-                    reason + f"; identified magic junk while bag is tight and gold {inv.gold} is comfortable"))
-            elif item.quality >= Q_MAGIC:
-                # user, 19:06: "it dropped a rare item" (rare armor #2897,
-                # dropped in Dark Wood because gold was "comfortable").
-                # Rare, set and unique items are always carried to town;
-                # unidentified magic items also wait for town/identify.
-                plan.sell.append(Decision(
-                    item, "sell", reason + "; magic or better: identify and "
-                    "sell in town, never dropped"))
-            elif inv.gold >= comfortable_gold(inv.level):
-                plan.drop.append(Decision(
-                    item, "drop", reason + f"; gold {inv.gold} is comfortable"))
-            else:
-                plan.sell.append(Decision(
-                    item, "sell", reason + "; low on gold: sell in town"))
+            _throw(plan, item, reason, inv, where, gold_full, bag_tight)
+    if charms:
+        _plan_charms(plan, charms, inv, prof, where, gold_full, bag_tight)
     return plan
+
+
+def _throw(plan: GearPlan, item: OwnedItem, reason: str, inv: Inventory,
+           where: str, gold_full: bool, bag_tight: bool) -> None:
+    """Sell or drop an item the character does not want."""
+    if (item.quality >= Q_MAGIC and not item.identified
+            and where == "town" and not gold_full):
+        # 2026-11-15 12:57: an unidentified rare went to the vendor
+        # for 137 gold. Identified, it sells for several times that.
+        plan.identify.append(Decision(
+            item, "identify",
+            "identify before selling: it sells for more"))
+    if where == "town" and not gold_full:
+        plan.sell.append(Decision(item, "sell", reason))
+    elif where == "town":
+        plan.drop.append(Decision(
+            item, "drop", reason + "; gold at the cap, selling wastes it"))
+    elif (item.quality == Q_MAGIC and item.identified
+            and bag_tight
+            and inv.gold >= comfortable_gold(inv.level)):
+        plan.drop.append(Decision(
+            item, "drop",
+            reason + f"; identified magic junk while bag is tight and gold {inv.gold} is comfortable"))
+    elif item.quality >= Q_MAGIC:
+        # user, 19:06: "it dropped a rare item" (rare armor #2897,
+        # dropped in Dark Wood because gold was "comfortable").
+        # Rare, set and unique items are always carried to town;
+        # unidentified magic items also wait for town/identify.
+        plan.sell.append(Decision(
+            item, "sell", reason + "; magic or better: identify and "
+            "sell in town, never dropped"))
+    elif inv.gold >= comfortable_gold(inv.level):
+        plan.drop.append(Decision(
+            item, "drop", reason + f"; gold {inv.gold} is comfortable"))
+    else:
+        plan.sell.append(Decision(
+            item, "sell", reason + "; low on gold: sell in town"))
+
+
+def _plan_charms(plan: GearPlan, charms: List[OwnedItem], inv: Inventory,
+                 prof: BuildProfile, where: str, gold_full: bool,
+                 bag_tight: bool) -> None:
+    """Charms in the bag, valued for this build and weighed against the
+    bag space loot needs (bot/charms.py; user, 2026-12-18)."""
+    from .charms import CharmRules, plan_charms
+    leaving = {d.item.id for d in plan.sell + plan.drop + plan.stash
+               if d.item.location == "bag"}
+    freed = sum(w * h for i in inv.bag() if i.id in leaving
+                for w, h in [i.size])
+    free_after = inv.bag_free_cells() + freed
+    for v in plan_charms(charms, prof, inv.level, free_after,
+                         CharmRules.of(prof.keep)):
+        it = v.item
+        if v.action == "bag":
+            if it.quality >= Q_MAGIC and not it.identified:
+                plan.identify.append(Decision(
+                    it, "identify", "charm kept in the bag: its bonuses "
+                    "count only once identified"))
+            plan.keep.append(Decision(it, "keep", v.reason))
+        elif v.action == "stash":
+            plan.stash.append(Decision(it, "stash", v.reason))
+        else:
+            _throw(plan, it, v.reason, inv, where, gold_full, bag_tight)
 
 
 # ---- clutter (user, 2026-11-15 18:31) --------------------------------------

@@ -476,7 +476,10 @@ def test_town_sells_before_buying_and_guards_low_gold() -> None:
     g2.add("hp1", mode=2, x=0)
     g2.add("hp1", mode=2, x=1)
     g2.add("tbk", x=9, y=0, stats={70: 5})
-    g2.add("cm2", x=0, y=1, quality=4, ident=False, stats={19: 5})
+    # a charm the bot keeps (bot/charms.py, 2026-12-18): +7 lightning
+    # resistance is weak but the bag has room. (It was +5 attack rating,
+    # which a caster now sells as worthless -- a sell item.)
+    g2.add("cm2", x=0, y=1, quality=4, ident=False, stats={41: 7})
     for code, x, y in (("hp1", 9, 5), ("mp1", 9, 6), ("isc", 9, 2),
                        ("tsc", 9, 3)):
         g2.vendor["akara"].append(OwnedItem(
