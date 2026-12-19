@@ -1,0 +1,205 @@
+"""
+The world read in a separate process: monsters, items on the ground and
+objects read by a second Python process and handed to the bot.
+
+User, 2026-12-19: "Let's run with option 2". The background THREAD
+(memory/world.py) made the bot slower, live 08:27-08:34 ET: a thread shares
+Python's lock with the bot, so its reading took 217-258 ms instead of 37 ms
+and the bot thread waited on memory 56-63% of the time instead of 42-45%.
+A process has its own Python and its own lock: its reading runs beside the
+bot's work, on another core.
+
+The reader process (memory/world_child.py) attaches to D2R read-only and
+reads, every PERIOD, each units() reading the bot asked for in the last
+WANTED_FOR seconds; a thread in the bot receives them into the reader's
+cache. While it runs, units() takes a reading up to D2RReader.WORLD_MAX_AGE
+old before reading for itself -- the same contract as the thread version.
+Unpacking a reading is the only work left in the bot's Python.
+
+A reading's age is worked out from the child's own clock (read -> sent)
+plus the moment it arrives, so the two processes' clocks never need to
+agree.
+"""
+
+from __future__ import annotations
+
+import multiprocessing as mp
+import threading
+import time
+from typing import Dict, List, Optional, Tuple
+
+from ..logkit import get_logger
+
+logger = get_logger("memory.world")
+
+Key = Tuple[Tuple[int, ...], bool]
+
+
+class WorldProcess:
+    PERIOD = 0.04            # s from the start of one reading to the next
+    WANTED_FOR = 2.0         # s: a reading nobody asked for since stops
+    WANT_EVERY = 0.25        # s: how often the wanted list is sent
+    REPORT_EVERY = 60.0      # s: one WORLD line in the log
+    START_TIMEOUT = 15.0     # s for the child to attach
+
+    def __init__(self, reader, pid: int, period: Optional[float] = None,
+                 ctx=None, clock=time.monotonic, target=None):
+        self.r = reader
+        self._target = target                 # tests: a stand-in child
+        self.pid = int(pid)
+        self.period = float(period or self.PERIOD)
+        self.clock = clock
+        self._ctx = ctx or mp.get_context("spawn")
+        self._conn = None
+        self.proc = None
+        self._thread: Optional[threading.Thread] = None
+        self._halt = threading.Event()
+        self.ready = False
+        self.error = ""
+        # stats for the WORLD line
+        self.batches = 0
+        self.read_sec = 0.0
+        self.unpack_sec = 0.0
+        self.ages: List[float] = []
+        self.errors = 0
+        self._keys_seen: Dict[Key, int] = {}
+
+    # ---- control -----------------------------------------------------------
+    def start(self) -> None:
+        from .world_child import child_main
+        self._conn, child_conn = self._ctx.Pipe()
+        self.proc = self._ctx.Process(
+            target=self._target or child_main,
+            args=(self.pid, int(self.r.module_base),
+                  (int(self.r.screen_w), int(self.r.screen_h)), child_conn,
+                  self.period),
+            name="d2r-world", daemon=True)
+        self.proc.start()
+        child_conn.close()                    # ours is the other end
+        self._thread = threading.Thread(target=self._run, name="world-recv",
+                                        daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._halt.set()
+        try:
+            if self._conn is not None:
+                self._conn.send(("stop",))
+        except Exception:
+            pass
+        if self.proc is not None:
+            self.proc.join(1.0)
+            if self.proc.is_alive():
+                self.proc.terminate()
+        self.r.world_live = False
+
+    @property
+    def alive(self) -> bool:
+        return bool(self.proc is not None and self.proc.is_alive()
+                    and not self._halt.is_set())
+
+    # ---- the bot's side --------------------------------------------------
+    def wanted(self, now: float) -> List[Key]:
+        asked = dict(getattr(self.r, "_units_wanted", {}) or {})
+        keys = [k for k, at in asked.items() if now - at < self.WANTED_FOR]
+        return sorted([k for k in keys if k[1] or (k[0], True) not in keys],
+                      key=str)
+
+    def take(self, msg) -> int:
+        """One ("units", ...) message into the reader's cache. Returns how
+        many readings were stored."""
+        _tag, sent_at, out, seconds = msg
+        arrived = self.clock()
+        cache = self.r.__dict__.setdefault("_units_cache", {})
+        n = 0
+        for key, read_at, units in out:
+            if units is None:
+                self.errors += 1
+                continue
+            key = (tuple(key[0]), bool(key[1]))
+            stamp = arrived - max(0.0, float(sent_at) - float(read_at))
+            old = cache.get(key)
+            if old is None or old[0] <= stamp:
+                cache[key] = (stamp, units)
+            self._keys_seen[key] = self._keys_seen.get(key, 0) + 1
+            self.ages.append(arrived - stamp)
+            n += 1
+        self.batches += 1
+        self.read_sec += float(seconds)
+        return n
+
+    def summary(self, window: float) -> str:
+        n = max(1, self.batches)
+        names = {1: "monsters", 2: "objects", 4: "items", 0: "players"}
+        what = ", ".join(
+            "+".join(names.get(t, str(t)) for t in k[0])
+            + (" with stats" if k[1] else "")
+            for k in sorted(self._keys_seen, key=str))
+        ages = sorted(self.ages)
+        mid = ages[len(ages) // 2] if ages else 0.0
+        return (f"WORLD (process): {self.batches / max(window, 1e-6):.0f} "
+                f"readings/s, {1000.0 * self.read_sec / n:.0f} ms of reading "
+                f"each in the reader, {1000.0 * self.unpack_sec / n:.1f} ms "
+                f"to unpack here, {1000.0 * mid:.0f} ms old on arrival "
+                f"({what or 'nothing asked for'}), {self.errors} errors")
+
+    def _run(self) -> None:
+        conn = self._conn
+        started = self.clock()
+        window_at = started
+        report_at = started + self.REPORT_EVERY
+        last_want = None
+        want_at = 0.0
+        try:
+            while not self._halt.is_set():
+                now = self.clock()
+                if not self.ready and now - started > self.START_TIMEOUT:
+                    self.error = "the reader process did not start"
+                    logger.error("WORLD: %s -- the bot reads for itself",
+                                 self.error)
+                    break
+                if self.ready and now >= want_at:
+                    keys = self.wanted(now)
+                    if keys != last_want:
+                        conn.send(("want", keys))
+                        last_want = keys
+                    want_at = now + self.WANT_EVERY
+                if not conn.poll(0.05):
+                    if self.proc is not None and not self.proc.is_alive():
+                        self.error = "the reader process ended"
+                        logger.error("WORLD: %s -- the bot reads for "
+                                     "itself", self.error)
+                        break
+                    continue
+                r0 = self.clock()
+                msg = conn.recv()                   # unpickles the reading
+                tag = msg[0]
+                if tag == "ready":
+                    self.ready = True
+                    self.r.world_live = True
+                    logger.info("WORLD: reader process attached to D2R "
+                                "(pid %s)", msg[1])
+                elif tag == "error":
+                    self.error = str(msg[1])
+                    logger.error("WORLD: the reader process could not attach:"
+                                 " %s -- the bot reads for itself",
+                                 self.error)
+                    break
+                elif tag == "units":
+                    self.take(msg)
+                    self.unpack_sec += self.clock() - r0
+                if now >= report_at:
+                    logger.info(self.summary(now - window_at))
+                    window_at, report_at = now, now + self.REPORT_EVERY
+                    self.batches, self.read_sec, self.unpack_sec = 0, 0.0, 0.0
+                    self.ages.clear()
+                    self._keys_seen.clear()
+        except (EOFError, OSError) as exc:
+            if not self._halt.is_set():
+                self.error = f"pipe closed: {exc}"
+                logger.error("WORLD: the reader process stopped (%s) -- the "
+                             "bot reads for itself", exc)
+        except Exception as exc:                    # never take the bot down
+            logger.error("WORLD: receiver stopped: %s", exc)
+        finally:
+            self.r.world_live = False

@@ -615,7 +615,17 @@ class BotEngine:
             except Exception:
                 pass
         self.world = None
-        if getattr(self.cfg, "memory_world_reader", True):
+        if getattr(self.cfg, "memory_world_process", False):
+            # a second Python process reads them (memory/world_proc.py)
+            try:
+                from .memory.world_proc import WorldProcess
+                self.world = WorldProcess(reader, handle.pid)
+                self.world.start()
+            except Exception as exc:
+                logger.error("WORLD: the reader process could not start "
+                             "(%s) -- the bot reads for itself", exc)
+                self.world = None
+        elif getattr(self.cfg, "memory_world_reader", False):
             from .memory.world import WorldReader
             self.world = WorldReader(reader)
             self.world.start()

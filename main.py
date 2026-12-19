@@ -239,4 +239,8 @@ def main_headless_fallback(engine) -> int:
 
 
 if __name__ == "__main__":
+    # the reader process (bot/memory/world_proc.py) is started with
+    # multiprocessing's spawn: a frozen exe must hand the child its job
+    import multiprocessing
+    multiprocessing.freeze_support()
     sys.exit(main())

@@ -570,6 +570,10 @@ class BotConfig:
     # lock with the bot), its readings were too old to use, and the bot
     # thread waited on memory 56-63% of the time instead of 42-45%.
     memory_world_reader: bool = False
+    # the same, read by a separate Python process (bot/memory/
+    # world_proc.py): its own lock, so it runs beside the bot. Off until
+    # measured faster live.
+    memory_world_process: bool = False
     # Town trips from memory: sell junk, restock, identify, wear upgrades,
     # Repair All, stash keepers (bot/memory/d2r_town.py).
     memory_town: bool = True
