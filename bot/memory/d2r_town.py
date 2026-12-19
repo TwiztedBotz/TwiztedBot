@@ -2421,7 +2421,19 @@ class MemTown:
             # 15:06 that read as "FAILED stash" for a chipped gem.
             return (cur is None or cur.location != "bag") \
                 and self.cursor_item() is None
-        if self.wait_until(moved, 1.5):
+        ok = self.wait_until(moved, 1.5)
+        if not ok and self.cursor_item() is None and before is None:
+            # The tab shown is full (2026-12-19 00:22-00:35 MT: the personal
+            # tab had 1 free cell of 100, a 2x4 polearm and a 2x2 helm
+            # failed 14 trips in a row and the bag stayed full): the shared
+            # tab, which had room, is tried once.
+            self._stash_tab("shared")
+            self._mod_click("ctrl", self._bag_point(it))
+            ok = self.wait_until(moved, 1.5)
+            if ok:
+                logger.info("TOWN: %s did not fit the tab shown -- went to "
+                            "the shared tab", it.describe())
+        if ok:
             cur = self._item(it.id)
             where = cur.location if cur else "a stacking tab"
             after = None
@@ -2436,7 +2448,19 @@ class MemTown:
             return True
         report.fail(f"stash {it.describe()}")
         self._clear_cursor(it)
+        self._stash_failed_now().add(it.id)
         return False
+
+    def _stash_failed_now(self) -> set:
+        """Ids of bag items that would not go into any stash tab this
+        game: not tried again (plan() sells a spare runeword base instead,
+        keeps anything else in the bag)."""
+        game = getattr(self.nav, "_game", None)
+        got = getattr(self, "_stash_failed", None)
+        if got is None or got[0] != game:
+            got = (game, set())
+            self._stash_failed = got
+        return got[1]
 
     def drop(self, d: Decision, report: TownReport) -> bool:
         it = self._item(d.item.id)
@@ -2842,7 +2866,8 @@ class MemTown:
         if inv is None:
             return None, None, None
         plan = plan_gear(inv, self.prof, where=where,
-                         failed_equips=self.failed_equips)
+                         failed_equips=self.failed_equips,
+                         stash_known=self._shared_items())
         if self.hands_off and plan is not None:
             # A character the bot did not build (a level 99, another
             # class): never sell, drop, stash, equip or swap its gear.
@@ -2853,11 +2878,42 @@ class MemTown:
             plan.withdraw = []
         elif plan is not None:
             self._keep_for_merc(plan)
+            no_room = self._stash_failed_now()
+            if no_room:
+                for d in [d for d in plan.stash if d.item.id in no_room]:
+                    plan.stash.remove(d)
+                    if "base for a runeword" in d.reason and where == "town":
+                        plan.sell.append(Decision(
+                            d.item, "sell", "no stash room for another "
+                            "runeword base"))
+                    else:
+                        plan.keep.append(Decision(
+                            d.item, "keep", "no stash room this game"))
             failed = self._withdraw_failed_now()
             if failed:
                 plan.withdraw = [d for d in plan.withdraw
                                  if d.item.id not in failed]
         return inv, plan, plan_supplies(inv, plan, self.columns)
+
+    def _shared_items(self, max_age: float = 60.0) -> List[OwnedItem]:
+        """Items in the shared stash tabs (not the stacking-tab slots),
+        cached: the gear plan counts the runeword bases kept there."""
+        now = time.monotonic()
+        hit = getattr(self, "_shared_at", None)
+        if hit is not None and now - hit[0] < max_age:
+            return hit[1]
+        items: List[OwnedItem] = []
+        r = getattr(self, "r", None)
+        if r is not None:
+            try:
+                slots = {sl.item.addr for sl in stash_tab_slots(r)}
+                items = [it for a in stash_proxies(r)
+                         for it in items_of(r, a)
+                         if it.addr not in slots]
+            except Exception:
+                items = []
+        self._shared_at = (now, items)
+        return items
 
     def _withdraw_failed_now(self) -> set:
         """Ids of stash items that would not come out this game."""

@@ -65,6 +65,41 @@ def physically_down(modifier: str) -> bool:
 GAME_TITLES = ("Diablo II: Resurrected", "Diablo II")
 
 
+def activate_game_window() -> bool:
+    """Bring D2R's window to the front without a click. A window of the
+    bot's own process in front (the control panel) is minimised first.
+
+    2026-12-19 00:35 MT: after a rejoin countdown the control panel was the
+    active window and covered the middle of the screen. ensure_game_focus
+    clicked "the character" -- on the panel -- so the panel stayed in front,
+    and for 25 minutes every key (inventory, Esc for Save & Exit) went to
+    the panel. Our own process owns the active window then, so Windows lets
+    it hand the foreground to D2R."""
+    try:
+        import ctypes
+        import os
+        u = ctypes.windll.user32
+    except Exception:
+        return False
+    try:
+        hwnd = background_input.find_d2r_hwnd()
+        if not hwnd:
+            return False
+        fg = u.GetForegroundWindow()
+        if fg and int(fg) != int(hwnd):
+            pid = ctypes.c_ulong(0)
+            u.GetWindowThreadProcessId(fg, ctypes.byref(pid))
+            if pid.value == os.getpid():
+                u.ShowWindow(fg, 6)              # SW_MINIMIZE
+        if u.IsIconic(hwnd):
+            u.ShowWindow(hwnd, 9)                # SW_RESTORE
+        u.SetForegroundWindow(hwnd)
+        time.sleep(0.15)
+        return int(u.GetForegroundWindow() or 0) == int(hwnd)
+    except Exception:
+        return False
+
+
 def foreground_title() -> Optional[str]:
     """Title of the active window (None off Windows)."""
     try:
@@ -263,8 +298,13 @@ class InputController:
             return True
         if self.game_focused() is not False:
             return True
+        title = foreground_title()
+        if activate_game_window() or self.game_focused() is not False:
+            logger.info("D2R was not the active window (%r) -- brought it "
+                        "to the front", title)
+            return True
         logger.info("D2R is not the active window (%r) -- clicking it first",
-                    foreground_title())
+                    title)
         self.click(x, y)
         time.sleep(0.3)
         return self.game_focused() is not False
@@ -692,6 +732,15 @@ class InputController:
             for attempt in range(1, attempts + 1):
                 self._emit(f"chicken attempt {attempt}: save&exit")
                 if not (self.dry_run or not _HAS_INPUT):
+                    # Esc and the click go to the ACTIVE window: with the
+                    # control panel in front all three attempts failed
+                    # (2026-12-18 22:31 and 2026-12-19 00:35 MT)
+                    if self.game_focused() is False:
+                        ok = activate_game_window()
+                        logger.warning("CHICKEN: D2R was not the active "
+                                       "window -- %s", "brought it to the "
+                                       "front" if ok else "could not bring "
+                                       "it to the front")
                     needs_esc = True
                     if menu_visible is not None:
                         try:

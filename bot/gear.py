@@ -479,7 +479,9 @@ def plan_gear(inv: Inventory, prof: Optional[BuildProfile] = None,
         known.setdefault(s.id, s)
     counted: Dict[Tuple[int, int], int] = {}
     for s in known.values():
-        if s.socketed and s.quality <= 3:
+        # a finished runeword is not a base (the Lore Casque counted as a
+        # spare 2-socket helm, 2026-12-19)
+        if s.socketed and s.quality <= 3 and not s.runeword:
             k = (s.info.type, s.sockets)
             counted[k] = counted.get(k, 0) + 1
     gold_full = inv.gold >= GOLD_DROP_FRACTION * inv.gold_cap
