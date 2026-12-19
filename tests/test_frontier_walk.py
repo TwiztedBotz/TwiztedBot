@@ -90,6 +90,40 @@ def test_a_reachable_goal_is_walked_to_directly():
     assert n.chosen[-1] == (20, 30) and not n._frontier_used
 
 
+
+def test_cut_off_by_a_wall_she_teleports_over_it():
+    """2026-12-19 17:44-17:48 ET, Flayer Dungeon Level 3: she had teleported
+    over a wall from the stairs up and could not walk back to them; the
+    closest point she could walk to was where she stood, 75 times in 3
+    minutes, mana full. Ground on the other side of the wall (rows 5-15,
+    not joined to hers) within one teleport: she jumps there."""
+    n = nav()
+    n.r = NS(has_skill=lambda s: s == "teleport",
+             player=lambda: None,
+             world_to_screen=lambda wx, wy, px, py: (
+                 960 + (wx - px - (wy - py)) * 28.5,
+                 530 + (wx - px + wy - py) * 14.25),
+             screen_w=1920, screen_h=1080)
+    n.cfg = None
+    jumps = []
+    n._go = lambda m, p, wp, why: jumps.append(wp) or NS(moved=True)
+    m = corner_map()
+    m.walk[5:16, 2:16] = True                  # across the wall (rows 16-19)
+    from bot.memory import d2r_nav as N
+    me = NS(x=12.5, y=21.5, stats={N.MANA: 400, N.MAXMANA: 400, N.LEVEL: 54})
+    dist = distance_field(m.walk, (12, 21))
+    n._toward(m, me, m.walk, dist, (2.0, 2.0), "to the stairs")
+    assert jumps, "no teleport over the wall"
+    x, y = jumps[0]
+    assert 5 <= y < 16 and 2 <= x < 16, jumps
+    # without Teleport: blocked as before, no click
+    n2 = nav()
+    n2.r = NS(has_skill=lambda s: False)
+    n2.cfg = None
+    res = n2._toward(m, me, m.walk, dist, (2.0, 2.0), "to the stairs")
+    assert res.status == "blocked" and not n2.chosen
+
+
 if __name__ == "__main__":
     from tests._selfrun import run as selfrun
     raise SystemExit(selfrun(globals()))

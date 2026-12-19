@@ -3304,6 +3304,9 @@ class MemNavigator:
         target = (int(xs[i]), int(ys[i]))
         tx, ty = m.world(*target)
         if math.hypot(tx - p.x, ty - p.y) < CLOSEST_HERE:
+            res = self._teleport_across(m, p, walk, reach, goal, why)
+            if res is not None:
+                return res
             # the goal is not reachable and the nearest reachable point is
             # where we stand: no click. 2026-12-14 09:26-09:31 MT, River of
             # Flame, the middle of the level across the lava: clicks 1-2
@@ -3318,6 +3321,51 @@ class MemNavigator:
                              detail=f"{why}: the closest reachable point to "
                                     "the goal is here", target=goal)
         return self._follow(m, p, walk, dist, target, why)
+
+    ACROSS_GAIN = 5.0            # a jump must bring the goal this much closer
+
+    def _teleport_across(self, m: LocalMap, p, walk, reach, goal, why: str
+                         ) -> Optional[NavResult]:
+        """The goal is cut off on the ground loaded so far and the nearest
+        point we can walk to is where we stand. Teleport goes over walls:
+        jump to the walkable spot not joined to ours by ground that brings
+        the goal closest, within one teleport and on screen. 2026-12-19
+        17:44-17:48 ET, Flayer Dungeon Level 3: she had teleported over a
+        wall from the stairs up, and could not walk back to them (52 away,
+        a wall between); 75 tries in 3 minutes, "the closest reachable
+        point to the goal is here", mana full."""
+        if not self._can_teleport(why=why, force_wall=True, m=m, p=p):
+            return None
+        here_d = math.hypot(goal[0] - p.x, goal[1] - p.y)
+        land = walk & ~reach
+        ys, xs = np.nonzero(land)
+        if len(xs) == 0:
+            return None
+        wx = xs + m.x0 + 0.5
+        wy = ys + m.y0 + 0.5
+        jump = np.hypot(wx - p.x, wy - p.y)
+        to_goal = np.hypot(wx - goal[0], wy - goal[1])
+        ok = (jump <= REACH_TELE) & (to_goal <= here_d - self.ACROSS_GAIN)
+        if not ok.any():
+            return None
+        idx = np.nonzero(ok)[0]
+        for i in idx[np.argsort(to_goal[idx])][:40]:
+            sx, sy = self.r.world_to_screen(float(wx[i]), float(wy[i]),
+                                            p.x, p.y)
+            if not self._on_play_area(sx, sy):
+                continue
+            key = (getattr(self, "_game", None), self._area,
+                   int(goal[0]) // 10, int(goal[1]) // 10)
+            said = self.__dict__.setdefault("_across_said", set())
+            if key not in said:
+                said.add(key)
+                logger.info("nav: %s -- cut off on the ground loaded so "
+                            "far: teleporting over to %.0f,%.0f (%.0f away, "
+                            "%.0f from the goal, was %.0f)", why or "goal",
+                            float(wx[i]), float(wy[i]), float(jump[i]),
+                            float(to_goal[i]), here_d)
+            return self._go(m, p, (float(wx[i]), float(wy[i])), why)
+        return None
 
     FRONTIER_NEAR = 3            # cells from ground not loaded yet
     FAR_TRIES = 40               # moves at one border goal, going round
