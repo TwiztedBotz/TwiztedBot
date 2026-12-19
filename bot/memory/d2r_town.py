@@ -35,7 +35,8 @@ from ..readiness import SupplyNeeds, plan_supplies
 from .d2r import D2RReader, OBJ_STASH, UNIT_MONSTER, UNIT_OBJECT
 from .d2r_items import (CHARM_TYPES, Inventory, MODE_BELT,
                         MODE_EQUIP, OwnedItem, cursor_item, items_of,
-                        merc_items, stash_tab_slots, store_item_groups,
+                        merc_items, stash_proxies, stash_tab_counts,
+                        stash_tab_slots, store_item_groups,
                         unit_copies, vendor_items)
 
 logger = get_logger("town.mem")
@@ -2077,7 +2078,8 @@ class MemTown:
         bag = [i for i in inv.bag() if i.info.category in ("weapon",
                                                            "armor")]
         done = 0
-        for up in upgrades(bag, worn, merc, self.failed_merc):
+        for up in upgrades(bag, worn, merc, self.failed_merc,
+                           self._party()):
             if self.interrupted():
                 break
             logger.info("TOWN: merc upgrade: %s", up.describe())
@@ -2513,6 +2515,325 @@ class MemTown:
                 return True
         return False
 
+    # ------------------------------------------------------------ runewords
+    def _party(self) -> Optional[str]:
+        """The character's build (caster / melee / hybrid): what an aura on
+        the merc is worth."""
+        try:
+            return self.prof.resolved_archetype()
+        except Exception:
+            return None
+
+    def _runeword_failed_now(self) -> set:
+        """Base ids whose runeword failed this game ("all" too: the Runes
+        tab gave the wrong rune, nothing more is tried this game)."""
+        game = getattr(self.nav, "_game", None)
+        got = getattr(self, "_rw_failed", None)
+        if got is None or got[0] != game:
+            got = (game, set())
+            self._rw_failed = got
+        return got[1]
+
+    def runeword_plan(self):
+        """What runewords to make from what the character owns (bag,
+        personal stash, shared tabs, Runes tab), for its own build and its
+        mercenary -- bot/runewords.py. None when it cannot be read."""
+        from collections import Counter
+        from ..runewords import Base, RunewordRules, Wearer, plan_runewords
+        if self.hands_off or self.r is None or self.prof is None:
+            return None
+        rules = RunewordRules.of(self.prof.keep)
+        if not rules.make:
+            return None
+        inv = self.inv()
+        if inv is None:
+            return None
+        try:
+            counts = stash_tab_counts(self.r)
+            slot_addrs = {sl.item.addr for sl in stash_tab_slots(self.r)}
+            shared = [it for a in stash_proxies(self.r)
+                      for it in items_of(self.r, a)
+                      if it.addr not in slot_addrs]
+        except Exception as exc:
+            logger.debug("TOWN runewords: stash not readable: %s", exc)
+            return None
+        runes = Counter(counts)
+        for it in inv.bag():
+            if it.info.type == 75:              # a loose rune
+                runes[it.info.code] += 1
+        found = [(i, "bag" if i.location == "bag" else "personal")
+                 for i in inv.items if i.location in ("bag", "page4")]
+        found += [(i, "shared") for i in shared]
+        bases = []
+        for it, where in found:
+            if not it.sockets or it.runeword or it.quality > 3:
+                continue
+            try:
+                inside = tuple(k.info.code for k in items_of(self.r, it.addr))
+            except Exception:
+                continue
+            if len(inside) < it.sockets:
+                bases.append(Base(it, where, inside))
+        merc = None
+        try:
+            st, worn = self._merc_view()
+            if st.present and not st.dead:
+                merc = Wearer("merc", st.level, st.strength, st.dexterity,
+                              {i.slot: i for i in worn if i.slot}, st)
+        except Exception:
+            merc = None
+        char = Wearer("char", inv.level, inv.strength, inv.dexterity,
+                      inv.equipped())
+        failed = self._runeword_failed_now()
+        return plan_runewords(bases, dict(runes), self.prof, char, merc,
+                              rules, failed)
+
+    def _runeword_jobs(self, max_age: float = 30.0) -> list:
+        """The jobs of runeword_plan, cached (has_work asks often)."""
+        now = time.monotonic()
+        hit = getattr(self, "_rw_jobs_at", None)
+        if hit is not None and now - hit[0] < max_age:
+            return hit[1]
+        jobs = []
+        if "all" not in self._runeword_failed_now():
+            try:
+                plan = self.runeword_plan()
+            except Exception as exc:
+                logger.error("TOWN runewords: planning failed: %s", exc)
+                plan = None
+            if plan is not None:
+                jobs = plan.jobs
+                lines = plan.summary()
+                if lines and lines != getattr(self, "_rw_last_lines", None):
+                    self._rw_last_lines = lines
+                    for line in lines:
+                        logger.info("TOWN runewords: %s", line)
+                    self.log("runeword_plan", lines=lines)
+        self._rw_jobs_at = (now, jobs)
+        return jobs
+
+    def runeword_work(self, rep: TownReport, max_jobs: int = 2) -> list:
+        """Make the planned runewords (the stash must be open). Returns
+        the jobs made."""
+        made = []
+        for job in self._runeword_jobs(max_age=0.0)[:max_jobs]:
+            if self.interrupted() or "all" in self._runeword_failed_now():
+                break
+            if self.make_runeword(job, rep):
+                made.append(job)
+        self._rw_jobs_at = None
+        return made
+
+    def make_runeword(self, job, rep: TownReport) -> bool:
+        """One runeword, every step checked in memory: the base into the
+        bag, every rune into the bag (all of them before the first goes
+        in), then the runes into the base in order."""
+        it = job.base.item
+        failed = self._runeword_failed_now()
+        logger.info("TOWN runewords: making %s", job.describe())
+
+        def fail(why: str, shot: Optional[str] = None) -> bool:
+            failed.add(it.id)
+            if shot:
+                self._save_shot(shot)
+            rep.fail(f"runeword {job.rw.name} in {it.describe()}: {why}")
+            self.log("runeword_fail", job=job.as_dict(), why=why)
+            return False
+
+        inv = self.inv()
+        if inv is None:
+            return fail("no inventory")
+        # room: the base and every rune not already in the bag
+        loose = [i for i in inv.bag() if i.info.type == 75]
+        need_cells = sum(1 for r in job.runes
+                         if not any(i.info.code == r for i in loose))
+        w, h = it.size
+        if job.base.where != "bag":
+            if inv.find_bag_space(w, h) is None:
+                return fail(f"no {w}x{h} room in the bag for the base")
+            need_cells += w * h
+        if inv.bag_free_cells() < need_cells:
+            return fail(f"the bag needs {need_cells} free cells")
+        # 1. the base
+        if job.base.where == "personal":
+            if not self.withdraw(Decision(it, "withdraw",
+                                          f"base for {job.rw.name}"), rep):
+                return fail("the base did not come out of the stash")
+        elif job.base.where == "shared":
+            if not self._withdraw_shared(it, rep):
+                return fail("the base did not come out of the shared tab")
+        base = self._item(it.id)
+        if base is None or base.location != "bag":
+            return fail("the base is not in the bag")
+        # 2. the runes
+        got: List[OwnedItem] = []
+        for code in job.runes:
+            r_it = self._rune_to_bag(code, {g.id for g in got}, rep)
+            if r_it is None:
+                return fail(f"no {code} rune in the bag")
+            got.append(r_it)
+        # 3. into the base, in order
+        for r_it in got:
+            if self.interrupted():
+                return fail("interrupted")
+            if not self._socket(r_it, base):
+                return fail(f"{r_it.info.code} did not go into the base",
+                            "runeword_socket_fail")
+        cur = self._item(base.id)
+        if cur is None or not cur.runeword:
+            return fail("all runes are in but the game shows no runeword",
+                        "runeword_no_word")
+        rep.ok(f"made {job.rw.name} in {cur.describe()} "
+               f"({'merc ' if job.who == 'merc' else ''}{job.slot}, "
+               f"{job.new:.0f} vs {job.old:.0f})")
+        self.log("runeword", job=job.as_dict(), item=cur.as_dict())
+        return True
+
+    def _withdraw_shared(self, it: OwnedItem, rep: TownReport) -> bool:
+        """An item from the shared stash tab into the bag: Ctrl + click on
+        its cell, checked in memory. Anything else that comes out goes
+        back."""
+        inv = self.inv()
+        if inv is None:
+            return False
+        w, h = it.size
+        if inv.find_bag_space(w, h) is None:
+            return False
+        before = {i.id for i in inv.bag()}
+        self._stash_tab("shared")
+        self._mod_click("ctrl", grid_point(STASH_GRID, it.x, it.y, w, h,
+                                           self.k))
+
+        def arrived():
+            cur = self._item(it.id)
+            return (cur is not None and cur.location == "bag"
+                    and self.cursor_item() is None)
+        if self.wait_until(arrived, 1.5):
+            self.log("withdraw_shared", item=it.as_dict())
+            return True
+        now = self.inv()
+        stray = [i for i in (now.bag() if now else []) if i.id not in before]
+        for i in stray:                   # the wrong item: put it back
+            self._mod_click("ctrl", self._bag_point(i))
+            self.sleep(0.3)
+        held = self.cursor_item()
+        if held is not None:
+            self._place_back(held)
+        self._save_shot("withdraw_shared_fail")
+        logger.warning("TOWN: %s did not come out of the shared tab (cell "
+                       "%d,%d)%s", it.describe(), it.x, it.y,
+                       f"; {len(stray)} other item(s) put back" if stray
+                       else "")
+        return False
+
+    def _rune_to_bag(self, code: str, taken: set,
+                     rep: TownReport) -> Optional[OwnedItem]:
+        """A rune into the bag: a loose one already there, else one out of
+        the Runes tab. The tab click is checked against the tab counts:
+        exactly this rune must go down by one. A wrong rune goes back and
+        stops runewords for this game (the slot positions are not measured
+        on this game yet -- RUNE_SLOT_LAYOUT)."""
+        from ..runewords import rune_slot_point
+        inv = self.inv()
+        if inv is None:
+            return None
+        for i in inv.bag():
+            if i.info.code == code and i.id not in taken:
+                return i
+        before = stash_tab_counts(self.r)
+        pt = rune_slot_point(code, self.k)
+        if pt is None or before.get(code, 0) <= 0:
+            return None
+        if inv.find_bag_space(1, 1) is None:
+            return None
+        bag0 = {i.id for i in inv.bag()}
+        self._stash_tab("runes")
+        how = None
+        for how_try in ("click", "ctrl"):
+            if how_try == "click":
+                self.input.click(*pt)
+            else:
+                self._mod_click("ctrl", pt)
+            if self.wait_until(lambda: stash_tab_counts(self.r) != before,
+                               1.5):
+                how = how_try
+                break
+        if how is None:
+            self._save_shot("rune_tab_no_change")
+            logger.warning("TOWN runewords: nothing came out of the Runes "
+                           "tab at %s for %s", pt, code)
+            return None
+        self.sleep(0.15)
+        held = self.cursor_item()
+        if held is not None:              # a click hands the rune over
+            for _ in range(3):
+                self._place_back(held)
+                if self.wait_until(lambda: self.cursor_item() is None, 1.0):
+                    break
+        after = stash_tab_counts(self.r)
+        down = sorted(c for c in set(before) | set(after)
+                      if after.get(c, 0) < before.get(c, 0))
+        now = self.inv()
+        new = [i for i in (now.bag() if now else [])
+               if i.id not in bag0 and i.info.type == 75]
+        self.log("rune_out", code=code, how=how, point=list(pt),
+                 down={c: [before.get(c, 0), after.get(c, 0)] for c in down},
+                 new=[i.info.code for i in new])
+        if down != [code]:
+            logger.error("TOWN runewords: the Runes tab gave %s for %s "
+                         "(slot point %s) -- putting it back; no more "
+                         "runewords this game", down or "nothing", code, pt)
+            self._save_shot("rune_wrong_slot")
+            for i in new:
+                self.stash(Decision(i, "stash", "wrong rune back"), rep)
+            self._runeword_failed_now().add("all")
+            return None
+        return next((i for i in new if i.info.code == code), None)
+
+    def _socket(self, rune: OwnedItem, base: OwnedItem) -> bool:
+        """Pick the rune up and click the base with it: the base must hold
+        one more item and the cursor be empty."""
+        def inside() -> int:
+            cur = self._item(base.id)
+            try:
+                return len(items_of(self.r, cur.addr)) if cur else -1
+            except Exception:
+                return -1
+        n0 = inside()
+        self.input.click(*self._bag_point(rune))
+        if not self.wait_until(lambda: self._held(rune) is not None, 1.0):
+            return False
+        self.sleep(0.1)
+        cur = self._item(base.id) or base
+        self.input.click(*self._bag_point(cur))
+        if self.wait_until(lambda: self.cursor_item() is None
+                           and inside() > n0, 1.5):
+            self.log("socket", rune=rune.info.code, base=cur.describe())
+            return True
+        held = self.cursor_item()
+        if held is not None:
+            self._place_back(held)
+        return False
+
+    def _wear_runewords(self, made: list, rep: TownReport) -> None:
+        """Put on what was just made: the character's through the gear
+        plan (it scores the finished item from memory), the merc's
+        through merc_gear."""
+        if any(j.who == "char" for j in made) and self.open_inventory():
+            ids = {j.base.item.id for j in made if j.who == "char"}
+            _inv, plan, _ = self.plan("town")
+            for d in (plan.equip if plan else []):
+                if d.item.id in ids:
+                    self.equip(d, rep)
+            self._clear_cursor()
+            self.close_panels()
+        if any(j.who == "merc" for j in made):
+            try:
+                self.merc_gear(rep)
+            except Exception as exc:
+                logger.error("TOWN: merc step after a runeword failed: %s",
+                             exc)
+
     # ------------------------------------------------------------ the trip
     def plan(self, where: str = "town") -> Tuple[Optional[Inventory],
                                                   Optional[GearPlan],
@@ -2566,7 +2887,7 @@ class MemTown:
             st, worn = self._merc_view()
         except Exception:
             return None
-        ups = upgrades([item], worn, st, self.failed_merc)
+        ups = upgrades([item], worn, st, self.failed_merc, self._party())
         return ups[0] if ups else None
 
     def _keep_for_merc(self, plan) -> None:
@@ -2581,7 +2902,8 @@ class MemTown:
             st, worn = self._merc_view()
         except Exception:
             return
-        for up in upgrades(cands, worn, st, self.failed_merc):
+        for up in upgrades(cands, worn, st, self.failed_merc,
+                           self._party()):
             for k in ("sell", "drop"):
                 lst = getattr(plan, k)
                 keep = [d for d in lst if d.item.id == up.item.id]
@@ -2606,7 +2928,8 @@ class MemTown:
             return False
         bag = [i for i in inv.bag() if i.info.category in ("weapon",
                                                            "armor")]
-        return bool(upgrades(bag, worn, st, self.failed_merc))
+        return bool(upgrades(bag, worn, st, self.failed_merc,
+                             self._party()))
 
     def _identify_and_equip(self, rep: TownReport) -> None:
         inv, plan, _ = self.plan("town")
@@ -2799,7 +3122,7 @@ class MemTown:
         needs_heal = (self._needs_heal()
                       and time.monotonic() >= getattr(self, "_heal_fail_until", 0.0))
         return bool(has_sell or can_repair or plan.stash or plan.equip
-                    or plan.withdraw
+                    or plan.withdraw or self._runeword_jobs()
                     or can_id or (need and need.drink)
                     or self._needs_akara(inv, plan, need)
                     or self._belt_fillable(inv)
@@ -3176,7 +3499,8 @@ class MemTown:
         if self.interrupted() or self._in_town() is False:
             return rep
         inv, plan, _ = self.plan("town")
-        if plan and (plan.stash or plan.withdraw):
+        rw_jobs = self._runeword_jobs(max_age=0.0)
+        if plan and (plan.stash or plan.withdraw or rw_jobs):
             if self.open_stash():
                 for d in plan.stash:
                     if self.interrupted():
@@ -3188,7 +3512,11 @@ class MemTown:
                     if self.interrupted():
                         return rep
                     self.withdraw(d, rep)
+                # runewords last: the bag has the most room now
+                made = self.runeword_work(rep) if rw_jobs else []
                 self.close_panels()
+                if made:
+                    self._wear_runewords(made, rep)
             else:
                 rep.fail("could not open the stash")
         # 7. anything left to throw that a vendor would not take

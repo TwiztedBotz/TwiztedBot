@@ -155,6 +155,12 @@ class KeepRules:
     charm_min_per_cell: float = 5.0
     charm_worthless_per_cell: float = 1.0
     keep_upgrades_for_later: bool = True
+    # runewords (bot/runewords.py): make the ones that beat what the
+    # character -- or its mercenary -- wears by this many score points
+    make_runewords: bool = True
+    runeword_min_gain: float = 10.0
+    runewords_for_merc: bool = True
+    runeword_never: List[str] = field(default_factory=list)
     keep_codes: List[str] = field(default_factory=lambda: [
         "pk1", "pk2", "pk3", "dhn", "bey", "mbr", "fed", "toa", "tes",
         "ceh", "bet"])               # keys, organs, essences, tokens
@@ -672,6 +678,11 @@ def _keep_or_throw(item: OwnedItem, inv: Inventory, prof: BuildProfile,
         return "stash", "listed in keep_codes"
     if info.code in QUEST_ITEM_CODES:
         return "bag", "quest item"
+    if item.runeword:
+        # made from runes that cannot be had back: never sold. One the
+        # merc should wear stays in the bag (_keep_for_merc runs on sell
+        # and drop only), any other goes to the stash.
+        return "stash", "runeword"
     clutter = clutter_reason(item, inv)
     if clutter:
         return "throw", clutter

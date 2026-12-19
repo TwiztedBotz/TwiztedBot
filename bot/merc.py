@@ -182,10 +182,20 @@ def can_wear(item, merc: MercStatus) -> bool:
             and merc.dexterity >= info.dex_req)
 
 
-def score(item, slot: str) -> float:
+def score(item, slot: str, party: Optional[str] = None) -> float:
     """How good the item is for the merc in that slot. Armor: defense,
     resistances and life; weapons: average damage with enhanced damage,
-    plus leech, crushing blow, deadly strike and attack speed."""
+    plus leech, crushing blow, deadly strike and attack speed. With
+    `party` (the character's build: caster / melee / hybrid) an aura the
+    item carries counts for what it does for that build (Insight's
+    Meditation for a caster), and +all skills for the merc's own aura."""
+    if party:
+        from .runewords import party_bonus
+        return _score(item, slot) + party_bonus(item, party)
+    return _score(item, slot)
+
+
+def _score(item, slot: str) -> float:
     st = item.stats or {}
     res = sum(int(st.get(s, 0) or 0) for s in (S_FIRE, S_COLD, S_LIGHT,
                                                S_POIS))
@@ -224,7 +234,8 @@ MIN_GAIN = 3.0
 
 
 def upgrades(candidates: Iterable, worn: Iterable, merc: MercStatus,
-             failed: Iterable[int] = ()) -> List[Upgrade]:
+             failed: Iterable[int] = (), party: Optional[str] = None
+             ) -> List[Upgrade]:
     """Best upgrade per merc slot among `candidates` (identified items in the
     bag the character does not wear)."""
     if not merc.present or merc.dead or merc.cls not in WEAPON_TYPES:
@@ -239,7 +250,8 @@ def upgrades(candidates: Iterable, worn: Iterable, merc: MercStatus,
         if slot is None or not can_wear(it, merc):
             continue
         old = current.get(slot)
-        gain = score(it, slot) - (score(old, slot) if old else 0.0)
+        gain = score(it, slot, party) - (score(old, slot, party)
+                                         if old else 0.0)
         if gain < MIN_GAIN:
             continue
         if slot not in best or gain > best[slot].gain:

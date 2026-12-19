@@ -97,6 +97,7 @@ class RemoteChannel(threading.Thread):
             "diagnose": self.c_diagnose,
             "screenshot": self.c_screenshot,
             "probe": self.c_probe,
+            "runewords": self.c_runewords,
             "log_tail": self.c_log_tail,
             "config_get": self.c_config_get,
             "pause": self.c_pause,
@@ -748,6 +749,20 @@ class RemoteChannel(threading.Thread):
                 "belt": BeltView.from_inventory(inv).describe(layout),
                 "readiness": ready.as_dict(),
                 "inventory": inv.summary()}
+
+    def c_runewords(self, args, rid):
+        """Dry run: which runewords the town trip would make now, which
+        wait for the wearer (level, strength) and which are short of a
+        rune (bot/runewords.py). Reads memory only; clicks nothing."""
+        town = getattr(self.engine, "mem_town", None)
+        if town is None:
+            raise RuntimeError("no town handler")
+        plan = town.runeword_plan()
+        if plan is None:
+            return {"plan": None, "why": "not readable (no game, no stash "
+                    "tabs, hands-off character or make_runewords off)"}
+        return {"plan": plan.summary(limit=int(args.get("limit", 12))),
+                "jobs": [j.as_dict() for j in plan.jobs]}
 
     def c_objective(self, args, rid):
         """The planner's next objective and the quest progress it uses."""
