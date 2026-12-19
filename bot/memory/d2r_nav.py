@@ -2052,6 +2052,18 @@ class MemNavigator:
                        and math.hypot(u.x - p.x, u.y - p.y) <= walk_reach]
         except Exception:
             return None
+        # only pads in the rooms that join ours to the goal's: 12:25 ET a
+        # pad up the north arm was ridden on the way to the south end
+        path_fn = getattr(getattr(self, "maps", None), "room_path", None)
+        if callable(path_fn):
+            try:
+                lvl = self.maps.level_addr()
+                chain = path_fn(lvl, (p.x, p.y), goal) if lvl else []
+            except Exception:
+                chain = []
+            if chain:
+                near_by = [u for u in near_by
+                           if any(r.contains(u.x, u.y) for r in chain)]
         # only pads the character can walk up to: 10:13 and 10:16 ET the
         # pad nearest the goal (28 away) stood on the next platform, and the
         # bot walked at it until the arm's end was given up. Without a map

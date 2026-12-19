@@ -329,6 +329,28 @@ def test_a_near_pad_on_the_next_platform_is_not_chosen():
     assert res.status == "arrived" and nav.objects.clicked == [(1010.0, 1000.0)]
 
 
+def test_a_pad_off_the_way_to_the_goal_is_not_taken():
+    # 12:25 ET: a pad up the north arm was ridden on the way to the south end
+    nav, p = pad_nav((1000.0, 1000.0), [(1000.0, 990.0), (1000.0, 1010.0)],
+                     {(1000.0, 1010.0): (1000.0, 1100.0),
+                      (1000.0, 990.0): (1000.0, 900.0)})
+    chain = [RoomRect(1, 74, 990, 995, 20, 10),      # ours
+             RoomRect(2, 74, 990, 1005, 20, 300)]    # the arm to the goal
+    nav.maps.level_addr = lambda: 1
+    nav.maps.room_path = lambda lvl, a, b: chain
+    # as the crow flies the north pad is nearer this goal; the rooms say
+    # the way is south
+    res = nav.pad_step((1000.0, 700.0), "journal")
+    assert res.status == "arrived"
+    assert nav.objects.clicked == [(1000.0, 1010.0)]
+    # with no chain known, the nearest to the goal as before
+    nav2, p2 = pad_nav((1000.0, 1000.0), [(1000.0, 990.0), (1000.0, 1010.0)],
+                       {(1000.0, 990.0): (1000.0, 900.0)})
+    nav2.maps.level_addr = lambda: 1
+    nav2.maps.room_path = lambda lvl, a, b: []
+    nav2.pad_step((1000.0, 700.0), "journal")
+    assert nav2.objects.clicked == [(1000.0, 990.0)]
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

@@ -2513,6 +2513,14 @@ class BotEngine:
             # the whole level walked and the object never found
             nav.cleared.discard(stage.area)
             nav.visited[stage.area] = set()
+            # a fresh sweep: rooms given up on get their tries back (12:30
+            # ET the 2nd and 3rd sweeps of the Arcane Sanctuary "finished"
+            # in 3 s each, every room still marked as given up)
+            try:
+                nav.room_fail.clear()
+                nav.__dict__.setdefault("_room_retried", set()).clear()
+            except Exception:
+                pass
             sweeps = getattr(self, "_quest_sweeps", {})
             self._quest_sweeps = sweeps
             k = (obj.quest, stage.name)
