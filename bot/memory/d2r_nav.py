@@ -2478,6 +2478,41 @@ class MemNavigator:
         seen = self.visited.get(here, set())
         return [r for r in all_rooms if r.addr not in seen]
 
+    def _tiles_of_this_level(self, tiles: list) -> list:
+        """Entrance tiles inside this level's rectangle. The rooms across
+        an entrance are loaded too, and their tiles with them: 2026-12-19
+        17:29-17:35 ET, Flayer Dungeon Level 2 (10000-11000, 9500-10500):
+        the bot went for "Act 3 Dungeon Down" at 10186,8089 -- Level 1's
+        stairs, inside Level 1 (10000-11000, 8000-9000) -- found it could
+        not be reached, and tried again 300 times in 5 minutes; the room the
+        game links to Level 3 was never walked to."""
+        maps = getattr(self, "maps", None)
+        if maps is None or not tiles:
+            return tiles
+        try:
+            lvl = maps.level_addr()
+            rect = maps.level_rect(lvl) if lvl else None
+        except Exception:
+            rect = None
+        if not rect:
+            return tiles
+        x0, y0, w, h = rect
+        out = [t for t in tiles
+               if x0 - 2 <= t.x <= x0 + w + 2 and y0 - 2 <= t.y <= y0 + h + 2]
+        if len(out) < len(tiles):
+            said = self.__dict__.setdefault("_foreign_tiles_said", set())
+            for t in tiles:
+                if t in out:
+                    continue
+                k = (getattr(self, "_game", None), t.cls, int(t.x), int(t.y))
+                if k not in said:
+                    said.add(k)
+                    logger.info("WARP: tile %d at %.0f,%.0f is outside %s "
+                                "(another level's, loaded with the rooms "
+                                "across an entrance) -- not ours to take",
+                                t.cls, t.x, t.y, level_name(self.area()))
+        return out
+
     def warp_step(self, target: int) -> NavResult:
         """Go into a cave/dungeon/tower/stairs: find the entrance tile,
         walk to it, click it. The area change is seen by area() (and the
@@ -2508,6 +2543,7 @@ class MemNavigator:
             tiles = self.r.warps()
         except Exception:
             tiles = []
+        tiles = self._tiles_of_this_level(tiles)
         max_tries = 2 * len(self.WARP_LIFTS)
         for t in tiles:
             key = (here, t.cls, int(t.x), int(t.y))

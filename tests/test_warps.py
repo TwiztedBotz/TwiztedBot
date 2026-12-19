@@ -380,6 +380,25 @@ def test_walking_stuck_short_of_an_entrance_clicks_it_from_there():
     assert not nav2.clicks
 
 
+
+def test_a_tile_of_another_level_is_not_taken():
+    """2026-12-19 17:29-17:35 ET, Flayer Dungeon Level 2 (10000-11000,
+    9500-10500): the only tile loaded besides the way back up was Level 1's
+    stairs down at 10186,8089, inside Level 1 (loaded with the rooms across
+    the entrance). The bot went for it 300 times; the room the game links to
+    Level 3 was never walked to."""
+    room = RoomRect(addr=1, level=89, x=10000, y=9680, w=40, h=40)
+    nav = FakeNav(89, [tile(56, 10186, 8089), tile(55, 10023, 9651)],
+                  [room], (10015.5, 9652.5))
+    nav.warp_dest[(89, 55, 10023, 9651)] = 88       # the way back up
+    nav.maps = types.SimpleNamespace(level_addr=lambda: 0x89,
+                                     level_rect=lambda a: (10000, 9500,
+                                                           1000, 1000))
+    nav.warp_step(91)
+    assert nav.moves and nav.moves[0][0] == room.center, nav.moves
+    assert not nav.clicks
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))
