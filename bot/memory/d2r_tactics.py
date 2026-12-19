@@ -199,6 +199,9 @@ class Tactics:
         # set by the combat loop each tick: a caster keeps its distance
         # (find_vantage); False here keeps the melee distances
         self.ranged = False
+        # ... and the attack lands where it is cast (Blizzard, Meteor): a
+        # target on screen is cast at whatever the walking map says
+        self.cast_over_walls = False
 
     # ---- reading ---------------------------------------------------------
     def addr_of(self, unit_id: int) -> Optional[int]:
@@ -487,6 +490,23 @@ class Tactics:
         # at a shaman 28 tiles away flew at the edge and missed 4 times in
         # a row. Get it on screen first, like a target behind a wall.
         offscreen = getattr(best, "confidence", 1.0) < 1.0
+        if best_los is False and not offscreen and \
+                getattr(self, "cast_over_walls", False):
+            # Blizzard falls where it is cast. The user, 2026-12-19: "the
+            # Summoner was on his platform which has pillars that go along
+            # the edges and a stairway leading up to it. casters can cast
+            # anywhere on the platform so long as it is on screen" -- the
+            # walking map called it "behind a wall" and the bot walked into
+            # his pack. Casts that do no damage still move it (no_progress).
+            if self.no_progress(best):
+                limit = tuning.get("tactics.no_progress_casts",
+                                   getattr(self, "no_progress_casts",
+                                           NO_PROGRESS_CASTS))
+                return self._reposition(best, f"{limit} casts, no damage: "
+                                        "changing position",
+                                        player_xy=player_xy)
+            return Choice(best, "cast", "on screen: it falls there, walls "
+                          "or not", best_tier, best_los)
         if best_los is False or offscreen:
             if best_los is False:
                 self._note_missile_los(best, player_xy)

@@ -35,6 +35,11 @@ from .vision import Blob, Cluster, ScreenCapture, cluster_blobs
 
 logger = get_logger("combat")
 
+# Attack skills that land where they are cast (skills.txt ids): Meteor 56,
+# Blizzard 59. Their target needs to be on screen, not in a clear line
+# (user, 2026-12-19, the Summoner's platform).
+LANDS_AT_TARGET = frozenset({56, 59})
+
 
 # Element each build's primary skill deals, and the fallback element.
 BUILD_ELEMENTS: Dict[str, Tuple[str, str]] = {
@@ -992,8 +997,12 @@ class SorceressCombat:
         here = pos() if callable(pos) else None
         if here is None:
             return False
-        # a caster keeps its distance when it repositions (d2r_tactics)
+        # a caster keeps its distance when it repositions (d2r_tactics), and
+        # an attack that falls where it is cast needs no clear line
         tactics.ranged = self._combat_kind() not in ("melee", "nova")
+        char = getattr(self, "character", None)
+        tactics.cast_over_walls = getattr(char, "attack", None) in \
+            LANDS_AT_TARGET
         choice = tactics.choose(self._targets, here)
         if choice is None:
             return False

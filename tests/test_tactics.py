@@ -234,6 +234,43 @@ def test_melee_still_walks_up_close():
     assert math.hypot(c.vantage[0] - 40, c.vantage[1] - 20) <= 11.5
 
 
+# ---- Blizzard falls where it is cast (user, 2026-12-19) --------------------
+# "the Summoner was on his platform which has pillars that go along the
+# edges and a stairway leading up to it. casters can cast anywhere on the
+# platform so long as it is on screen"
+
+def test_blizzard_is_cast_at_a_target_the_walking_map_walls_off():
+    tac, moves = _caster(Map(wall_x=30))
+    tac.cast_over_walls = True
+    c = tac.choose([T(3, 58, 40, 20)], (20, 20))
+    assert c.action == "cast" and c.target.unit_id == 3 and not moves
+
+
+def test_off_screen_it_still_closes_in():
+    tac, _ = _caster(Map(wall_x=30))
+    tac.cast_over_walls = True
+    far = T(3, 58, 40, 20)
+    far.confidence = 0.5                               # off screen
+    c = tac.choose([far], (20, 20))
+    assert c.action != "cast" or c.target.unit_id != 3
+
+
+def test_casts_that_do_nothing_still_move_it():
+    tac, _ = _caster(Map(wall_x=30))
+    tac.cast_over_walls = True
+    t = T(3, 58, 40, 20, life=500)
+    for _ in range(NO_PROGRESS_CASTS):
+        assert tac.choose([t], (20, 20)).action == "cast"
+        tac.note_cast(t)                                # life never drops
+    assert tac.choose([t], (20, 20)).action in ("move", "skip")
+
+
+def test_the_combat_loop_knows_blizzard_and_meteor():
+    from bot.combat import LANDS_AT_TARGET
+    assert 59 in LANDS_AT_TARGET and 56 in LANDS_AT_TARGET   # skills.txt
+    assert 64 not in LANDS_AT_TARGET                         # Frozen Orb
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))
