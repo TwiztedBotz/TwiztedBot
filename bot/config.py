@@ -565,8 +565,11 @@ class BotConfig:
     # Reads per second of the vitals loop (life/mana). 100 = every 10 ms.
     memory_sample_hz: float = 100.0
     # monsters, ground items and objects read by a background thread
-    # (bot/memory/world.py); off = every reading made when asked for
-    memory_world_reader: bool = True
+    # (bot/memory/world.py). OFF: live 2026-12-19 08:27-08:34 ET the
+    # thread's reading went from 37 to 217-258 ms (it shares Python's
+    # lock with the bot), its readings were too old to use, and the bot
+    # thread waited on memory 56-63% of the time instead of 42-45%.
+    memory_world_reader: bool = False
     # Town trips from memory: sell junk, restock, identify, wear upgrades,
     # Repair All, stash keepers (bot/memory/d2r_town.py).
     memory_town: bool = True

@@ -120,9 +120,10 @@ def test_a_failing_read_does_not_stop_it():
     assert w.refresh() == 0 and w.errors == 1
 
 
-def test_off_in_the_config():
+def test_off_by_default():
+    # 2026-12-19 08:27-08:34 ET it made the bot slower (see bot/config.py)
     from bot.config import BotConfig
-    assert BotConfig().memory_world_reader is True
+    assert BotConfig().memory_world_reader is False
 
 
 if __name__ == "__main__":
