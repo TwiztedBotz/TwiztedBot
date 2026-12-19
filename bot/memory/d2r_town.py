@@ -33,7 +33,7 @@ from ..gear import BuildProfile, Decision, GearPlan, plan_gear
 from ..belt_plan import BeltLayout, BeltView, bag_to_belt_ok, landing_column
 from ..readiness import SupplyNeeds, plan_supplies
 from .d2r import D2RReader, OBJ_STASH, UNIT_MONSTER, UNIT_OBJECT
-from .d2r_items import (Inventory, MODE_BELT,
+from .d2r_items import (CHARM_TYPES, Inventory, MODE_BELT,
                         MODE_EQUIP, OwnedItem, cursor_item, items_of,
                         merc_items, stash_tab_slots, store_item_groups,
                         unit_copies, vendor_items)
@@ -2349,11 +2349,66 @@ class MemTown:
             return None
         return max((s.count for s in slots if s.code == code), default=0)
 
+    def _stash_tab(self, name: str) -> None:
+        """Click a stash tab (the stash must be open)."""
+        x, y = STASH_TABS[name]
+        self.input.click(int(x * self.k), int(y * self.k))
+        self.sleep(0.25)
+
+    def withdraw(self, d: Decision, report: TownReport) -> bool:
+        """A charm from the personal stash into the bag: Ctrl + click on
+        its stash cell, checked from memory (it is in the bag, nothing on
+        the cursor). The stash must be open. One that will not come out is
+        not tried again this game."""
+        it = self._item(d.item.id)
+        if it is None:
+            return False
+        if it.location == "bag":
+            return True
+        if it.location != "page4":
+            return False
+        w, h = it.size
+        inv = self.inv()
+        if inv is None or inv.find_bag_space(w, h) is None:
+            self._withdraw_failed_now().add(it.id)
+            report.fail(f"take {it.describe()} out of the stash: no {w}x{h} "
+                        f"room in the bag")
+            return False
+        code = it.info.code
+        in_bag = sum(1 for i in inv.bag() if i.info.code == code)
+        self._stash_tab("personal")
+        self._mod_click("ctrl", grid_point(STASH_GRID, it.x, it.y, w, h,
+                                           self.k))
+
+        def arrived():
+            cur = self._item(it.id)
+            if cur is not None:
+                return cur.location == "bag" and self.cursor_item() is None
+            now = self.inv()         # in case the move gave it a new id
+            return (now is not None and self.cursor_item() is None
+                    and sum(1 for i in now.bag()
+                            if i.info.code == code) > in_bag)
+        if self.wait_until(arrived, 1.5):
+            report.ok(f"took {it.describe()} out of the stash ({d.reason})")
+            self.log("withdraw", item=it.as_dict(), reason=d.reason)
+            return True
+        self._clear_cursor(it)
+        self._withdraw_failed_now().add(it.id)
+        self._save_shot("withdraw_fail")
+        report.fail(f"take {it.describe()} out of the stash (cell "
+                    f"{it.x},{it.y} on the personal tab)")
+        return False
+
     def stash(self, d: Decision, report: TownReport) -> bool:
         it = self._item(d.item.id)
         if it is None or it.location != "bag":
             return False
         code = it.info.code
+        if it.info.type in CHARM_TYPES:
+            # the personal tab: a charm comes back out of there when it is
+            # wanted again (withdraw); the shared tabs belong to every
+            # character of the account
+            self._stash_tab("personal")
         before = self.tab_count(code) if it.info.category == "misc" else None
         self._mod_click("ctrl", self._bag_point(it))
 
@@ -2474,9 +2529,23 @@ class MemTown:
             for k in ("identify", "equip", "stash", "sell", "drop"):
                 plan.keep += getattr(plan, k)
                 setattr(plan, k, [])
+            plan.withdraw = []
         elif plan is not None:
             self._keep_for_merc(plan)
+            failed = self._withdraw_failed_now()
+            if failed:
+                plan.withdraw = [d for d in plan.withdraw
+                                 if d.item.id not in failed]
         return inv, plan, plan_supplies(inv, plan, self.columns)
+
+    def _withdraw_failed_now(self) -> set:
+        """Ids of stash items that would not come out this game."""
+        game = getattr(self.nav, "_game", None)
+        got = getattr(self, "_withdraw_failed", None)
+        if got is None or got[0] != game:
+            got = (game, set())
+            self._withdraw_failed = got
+        return got[1]
 
     def _merc_view(self, max_age: float = 2.0):
         """(MercStatus, worn items), cached: plan() runs often."""
@@ -2730,6 +2799,7 @@ class MemTown:
         needs_heal = (self._needs_heal()
                       and time.monotonic() >= getattr(self, "_heal_fail_until", 0.0))
         return bool(has_sell or can_repair or plan.stash or plan.equip
+                    or plan.withdraw
                     or can_id or (need and need.drink)
                     or self._needs_akara(inv, plan, need)
                     or self._belt_fillable(inv)
@@ -3106,12 +3176,18 @@ class MemTown:
         if self.interrupted() or self._in_town() is False:
             return rep
         inv, plan, _ = self.plan("town")
-        if plan and plan.stash:
+        if plan and (plan.stash or plan.withdraw):
             if self.open_stash():
                 for d in plan.stash:
                     if self.interrupted():
                         return rep
                     self.stash(d, rep)
+                # charms in the personal stash that belong in the bag --
+                # after stashing, which frees the cells they need
+                for d in plan.withdraw:
+                    if self.interrupted():
+                        return rep
+                    self.withdraw(d, rep)
                 self.close_panels()
             else:
                 rep.fail("could not open the stash")

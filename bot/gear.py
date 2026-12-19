@@ -342,19 +342,21 @@ class GearPlan:
     sell: List[Decision] = field(default_factory=list)
     drop: List[Decision] = field(default_factory=list)
     keep: List[Decision] = field(default_factory=list)   # stays in the bag
+    # stash -> bag: charms in the personal stash that belong in the bag
+    withdraw: List[Decision] = field(default_factory=list)
 
     @property
     def needs_town(self) -> bool:
-        return bool(self.repair or self.sell or self.stash)
+        return bool(self.repair or self.sell or self.stash or self.withdraw)
 
     def all(self) -> List[Decision]:
         return (self.identify + self.equip + self.repair + self.stash
-                + self.sell + self.drop + self.keep)
+                + self.sell + self.drop + self.keep + self.withdraw)
 
     def summary(self) -> Dict[str, List[str]]:
         return {k: [f"{d.item.describe()}: {d.reason}" for d in getattr(self, k)]
                 for k in ("identify", "equip", "repair", "stash", "sell",
-                          "drop", "keep") if getattr(self, k)}
+                          "drop", "keep", "withdraw") if getattr(self, k)}
 
 
 REPAIR_WORN = 0.35        # repair the chosen gear once it is this worn
@@ -508,8 +510,14 @@ def plan_gear(inv: Inventory, prof: Optional[BuildProfile] = None,
             plan.stash.append(Decision(item, "stash", reason))
         else:
             _throw(plan, item, reason, inv, where, gold_full, bag_tight)
-    if charms:
-        _plan_charms(plan, charms, inv, prof, where, gold_full, bag_tight)
+    # the personal stash is only reachable in town
+    stashed = [i for i in inv.items if i.location == "page4"
+               and i.info.type in CHARM_TYPES
+               and i.info.code not in prof.keep.keep_codes] \
+        if where == "town" else []
+    if charms or stashed:
+        _plan_charms(plan, charms, inv, prof, where, gold_full, bag_tight,
+                     stashed)
     return plan
 
 
@@ -552,9 +560,11 @@ def _throw(plan: GearPlan, item: OwnedItem, reason: str, inv: Inventory,
 
 def _plan_charms(plan: GearPlan, charms: List[OwnedItem], inv: Inventory,
                  prof: BuildProfile, where: str, gold_full: bool,
-                 bag_tight: bool) -> None:
+                 bag_tight: bool, stashed: List[OwnedItem] = ()) -> None:
     """Charms in the bag, valued for this build and weighed against the
-    bag space loot needs (bot/charms.py; user, 2026-12-18)."""
+    bag space loot needs, and charms in the personal stash (page 4 of the
+    character's own inventory) that should come back into the bag
+    (bot/charms.py; user, 2026-12-18)."""
     from .charms import CharmRules, plan_charms
     leaving = {d.item.id for d in plan.sell + plan.drop + plan.stash
                if d.item.location == "bag"}
@@ -562,9 +572,13 @@ def _plan_charms(plan: GearPlan, charms: List[OwnedItem], inv: Inventory,
                 for w, h in [i.size])
     free_after = inv.bag_free_cells() + freed
     for v in plan_charms(charms, prof, inv.level, free_after,
-                         CharmRules.of(prof.keep)):
+                         CharmRules.of(prof.keep), stashed=stashed):
         it = v.item
-        if v.action == "bag":
+        if v.action == "withdraw":
+            # only in town: the stash is there
+            if where == "town":
+                plan.withdraw.append(Decision(it, "withdraw", v.reason))
+        elif v.action == "bag":
             if it.quality >= Q_MAGIC and not it.identified:
                 plan.identify.append(Decision(
                     it, "identify", "charm kept in the bag: its bonuses "

@@ -19,6 +19,9 @@ the sunder charms) -- and divided by the cells it takes:
               after the town trip; sold when the room is needed.
   strong      at or above it: kept up to charm_cells cells, best per cell
               first; a strong charm that does not fit goes to the stash.
+              A strong charm in the personal stash comes back out when it
+              beats one in the bag, or once its level has come -- if the
+              bag keeps charm_min_free cells (weak charms are sold first).
   later       its level requirement is not met yet: gives nothing now.
               Stashed when it will be strong, sold otherwise.
   unique      Annihilus, Hellfire Torch, Gheed's Fortune and the sunder
@@ -383,95 +386,160 @@ def describe(item) -> str:
     return ", ".join(parts) or "no stats read"
 
 
+@dataclass
+class _Row:
+    item: object
+    n: int
+    req: int
+    later: bool
+    v: float
+    per: float
+    unique: bool
+    in_stash: bool
+    text: str
+
+
+def _row(it, prof, level: int, in_stash: bool) -> _Row:
+    n = cells(it)
+    req = level_req(it)
+    v = value(it, prof)
+    return _Row(it, n, req, req > level, v, v / n, it.quality == Q_UNIQUE,
+                in_stash, describe(it))
+
+
 def plan_charms(charms: Iterable, prof, level: int, free_after: int,
-                rules: Optional[CharmRules] = None) -> List[CharmVerdict]:
-    """A verdict for every charm in the bag.
+                rules: Optional[CharmRules] = None,
+                stashed: Iterable = ()) -> List[CharmVerdict]:
+    """A verdict for every charm in the bag, and "withdraw" for a charm in
+    the personal stash that should be in the bag instead.
 
     free_after: bag cells free once this town trip's sells, drops and
-    stashing are done, counting the charms' own cells as taken.
+    stashing are done, counting the bag charms' own cells as taken.
+    stashed: charms in the character's personal stash. They are never sold
+    from there; one comes out when it is strong (now usable: a "later"
+    charm whose level has come) and earns a place in the charm cells.
     """
     rules = rules or CharmRules()
-    rows = []
-    for it in charms:
-        n = cells(it)
-        req = level_req(it)
-        later = req > level
-        v = value(it, prof)
-        rows.append((it, n, req, later, v, v / n))
+    rows = ([_row(it, prof, level, False) for it in charms]
+            + [_row(it, prof, level, True) for it in stashed])
     out: List[CharmVerdict] = []
-    # uniques that help now first, then the best per cell
-    order = sorted(rows, key=lambda r: (
-        not (r[0].quality == Q_UNIQUE and not r[3] and r[4] > 0),
-        -r[5], -r[4]))
-    used = 0
-    weak: List[tuple] = []           # decided after the rest, worst first
-    for it, n, req, later, v, per in order:
-        unique = it.quality == Q_UNIQUE
-        text = describe(it)
-        if later:
-            if unique or per >= rules.min_per_cell:
+    cands: List[_Row] = []           # compete for the charm cells
+    weak: List[_Row] = []            # bag charms kept only while room lasts
+    for r in rows:
+        it, n, req, per, v = r.item, r.n, r.req, r.per, r.v
+        if r.later:
+            if r.in_stash:
+                continue             # stays until its level comes
+            if r.unique or per >= rules.min_per_cell:
                 out.append(CharmVerdict(
                     it, "stash", "later", 0.0, per, n, req,
-                    f"charm ({text}): needs level {req}, gives nothing yet "
+                    f"charm ({r.text}): needs level {req}, gives nothing yet "
                     f"-- worth {per:.1f} per cell later: stash"))
             else:
                 out.append(CharmVerdict(
                     it, "throw", "later", 0.0, per, n, req,
-                    f"charm ({text}): needs level {req} and is only worth "
+                    f"charm ({r.text}): needs level {req} and is only worth "
                     f"{per:.1f} per cell then"))
             continue
-        if unique and v > 0:
-            used += n
-            out.append(CharmVerdict(
-                it, "bag", "unique", v, per, n, req,
-                f"unique charm ({text}): {v:.0f} for this character"))
-            continue
-        if unique:
-            out.append(CharmVerdict(
-                it, "stash", "unique", v, per, n, req,
-                f"unique charm ({text}): no use to this build -- stash"))
+        if r.unique:
+            if v > 0:
+                cands.append(r)
+            elif not r.in_stash:
+                out.append(CharmVerdict(
+                    it, "stash", "unique", v, per, n, req,
+                    f"unique charm ({r.text}): no use to this build -- "
+                    f"stash"))
             continue
         if per < rules.worthless_per_cell:
-            out.append(CharmVerdict(
-                it, "throw", "worthless", v, per, n, req,
-                f"charm ({text}): worth {per:.1f} per cell to this build "
-                f"-- not worth a cell"))
+            if not r.in_stash:
+                out.append(CharmVerdict(
+                    it, "throw", "worthless", v, per, n, req,
+                    f"charm ({r.text}): worth {per:.1f} per cell to this "
+                    f"build -- not worth a cell"))
             continue
-        strong = per >= rules.min_per_cell
-        fits = used + n <= rules.cells
-        if strong and fits:
-            used += n
+        if per >= rules.min_per_cell:
+            cands.append(r)
+        elif not r.in_stash:
+            weak.append(r)
+
+    # The charm cells: usable uniques first, then the best per cell (a bag
+    # charm before an equal one in the stash: no pointless swap). A stash
+    # charm only comes out if the bag keeps min_free cells for loot --
+    # counting the weak charms, which can be sold to make that room;
+    # otherwise the lowest-ranked one stays and the choice is made again.
+    cands.sort(key=lambda r: (not r.unique, -r.per, -r.v, r.in_stash))
+    weak_cells = sum(r.n for r in weak)
+    excluded: Set[int] = set()
+    while True:
+        chosen: List[_Row] = []
+        used = 0
+        for r in cands:
+            if id(r) in excluded:
+                continue
+            if used + r.n <= rules.cells:
+                chosen.append(r)
+                used += r.n
+        picked = {id(r) for r in chosen}
+        incoming = [r for r in chosen if r.in_stash]
+        leaving = sum(r.n for r in cands
+                      if not r.in_stash and id(r) not in picked)
+        free = free_after + leaving - sum(r.n for r in incoming)
+        if not incoming or (free >= 0
+                            and free + weak_cells >= rules.min_free):
+            break
+        excluded.add(id(incoming[-1]))
+
+    for r in cands:
+        it, n, req, per, v = r.item, r.n, r.req, r.per, r.v
+        kind = "unique" if r.unique else "strong"
+        if id(r) in picked:
+            if r.in_stash:
+                out.append(CharmVerdict(
+                    it, "withdraw", kind, v, per, n, req,
+                    f"charm ({r.text}) in the stash: {per:.1f} per cell, "
+                    f"better than what the bag holds -- take it out"))
+            elif r.unique:
+                out.append(CharmVerdict(
+                    it, "bag", kind, v, per, n, req,
+                    f"unique charm ({r.text}): {v:.0f} for this character"))
+            else:
+                out.append(CharmVerdict(
+                    it, "bag", kind, v, per, n, req,
+                    f"charm ({r.text}): {per:.1f} per cell, kept "
+                    f"({used}/{rules.cells} charm cells in use)"))
+        elif not r.in_stash:
             out.append(CharmVerdict(
-                it, "bag", "strong", v, per, n, req,
-                f"charm ({text}): {per:.1f} per cell, kept "
-                f"({used}/{rules.cells} charm cells)"))
-        elif strong:
-            out.append(CharmVerdict(
-                it, "stash", "strong", v, per, n, req,
-                f"charm ({text}): {per:.1f} per cell, but the {rules.cells} "
-                f"charm cells hold better ones -- stash"))
-        elif fits:
-            used += n
-            weak.append((it, n, req, v, per, text))
-        else:
-            out.append(CharmVerdict(
-                it, "throw", "weak", v, per, n, req,
-                f"charm ({text}): only {per:.1f} per cell and the "
-                f"{rules.cells} charm cells hold better ones"))
-    # Weak charms stay while the bag keeps min_free cells for loot; when
-    # the room is needed the worst per cell goes first.
-    free = free_after
-    for it, n, req, v, per, text in sorted(weak, key=lambda w: (w[4], w[3])):
+                it, "stash", kind, v, per, n, req,
+                f"charm ({r.text}): {per:.1f} per cell, but the "
+                f"{rules.cells} charm cells hold better ones -- stash"))
+        # a stash charm not picked stays where it is
+
+    # Weak charms: what is left of the charm cells, best first; then they
+    # stay while the bag keeps min_free cells for loot, and when the room
+    # is needed the worst per cell goes first.
+    fit: List[_Row] = []
+    avail = rules.cells - used
+    for r in sorted(weak, key=lambda w: (-w.per, -w.v)):
+        if r.n <= avail:
+            fit.append(r)
+            avail -= r.n
+            continue
+        out.append(CharmVerdict(
+            r.item, "throw", "weak", r.v, r.per, r.n, r.req,
+            f"charm ({r.text}): only {r.per:.1f} per cell and the "
+            f"{rules.cells} charm cells hold better ones"))
+    for r in sorted(fit, key=lambda w: (w.per, w.v)):
+        it, n, req, per, v = r.item, r.n, r.req, r.per, r.v
         if free < rules.min_free:
             free += n
             out.append(CharmVerdict(
                 it, "throw", "weak", v, per, n, req,
-                f"charm ({text}): only {per:.1f} per cell and the room is "
+                f"charm ({r.text}): only {per:.1f} per cell and the room is "
                 f"needed ({free} cells free with it gone, {rules.min_free} "
                 f"wanted for loot)"))
         else:
             out.append(CharmVerdict(
                 it, "bag", "weak", v, per, n, req,
-                f"charm ({text}): only {per:.1f} per cell, kept while the "
+                f"charm ({r.text}): only {per:.1f} per cell, kept while the "
                 f"bag has room ({free} cells free)"))
     return out
