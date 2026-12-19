@@ -142,9 +142,31 @@ class PickupCall:
     lands: Optional[int] = None        # belt column, or None for the bag
 
 
-# potions picked up into the bag once the belt is full (18:31: same as
-# readiness.BAG_RESERVE -- more is clutter)
-BAG_RESERVE = {"hp": 2, "mp": 2, "rv": 99}
+# potions kept in the bag once the belt is full (18:31: same as
+# readiness.BAG_RESERVE -- more is clutter). Rejuvenation was 99 until
+# 2026-12-19: the bag filled with 14 of them, and the Horadric Staff made in
+# the cube had no cell to go to and stuck on the cursor (user: "almost the
+# entire inventory was full of rejuv potions"). Town now keeps this many and
+# sells the rest (gear.potion_surplus).
+BAG_RESERVE = {"hp": 2, "mp": 2, "rv": 4}
+# picked up in the field: rejuvenation a little past the reserve, because
+# town turns 3 rejuvenation into 1 full rejuvenation in the cube (the
+# game's recipe "3 Rejuvenation Potions -> Full Rejuvenation Potion",
+# cubemain) -- so the kept ones become full rejuvenation over time.
+BAG_CARRY_MAX = {"hp": 2, "mp": 2, "rv": 6}
+SMALL_REJUV, FULL_REJUV = "rvs", "rvl"
+
+
+def rejuv_cubes(small: int, full: int,
+                reserve: int = BAG_RESERVE["rv"]) -> int:
+    """How many times to cube 3 rejuvenation into 1 full rejuvenation: while
+    the bag holds more rejuvenation potions than it keeps and three small
+    ones are there. One plan for gear.potion_surplus (what town sells) and
+    cube_recipes (what the cube makes), so they agree."""
+    n = 0
+    while small >= 3 and small + full > reserve:
+        small, full, n = small - 3, full + 1, n + 1
+    return n
 
 
 def pickup_decision(view: BeltView, layout: BeltLayout, kind: str,
@@ -155,7 +177,7 @@ def pickup_decision(view: BeltView, layout: BeltLayout, kind: str,
     if lands is None:
         if bag_free < 1:
             return PickupCall(False, "belt and bag are full")
-        if bag.get(kind, 0) >= BAG_RESERVE.get(kind, 4):
+        if bag.get(kind, 0) >= BAG_CARRY_MAX.get(kind, 4):
             return PickupCall(False, f"belt full and the bag already holds "
                                      f"{bag.get(kind, 0)} {name}")
         return PickupCall(True, "belt full: to the bag as a refill")

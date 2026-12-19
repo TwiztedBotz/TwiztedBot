@@ -3301,12 +3301,20 @@ class MemTown:
         if inv is None:
             return 0
         s = CubeSettings.of(self.cfg)
-        if not plan(inv.items, s):
-            return 0
         from .d2r_cube import MemCube, run_recipes
         cube = getattr(self, "_cube", None)
         if cube is None:
             cube = self._cube = MemCube(self, self.cfg)
+        if not plan(inv.items, s):
+            # a quest item left in the cube on an earlier trip (no room in
+            # the bag then) comes out now
+            if any(cube._bag_has_room(i) for i in cube.quest_items_inside()):
+                try:
+                    cube.take_out_quest_items()
+                except Exception as exc:
+                    logger.error("TOWN: cube failed: %s", exc)
+                    self._clear_cursor()
+            return 0
         try:
             return run_recipes(cube, s, rep)
         except Exception as exc:

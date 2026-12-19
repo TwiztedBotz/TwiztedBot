@@ -10,6 +10,9 @@ transmute, in order. bot/memory/d2r_cube.py carries them out.
           flawless -> perfect), skulls included
   runes   3 of a rune -> the next rune, El (r01) .. Ort (r09) only: from
           Thul up the game wants a gem too. Off unless a top rune is set.
+  rejuv   3 Rejuvenation (rvs) -> 1 Full Rejuvenation (rvl), the game's
+          cubemain row, while the bag holds more rejuvenation than it keeps
+          (belt_plan.BAG_RESERVE / rejuv_cubes, 2026-12-19)
 
 Only the bag and the cube are used. Gems and runes in the stash's stacking
 tabs can now be counted (bot/memory/d2r_items.py stash_tab_counts(), verified
@@ -70,6 +73,7 @@ class CubeSettings:
     gem_keep: int = 0                 # leave this many of each gem alone
     gem_kinds: List[str] = field(default_factory=lambda: list(GEM_LINES))
     rune_top: int = 0                 # highest rune made (0 = never)
+    rejuvs: bool = True               # 3 rejuvenation -> 1 full
 
     @classmethod
     def of(cls, cfg) -> "CubeSettings":
@@ -82,7 +86,8 @@ class CubeSettings:
                    gem_keep=int(getattr(c, "gem_keep", 0) or 0),
                    gem_kinds=list(getattr(c, "gem_kinds", None)
                                   or list(GEM_LINES)),
-                   rune_top=int(getattr(c, "rune_top", 0) or 0))
+                   rune_top=int(getattr(c, "rune_top", 0) or 0),
+                   rejuvs=bool(getattr(c, "rejuvs", True)))
 
 
 def _usable(items: Iterable) -> List:
@@ -153,6 +158,23 @@ def rune_recipes(items: Iterable, s: CubeSettings) -> List[Recipe]:
     return out
 
 
+def rejuv_recipes(items: Iterable, s: CubeSettings) -> List[Recipe]:
+    """3 rejuvenation -> 1 full rejuvenation while the bag (and cube) hold
+    more rejuvenation than the bag keeps -- the count gear.potion_surplus
+    left for it."""
+    if not s.rejuvs:
+        return []
+    from .belt_plan import FULL_REJUV, SMALL_REJUV, rejuv_cubes
+    have = _by_code(_usable(items))
+    small = have.get(SMALL_REJUV, [])
+    full = have.get(FULL_REJUV, [])
+    if rejuv_cubes(len(small), len(full)) < 1:
+        return []
+    return [Recipe("Full Rejuvenation", small[:3], FULL_REJUV,
+                   f"{len(small) + len(full)} rejuvenation potions in the "
+                   "bag: 3 rejuvenation -> 1 full, two cells back")]
+
+
 def plan(items: Iterable, s: Optional[CubeSettings] = None) -> List[Recipe]:
     """Recipes to transmute now, quest ones first. Re-plan after each one:
     a transmute changes what is owned (three flawed make a normal ...)."""
@@ -161,6 +183,7 @@ def plan(items: Iterable, s: Optional[CubeSettings] = None) -> List[Recipe]:
     out: List[Recipe] = []
     if s.quest_recipes:
         out += quest_recipes(items)
+    out += rejuv_recipes(items, s)       # frees bag cells first
     out += gem_recipes(items, s)
     out += rune_recipes(items, s)
     return out

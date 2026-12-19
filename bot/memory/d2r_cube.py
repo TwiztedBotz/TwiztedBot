@@ -256,12 +256,28 @@ class MemCube:
         t._clear_cursor(it)
         return False
 
+    def _bag_has_room(self, it: OwnedItem) -> bool:
+        inv = self.town.inv()
+        find = getattr(inv, "find_bag_space", None) if inv is not None \
+            else None
+        return find is None or find(*it.size) is not None
+
     def take_out(self, it: OwnedItem) -> bool:
         """Cube -> a free bag cell: picked up, then put down (Ctrl + click
-        could send it into a stacking tab or the stash)."""
+        could send it into a stacking tab or the stash). With no room in the
+        bag it is not picked up at all, and one the bag would not take goes
+        back into the cube cell it came from: 2026-12-19 the Horadric Staff
+        came out into a bag full of rejuvenation potions and stuck on the
+        cursor."""
         t = self.town
         if self._where(it.id) != CUBE_LOC:
             return self._where(it.id) == "bag"
+        if not self._bag_has_room(it):
+            logger.warning("CUBE: no %dx%d room in the bag for %s -- it "
+                           "stays in the cube", it.size[0], it.size[1],
+                           it.describe())
+            return False
+        cell = (it.x, it.y)
         pt = self.cell_point(it)
         t.input.click(*pt)
         if not t.wait_until(lambda: t._held(it) is not None, 1.0):
@@ -274,8 +290,46 @@ class MemCube:
         if t.wait_until(lambda: self._where(it.id) == "bag"
                         and t.cursor_item() is None, 1.5):
             return True
+        if t._held(it) is not None:
+            t.input.click(*self.grid_point(cell[0], cell[1], *it.size))
+            if t.wait_until(lambda: self._where(it.id) == CUBE_LOC
+                            and t.cursor_item() is None, 1.5):
+                logger.warning("CUBE: the bag did not take %s -- put back "
+                               "in the cube", it.describe())
+                return False
         t._clear_cursor(it)
         return self._where(it.id) == "bag"
+
+    def quest_items_inside(self) -> List[OwnedItem]:
+        """A finished quest item left in the cube (no room in the bag when
+        it was made): the quest needs it in the bag."""
+        from ..cube_recipes import STAFF, WILL
+        return [i for i in self.contents() if i.info.code in (STAFF, WILL)]
+
+    def take_out_quest_items(self, put_back: bool = True) -> int:
+        """Quest items left in the cube go to the bag, when it has room.
+        put_back: a cube borrowed from the stash for this goes back (the
+        caller does it when more cubing follows)."""
+        stuck = [i for i in self.quest_items_inside()
+                 if self._bag_has_room(i)]
+        if not stuck:
+            return 0
+        t = self.town
+        n = 0
+        try:
+            if not t._clear_cursor() or not self.open():
+                return 0
+            for it in stuck:
+                if self.take_out(it):
+                    logger.info("CUBE: %s taken out of the cube into the "
+                                "bag", it.describe())
+                    n += 1
+        finally:
+            t._clear_cursor()
+            if put_back:
+                self.put_cube_back()
+            t.close_panels()
+        return n
 
     # ---- the whole recipe ------------------------------------------------
     def transmute(self, inputs: Sequence[OwnedItem], output: str,
@@ -348,6 +402,8 @@ def run_recipes(cube: MemCube, settings=None, report=None,
     done = 0
     tried = set()
     try:
+        if cube.owned():
+            cube.take_out_quest_items(put_back=False)
         for _ in range(limit):
             if not cube.owned():
                 break

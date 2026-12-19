@@ -485,9 +485,15 @@ def plan_gear(inv: Inventory, prof: Optional[BuildProfile] = None,
             k = (s.info.type, s.sockets)
             counted[k] = counted.get(k, 0) + 1
     gold_full = inv.gold >= GOLD_DROP_FRACTION * inv.gold_cap
+    # in town only: in the field a potion past the reserve is a refill
+    surplus = potion_surplus(inv) if where == "town" else {}
     charms: List[OwnedItem] = []
     for item in inv.items:
         if item.location not in ("bag", "equipped") or item.id in chosen_ids:
+            continue
+        if item.id in surplus:
+            _throw(plan, item, surplus[item.id], inv, where, gold_full,
+                   bag_tight)
             continue
         if item.location == "equipped":
             # a worn item that lost its slot: the equip above swaps it out
@@ -642,6 +648,59 @@ def clutter_reason(item: OwnedItem, inv: Inventory) -> Optional[str]:
     if code in NEVER_USED_POTIONS:
         return "antidote/thawing/stamina potion: never used"
     return None
+
+
+POTION_NAMES = {"hp": "healing", "mp": "mana", "rv": "rejuvenation"}
+
+
+def _potion_grade(it: OwnedItem) -> int:
+    """hp1..hp5 / mp1..mp5 by the digit; full rejuvenation over the small."""
+    code = it.info.code
+    if code == "rvl":
+        return 2
+    if code == "rvs":
+        return 1
+    return int(code[-1]) if code[-1:].isdigit() else 0
+
+
+def potion_surplus(inv: Inventory) -> Dict[int, str]:
+    """Potions in the bag past what it keeps (belt_plan.BAG_RESERVE, plus a
+    potion for every empty belt slot): item id -> why. The best ones are
+    kept. Rejuvenation first goes through the cube, 3 into 1 full, when the
+    character owns the cube (belt_plan.rejuv_cubes): those three are kept
+    for it, and only what is still past the reserve after it is sold."""
+    from .belt_plan import BAG_RESERVE, SMALL_REJUV, rejuv_cubes
+    bag = [i for i in inv.bag() if i.info.potion in POTION_NAMES]
+    if not bag:
+        return {}
+    try:
+        empty = max(0, inv.belt_rows * 4 - len(inv.belt()))
+    except Exception:
+        empty = 0
+    owns_cube = any(i.info.code == "box" for i in inv.items)
+    out: Dict[int, str] = {}
+    for kind, name in POTION_NAMES.items():
+        mine = [i for i in bag if i.info.potion == kind]
+        keep_n = BAG_RESERVE[kind] + empty
+        if kind == "rv":
+            small = sorted((i for i in mine if i.info.code == SMALL_REJUV),
+                           key=lambda i: i.id)
+            full = sorted((i for i in mine if i.info.code != SMALL_REJUV),
+                          key=lambda i: i.id)
+            cubes = rejuv_cubes(len(small), len(full)) if owns_cube else 0
+            left = small[3 * cubes:]           # the cube takes the lowest ids
+            extra = len(left) + len(full) + cubes - keep_n
+            sell = (left[::-1] + full[::-1])[:max(0, extra)]
+            after = (f" after cubing {3 * cubes} into {cubes} full"
+                     if cubes else "")
+        else:
+            ranked = sorted(mine, key=lambda i: (-_potion_grade(i), i.id))
+            sell = ranked[keep_n:]
+            after = ""
+        for it in sell:
+            out[it.id] = (f"{len(mine)} {name} potions in the bag{after}; "
+                          f"it keeps {keep_n}")
+    return out
 
 
 def pickup_clutter(code: str, inv: Optional[Inventory]) -> Optional[str]:
