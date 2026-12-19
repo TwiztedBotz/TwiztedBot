@@ -196,3 +196,37 @@ def test_classic_setting_keeps_the_old_behaviour():
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))
+
+
+def test_on_the_way_to_the_farm_area_only_what_is_in_the_way():
+    """2026-12-18 21:57-22:08 ET: farming the Countess, the bot fought every
+    pack in the Black Marsh ("farming here (your farm area)") and never went
+    for the tower. On the way, only what is in the way, after us or needed."""
+    s = sit(goal="transit", here_level=40, dest_level=42, level=45)
+    a, why = decide(grp(dist=25), s)
+    assert a == SKIP and "on the way to the farm area" in why
+    assert decide(grp(dist=25, elites=1), s)[0] == SKIP
+    assert decide(grp(dist=25, on_route=True), s)[0] == FIGHT
+    assert decide(grp(dist=5), s)[0] == FIGHT                 # on top of us
+    assert decide(grp(dist=40), sit(goal="farm", here_level=42))[0] == FIGHT
+
+
+def test_the_farm_goal_is_only_the_farm_area_itself():
+    from bot.fsm import BotEngine
+    e = BotEngine.__new__(BotEngine)
+    here = [6]                                                # Black Marsh
+    e.mem_nav = NS(area=lambda: here[0], target_area=25)
+    e.d2r = NS(player=lambda: NS(stats={12: 45}, x=0, y=0))
+    e.objective = NS(kind="farm", area=25, quest=None)        # Countess lvl
+    e.cfg = NS(priority="farming")
+    e._difficulty_index = lambda: 1
+    e.state_data = NS(hp_pct=100.0, mana_pct=100.0)
+    e._belt_cache = (__import__("time").monotonic(), (6, 6))
+    e.character = None
+    e.combat = NS(tactics=NS(active_element="cold"))
+    e._engage_need = lambda obj, area: ("", ())
+    assert BotEngine._engage_situation(e).goal == "transit"
+    here[0] = 25
+    assert BotEngine._engage_situation(e).goal == "farm"
+    e.cfg = NS(priority="levelling")
+    assert BotEngine._engage_situation(e).goal == "level"

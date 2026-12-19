@@ -74,9 +74,12 @@ class Group:
 
 @dataclass
 class Situation:
-    goal: str                        # "level" | "farm" | "quest" | "boss"
-                                     # | "town" ("farm": the user's own
-                                     # farm area -- everything is fought)
+    goal: str                        # "level" | "farm" | "transit" |
+                                     # "quest" | "boss" | "town" ("farm":
+                                     # in the user's own farm area --
+                                     # everything is fought; "transit": on
+                                     # the way there -- only what is in the
+                                     # way, after us or needed)
     level: int                       # the character's
     here_level: Optional[int] = None   # monster level of this area
     dest_level: Optional[int] = None   # ... of the goal's area
@@ -147,6 +150,11 @@ def decide(g: Group, s: Situation) -> Tuple[str, str]:
         return SKIP, risk
     if s.goal == "farm":
         return FIGHT, "farming here (your farm area)"
+    if s.goal == "transit":
+        # 2026-12-18 21:57-22:08 ET: the farm goal fought every pack
+        # in the Black Marsh on the way to the Countess -- 11 minutes, two
+        # town trips for mana, and no step toward the tower
+        return SKIP, "on the way to the farm area"
     mlvl = s.here_level
     if mlvl is not None and mlvl < s.level - XP_FLOOR:
         return SKIP, (f"level {mlvl} monsters give little experience at "

@@ -2285,13 +2285,17 @@ class BotEngine:
         kind = getattr(obj, "kind", "") if obj is not None else ""
         goal = {"farm": "level", "quest": "quest", "boss": "boss"}.get(
             kind, "town")
-        if goal == "level" and getattr(self.cfg, "priority", "") == "farming":
-            goal = "farm"             # the user's own farm area: fight it
         diff = self._difficulty_index()
         try:
             here = nav.area()
         except Exception:
             here = None
+        if goal == "level" and getattr(self.cfg, "priority", "") == "farming":
+            # the user's own farm area: fight it -- but only there. On the
+            # way (the Black Marsh, the cellar levels above the Countess)
+            # only what is in the way, after us or needed (engage.decide).
+            farm = getattr(obj, "area", None)
+            goal = "farm" if farm is None or here == farm else "transit"
         dest = getattr(nav, "target_area", None) or \
             (getattr(obj, "area", None) if obj is not None else None)
         sd = self.state_data
