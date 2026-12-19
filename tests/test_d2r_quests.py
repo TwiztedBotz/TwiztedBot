@@ -229,6 +229,51 @@ def test_all_pdata_scans_extra_pool_blocks_and_side_zero():
     assert qr.waypoints(0) == {1, 3, 4, 5}
 
 
+# ---- the live quest flags (2026-12-19, Sparky, Nightmare) ------------------
+# Every PlayerData copy's records read all zero; one heap BitBuffer held the
+# day's state, and its only pointer is static in D2R.exe (QUEST_LIVE_RVA).
+SPARKY_NM = [0x1, 0x1001, 0x101d, 0x804e, 0x1019, 0x1015, 0x1019, 0x1,
+             0x1, 0x101d, 0xc78, 0x100d, 0x3181, 0x9005, 0x4, 0x0] + [0] * 32
+
+
+class _LiveSrc(_Src):
+    BB, DATA = 0x5000, 0x6000
+
+    def __init__(self, diff, words=SPARKY_NM, bits=0x300):
+        super().__init__(diff)
+        self.words, self.bits = words, bits
+
+    def pointer(self, a):
+        return {MOD + dq.QUEST_LIVE_RVA: self.BB, self.BB: self.DATA}.get(a)
+
+    def u32(self, a):
+        return self.bits if a == self.BB + 8 else None
+
+    def read_or_none(self, a, n):
+        return struct.pack("<48H", *self.words)[:n] if a == self.DATA else None
+
+
+def test_the_live_quest_flags_are_read_for_the_game_being_played():
+    qr = dq.QuestReader(_Reader(_LiveSrc(1)))
+    qr._all_pdata = lambda: []
+    log = qr.quest_log(1)
+    assert log.done("arcane_sanctuary") and log.done("summoner")
+    assert log.done("tainted_sun") and log.done("andariel")
+    assert not log.done("horadric_staff") and not log.done("duriel")
+    assert log.given("duriel")
+    assert log.reward_waiting("tools_of_the_trade")      # 0x804e: imbue left
+    assert qr.quest_log(0) is None                       # not this game's
+
+
+def test_the_live_pointer_is_checked_before_it_is_believed():
+    qr = dq.QuestReader(_Reader(_LiveSrc(1, bits=0x100)))
+    assert qr.live_quest_log() is None                   # not a quest buffer
+    junk = list(SPARKY_NM)
+    junk[7] = 0x4b53                                     # text, not flags
+    assert dq.QuestReader(_Reader(_LiveSrc(1, words=junk))
+                          ).live_quest_log() is None
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

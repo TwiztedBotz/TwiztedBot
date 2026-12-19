@@ -424,6 +424,15 @@ class CharProgress:
         except Exception:
             return cls()
 
+    def drop_marks(self, quests) -> List[str]:
+        """Forget the user's marks on these quests in this difficulty (the
+        game's own quest log covers them). The keys dropped."""
+        keys = {self.key(q) for q in quests}
+        gone = sorted(k for k in self.manual if k in keys)
+        for k in gone:
+            self.manual.pop(k, None)
+        return gone
+
     def user_set(self, quest: str) -> bool:
         """The user marked this quest on the Setup tab."""
         return self.key(quest) in self.manual

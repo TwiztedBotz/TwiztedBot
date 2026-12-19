@@ -57,6 +57,15 @@ PD_WAYPOINTS = 0x58
 DIFFICULTY_RVAS = (0x1D67948, 0x1D68268)
 QUEST_BYTES = 96
 WAYPOINT_COUNT = 39
+# The live quest flags of the game being played (its difficulty only): a
+# static pointer in D2R.exe -> BitBuffer {ptr data, u32 bits = 0x300} -> 48
+# quest words. Found 2026-12-19 on build 7f2b08c15c71555c with Sparky in
+# Nightmare: every PlayerData copy's records (+0x40..) read all zero, while
+# one BitBuffer in the heap held exactly that day's state (Arcane Sanctuary
+# 0x3181 and Summoner 0x9005 done minutes earlier, Seven Tombs 0x4 given);
+# the only pointer to it is at this RVA. The next qword points to a second
+# 0x300-bit buffer holding only per-game high bits (0x8000/0x2000).
+QUEST_LIVE_RVA = 0x1EDAF78
 
 DONE, REWARD_WAITING, GIVEN = 0x1, 0x2, 0x4
 
@@ -200,9 +209,35 @@ class QuestReader:
         data = src.pointer(bb)
         return src.read_or_none(data, QUEST_BYTES) if data else None
 
+    def live_quest_log(self) -> Optional[QuestLog]:
+        """The quest flags of the game being played (QUEST_LIVE_RVA), or
+        None when the pointer does not lead to a 0x300-bit buffer of
+        plausible quest words (another build, or not in a game)."""
+        base = getattr(self.r, "module_base", None)
+        if not base:
+            return None
+        src = self.r.src
+        bb = src.pointer(base + QUEST_LIVE_RVA)
+        if not bb or src.u32(bb + 8) != QUEST_BYTES * 8:
+            return None
+        data = src.pointer(bb)
+        raw = src.read_or_none(data, QUEST_BYTES) if data else None
+        if not raw or len(raw) < QUEST_BYTES:
+            return None
+        log = QuestLog.from_bytes(raw)
+        # act intro and act-done words hold only low bits; anything else
+        # is not a quest log
+        if any(log.words[w] > 0xFF for w in (0, 7, 8, 15, 16, 23, 24)):
+            return None
+        return log
+
     def quest_log(self, difficulty: int) -> Optional[QuestLog]:
         if difficulty not in (0, 1, 2):
             return None
+        if self.difficulty() == difficulty:
+            live = self.live_quest_log()
+            if live is not None and not live.empty():
+                return live
         merged: Optional[List[int]] = None
         for pd in self._all_pdata():
             raw = self._quest_bytes(pd, difficulty)

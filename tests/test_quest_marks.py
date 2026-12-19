@@ -134,6 +134,22 @@ def test_through_the_journals_portal_the_summoner_is_done():
     assert cp.is_done("summoner") and "nightmare:summoner" not in cp.manual
 
 
+def test_once_the_game_log_is_read_it_replaces_the_marks():
+    from bot.memory.d2r_quests import QUEST_WORD
+    cp = sparky()
+    for q in ("summoner", "arcane_sanctuary", "duriel"):
+        cp.set_done(q, False)
+    cp.manual["normal:gidbinn"] = True                  # another difficulty
+    assert cp.drop_marks(QUEST_WORD) == ["nightmare:arcane_sanctuary",
+                                         "nightmare:duriel",
+                                         "nightmare:summoner"]
+    assert cp.manual == {"normal:gidbinn": True}
+    # the game's log then decides: Summoner done, Seven Tombs not
+    cp.apply_quest_log({"summoner", "arcane_sanctuary"}, set(),
+                       set(QUEST_WORD))
+    assert cp.is_done("summoner") and not cp.is_done("duriel")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

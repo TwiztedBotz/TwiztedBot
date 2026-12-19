@@ -4119,11 +4119,18 @@ class BotEngine:
                 self._quest_log_seen = None     # steady means unbroken
             if log is not None and not log.empty():
                 # The game's own quest log: no guessing from skill points,
-                # level or who stands in town (while respecting manual Setup
-                # tab overrides).
+                # level or who stands in town. Setup-tab marks were there to
+                # correct those guesses; once the game's log is read (the
+                # live flags, d2r_quests.QUEST_LIVE_RVA, 2026-12-19) the game
+                # decides, and a mark it covers is dropped.
                 from .memory.d2r_quests import QUEST_WORD
-                manual = getattr(cp, "manual", None) or {}
-                known = {q for q in QUEST_WORD if cp.key(q) not in manual}
+                gone = cp.drop_marks(QUEST_WORD)
+                if gone:
+                    dirty = True
+                    logger.info("QUEST LOG (memory): the game's quest log is "
+                                "read -- it replaces the Setup tab marks for "
+                                "%s", ", ".join(gone))
+                known = set(QUEST_WORD)
                 waiting = {q for q in QUEST_WORD if log.reward_waiting(q)}
                 if known and cp.apply_quest_log(
                         log.done_quests(), waiting, known,
