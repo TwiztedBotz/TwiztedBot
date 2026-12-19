@@ -274,6 +274,17 @@ def test_the_live_pointer_is_checked_before_it_is_believed():
                           ).live_quest_log() is None
 
 
+def test_an_act_word_with_bit_13_is_still_a_quest_log():
+    """2026-12-19 14:15 ET: after the boat to Act 3, word 15 (Act 2 done)
+    read 0x2001; the check took that for junk and the bot went back to
+    guessing quests until 15:45 ET. Read live at 15:45 ET:"""
+    act3 = [0x1, 0x1001, 0x101d, 0x804e, 0x1019, 0x1015, 0x1019, 0x1,
+            0x1, 0x101d, 0x3c79, 0x100d, 0x1181, 0x9005, 0x3025, 0x2001,
+            0x1, 0x0, 0xc, 0x0, 0x3001] + [0] * 27
+    log = dq.QuestReader(_Reader(_LiveSrc(1, words=act3))).live_quest_log()
+    assert log is not None and log.done("duriel")
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

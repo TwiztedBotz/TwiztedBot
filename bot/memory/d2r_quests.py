@@ -225,9 +225,12 @@ class QuestReader:
         if not raw or len(raw) < QUEST_BYTES:
             return None
         log = QuestLog.from_bytes(raw)
-        # act intro and act-done words hold only low bits; anything else
-        # is not a quest log
-        if any(log.words[w] > 0xFF for w in (0, 7, 8, 15, 16, 23, 24)):
+        # act intro and act-done words hold only low bits, besides bits 12
+        # and 13 that every quest word can carry (2026-12-19 14:15 ET, after
+        # the boat to Act 3, word 15 read 0x2001 and this check threw the
+        # real log away until 15:45 ET); anything else is not a quest log
+        if any(log.words[w] & ~0x3000 > 0xFF
+               for w in (0, 7, 8, 15, 16, 23, 24)):
             return None
         return log
 
