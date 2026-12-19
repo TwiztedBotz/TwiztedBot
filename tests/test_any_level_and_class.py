@@ -204,10 +204,18 @@ def test_cross_act_waypoint_choose_and_tab_click():
         def walk_to(self, *a, **k): return True
         def _nearest(self, *a, **k): return (types.SimpleNamespace(x=10, y=10), None)
         def _click_world(self, *a, **k): self.menu = True
-        def _grab(self): return town_img if self.menu else town_img[:1, :1]
+        def _grab(self):
+            if not self.menu:
+                return town_img[:1, :1]
+            # another act's tab shows other names in the rows (2026-12-19:
+            # a tab that did not open is no longer read as that act)
+            return town_img if self.tab == 1 else other_tab
         def wait_until(self, pred, timeout=2.0, step=0.05): return bool(pred())
         def close_panels(self): self.menu = False
 
+    other_tab = town_img.copy()
+    rows = W.rows_image(other_tab)
+    rows[:] = 255 - rows
     town = CrossActTown()
     nav = types.SimpleNamespace(level=1, area=lambda: nav.level)
     town.nav = nav

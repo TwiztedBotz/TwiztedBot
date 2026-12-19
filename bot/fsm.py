@@ -3641,9 +3641,8 @@ class BotEngine:
         """Setup tab: the user marks a quest done or not done."""
         from .planner import quest_title
         cp = self._progress()
-        cp.set_done(quest, done)
+        cp.set_done(quest, done)          # also kept as the user's mark
         cp.save(self._progress_path)
-        self.__dict__.setdefault("_manual_quests", {})[cp.key(quest)] = bool(done)
         logger.info("QUEST: %s marked %s on the Setup tab", quest_title(quest),
                     "done" if done else "NOT done")
         self._last_objective = None
@@ -4069,7 +4068,7 @@ class BotEngine:
                 # level or who stands in town (while respecting manual Setup
                 # tab overrides).
                 from .memory.d2r_quests import QUEST_WORD
-                manual = getattr(self, "_manual_quests", None) or {}
+                manual = getattr(cp, "manual", None) or {}
                 known = {q for q in QUEST_WORD if cp.key(q) not in manual}
                 waiting = {q for q in QUEST_WORD if log.reward_waiting(q)}
                 if known and cp.apply_quest_log(
@@ -4106,7 +4105,8 @@ class BotEngine:
             return
         self._qlog_unread_said = False
         words = {q: log.word(q) for q in QUEST_WORD}
-        manual = sorted(getattr(self, "_manual_quests", None) or {})
+        manual = sorted(getattr(getattr(self, "_char_progress", None),
+                                "manual", None) or {})
         sig = (diff, act, tuple(sorted(words.items())), tuple(manual))
         if sig == getattr(self, "_qlog_sig", None):
             return

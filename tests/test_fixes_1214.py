@@ -104,7 +104,8 @@ def test_the_quest_log_read_is_logged_when_it_changes():
     words = [0] * 48
     words[17] = 0x1001
     e = engine(words)
-    e._manual_quests = {"normal:gidbinn": True}
+    # the Setup tab's marks are kept with the character's record now
+    e._char_progress.manual = {"normal:gidbinn": True}
     h, old = H(), fsm.logger.level
     fsm.logger.addHandler(h)
     fsm.logger.setLevel(logging.INFO)

@@ -108,6 +108,36 @@ def row_states(img: np.ndarray, act: int, k: float = 1.0) -> Dict[int, str]:
     return out
 
 
+def rows_image(img: np.ndarray, k: float = 1.0) -> np.ndarray:
+    """The name column of all nine rows: what changes when the act tab
+    changes (every act's waypoints have other names)."""
+    y0 = int((ROW_Y0 - 20) * k)
+    y1 = int((ROW_Y0 + ROW_PITCH * 8 + 20) * k)
+    return img[y0:y1, int(ROW_TEXT[0] * k):int(ROW_TEXT[1] * k)]
+
+
+# the rows count as changed when this share of their pixels changed by more
+# than TAB_PIXEL_DIFF in a colour channel (the same tab twice: none do)
+TAB_PIXEL_DIFF = 40
+TAB_CHANGED_SHARE = 0.003
+
+
+def tab_changed(before: np.ndarray, after: np.ndarray,
+                k: float = 1.0) -> bool:
+    """Did the click on another act's tab show that act? An act the
+    character has not reached has no tab to open: the menu stays on the
+    current act, the same rows under other names. 2026-12-19 11:23 ET the
+    Act 2 rows were read as Act 3 (Kurast Docks .. Travincal "active"),
+    which made Act 2 look finished."""
+    a = rows_image(before, k).astype(np.int16)
+    b = rows_image(after, k).astype(np.int16)
+    if a.shape != b.shape or a.size == 0:
+        return True
+    d = np.abs(a - b)
+    moved = (d.max(axis=2) if d.ndim == 3 else d) > TAB_PIXEL_DIFF
+    return float(moved.mean()) > TAB_CHANGED_SHARE
+
+
 def _level_act(level: Optional[int]) -> Optional[int]:
     if level in LEVEL_ACT:
         return LEVEL_ACT[level]
@@ -177,6 +207,15 @@ class WaypointTravel:
         self.remember(active | others)
         return states
 
+    def forget_act(self, act: int) -> None:
+        """The act's waypoints are not there after all: off the record."""
+        old = set(self.known() or ())
+        keep = {w for w in old if LEVEL_ACT.get(w) != act}
+        if keep != old:
+            logger.info("WAYPOINTS (act %d): taken off the record (%s)", act,
+                        ", ".join(_name(w) for w in sorted(old - keep)))
+            self.remember(keep)
+
     def seen_menu(self, img, level: Optional[int]) -> None:
         """The object sweep opened a menu (new waypoint): learn from it."""
         act = LEVEL_ACT.get(level) if level is not None else None
@@ -245,11 +284,34 @@ class WaypointTravel:
         if states is None:
             return self._fail("the waypoint menu did not open")
         if target_act != here_act:
+            before = self.town._grab()
             self.town.input.click(int((TAB_X0 + TAB_PITCH * (target_act - 1))
                                       * self.k), int(TAB_Y * self.k))
             time.sleep(0.3)
-            states = self.read_menu(self.town._grab(), target_act)
+            after = self.town._grab()
             self._skip[(target_act, "checked")] = now + 600.0
+            if before is not None and after is not None and \
+                    menu_open(after, self.template, self.k) and \
+                    not tab_changed(before, after, self.k):
+                logger.info("WAYPOINT: the Act %d tab did not open -- Act %d "
+                            "is not reached yet in this difficulty; walking",
+                            target_act, target_act)
+                self.forget_act(target_act)
+                self.town.close_panels()
+                self._skip[(here, target)] = now + 600.0
+                return None
+            if after is not None and menu_open(after, self.template, self.k) \
+                    and any(v == "here" for v in row_states(
+                        after, target_act, self.k).values()):
+                # standing at a waypoint of another act: still this act's tab
+                logger.info("WAYPOINT: the Act %d tab shows where the "
+                            "character stands -- not that act; walking",
+                            target_act)
+                self.forget_act(target_act)
+                self.town.close_panels()
+                self._skip[(here, target)] = now + 600.0
+                return None
+            states = self.read_menu(after, target_act)
             if states is None:
                 self.town.close_panels()
                 return self._fail("could not read the target act waypoint tab")

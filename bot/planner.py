@@ -122,10 +122,26 @@ def _act_of_area(area: Optional[int]) -> Optional[int]:
 
 def pick_farm_area(farm_rules: Sequence[FarmRule], difficulty: int,
                    level: int, act: Optional[int] = None,
-                   learner=None) -> Optional[int]:
+                   learner=None, max_act: Optional[int] = None
+                   ) -> Optional[int]:
     """Pick the best farming area for (difficulty, level), optionally constrained
-    to a specific act. Always falls back to the highest/nearest matching rule so
-    level 99 characters never get None."""
+    to a specific act, or to acts up to max_act (the acts the character has
+    reached: 2026-12-19 a level-51 Nightmare character with Act 2 unfinished
+    was sent to farm the Spider Forest in Act 3). Always falls back to the
+    highest/nearest matching rule so level 99 characters never get None."""
+    if max_act is not None:
+        hit = pick_farm_area(
+            [r for r in farm_rules if (_act_of_area(r.area) or 99) <= max_act],
+            difficulty, level, act, learner)
+        if hit is not None and (_act_of_area(hit) or 99) <= max_act:
+            return hit
+        low = [r for r in DEFAULT_FARM
+               if (_act_of_area(r.area) or 99) <= max_act]
+        hit = pick_farm_area(low, difficulty, level, act, learner) \
+            if low else None
+        if hit is not None and (_act_of_area(hit) or 99) <= max_act:
+            return hit
+
     def _match(rules: Sequence[FarmRule], diff: Optional[int]) -> Optional[int]:
         pool = [r for r in rules
                 if (diff is None or r.difficulty == diff)
@@ -391,14 +407,26 @@ class CharProgress:
     merc: Dict[str, int] = field(default_factory=dict)
     # steps of scripted quests (bot/quests.py): {"normal:cain": ["akara"]}
     steps: Dict[str, List[str]] = field(default_factory=dict)
+    # the user's own marks from the Setup tab ({"nightmare:summoner":
+    # False}): no guess (sync_for_character) and no quest-log sync changes
+    # them; they stay until the user marks the quest again. Kept in the file
+    # since 2026-12-19: "Mark not done" was undone within a second by the
+    # act guess, and a session-only mark was lost on restart.
+    manual: Dict[str, bool] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: str) -> "CharProgress":
         try:
             with open(path, "r", encoding="utf-8") as f:
-                return cls(**json.load(f))
+                d = json.load(f)
+            names = set(cls.__dataclass_fields__)
+            return cls(**{k: v for k, v in d.items() if k in names})
         except Exception:
             return cls()
+
+    def user_set(self, quest: str) -> bool:
+        """The user marked this quest on the Setup tab."""
+        return self.key(quest) in self.manual
 
     def save(self, path: str) -> None:
         try:
@@ -450,6 +478,7 @@ class CharProgress:
             self.claimed = [x for x in self.claimed if x != k]
             self.steps.pop(k, None)
         self.failed.pop(k, None)
+        self.manual[k] = bool(done)
 
     def known_waypoints(self) -> Optional[set]:
         got = self.waypoints.get(DIFFICULTIES[self.difficulty])
@@ -504,37 +533,44 @@ class CharProgress:
         if max_act > 1:
             for q in prog.quests:
                 if q.act < max_act and (q.boss or q.main) \
-                        and q.key != keep_quest and not self.is_done(q.key):
+                        and q.key != keep_quest and not self.is_done(q.key) \
+                        and not self.user_set(q.key):
                     self.mark_claimed(q.key)
                     changed = True
         if quest_points is not None:
             base = 4 * self.difficulty
             if quest_points >= base + 1 and keep_quest != "den_of_evil" \
-                    and not self.is_claimed("den_of_evil"):
+                    and not self.is_claimed("den_of_evil") \
+                    and not self.user_set("den_of_evil"):
                 self.mark_claimed("den_of_evil")
                 changed = True
             if quest_points >= base + 2 and keep_quest != "radament" \
-                    and not self.is_claimed("radament"):
+                    and not self.is_claimed("radament") \
+                    and not self.user_set("radament"):
                 self.mark_claimed("radament")
                 changed = True
             if quest_points >= base + 4 and keep_quest != "izual" \
-                    and not self.is_claimed("izual"):
+                    and not self.is_claimed("izual") \
+                    and not self.user_set("izual"):
                 self.mark_claimed("izual")
                 changed = True
         if cain_in_town and keep_quest != "cain" \
-                and not self.is_claimed("cain"):
+                and not self.is_claimed("cain") \
+                    and not self.user_set("cain"):
             self.mark_claimed("cain")
             changed = True
         if self.difficulty == 0 and self.merc.get("cls") == 271 \
                 and keep_quest != "blood_raven" \
                 and ((quest_points or 0) >= 1 or level >= 8) \
-                and not self.is_claimed("blood_raven"):
+                and not self.is_claimed("blood_raven") \
+                    and not self.user_set("blood_raven"):
             self.mark_claimed("blood_raven")
             changed = True
         if is_new_file and level >= 60:
             diff = DIFFICULTIES[self.difficulty]
             for q in prog.quests:
-                if q.key == keep_quest or self.is_done(q.key):
+                if q.key == keep_quest or self.is_done(q.key) \
+                        or self.user_set(q.key):
                     continue
                 if q.level.get(diff, 999) <= level - 25:
                     self.mark_claimed(q.key)
@@ -720,7 +756,8 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
                                  f"collect from {q.npc}: {q.reward} "
                                  f"({q.claim})", q.key)
         area = farm_area or pick_farm_area(prog.farm, cp.difficulty, level,
-                                           learner=learner)
+                                           learner=learner,
+                                           max_act=current_act(prog, cp))
         return Objective("farm", area, f"level {level} (farming priority)")
     early = QUEST_EARLY_LEVELS if priority == "questing" else 0
     act = current_act(prog, cp)
@@ -843,7 +880,8 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
         return with_detour(q, Objective(
             "quest", q.area, f"level {level} >= {need}: {q.reward}"
             f"{pick_note}", q.key))
-    area = pick_farm_area(prog.farm, cp.difficulty, level, learner=learner)
+    area = pick_farm_area(prog.farm, cp.difficulty, level, learner=learner,
+                          max_act=current_act(prog, cp))
     note = ""
     if waiting is not None:
         hard = _too_hard(waiting, level, cp.difficulty, area_gap)
