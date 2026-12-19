@@ -2467,6 +2467,10 @@ class MemTown:
                      tab_before=before, tab_after=after)
             return True
         report.fail(f"stash {it.describe()}")
+        # what the stash showed: 2026-12-19 05:51 and 05:58 MT a scepter
+        # and set boots fit neither the personal tab nor the shared tab
+        # shown, with 37-39 free cells on two shared pages
+        self._save_shot("stash_fail")
         self._clear_cursor(it)
         self._stash_failed_now().add(it.id)
         return False
