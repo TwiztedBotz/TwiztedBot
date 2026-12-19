@@ -277,6 +277,48 @@ def test_a_tomb_is_ruled_out_only_when_its_ends_are_seen_without_the_orifice():
     N.reset_tombs()
 
 
+# ---- pads a few steps farther off (2026-12-19, Nightmare) -----------------
+# The Journal's arm starts with two pads 44-46 units from the edge of the
+# centre platform: none was within 40, no pad was taken, and the arm's end
+# was skipped after 15 tries (10:56 and 11:54 ET). Pads the character can
+# walk up to are now taken from farther.
+
+def _ground(nav, p, walkable=True):
+    import numpy as np
+    from bot.memory.d2r_map import LocalMap
+    walk = np.zeros((200, 200), bool)
+    walk[90:111, 0:200] = True              # a walkway along y 990..1010
+    if not walkable:
+        walk[:, 1030 - 900:1050 - 900] = False   # a gap before the pad
+    m = LocalMap(900, 900, walk, np.full((200, 200), 74, np.int16), [])
+    nav.maps.local_map = lambda: m
+    return m
+
+
+def test_a_pad_a_walk_away_is_taken():
+    nav, p = pad_nav((1000.0, 1000.0), [(1060.0, 1000.0)],
+                     {(1060.0, 1000.0): (1100.0, 1300.0)})
+    _ground(nav, p)
+    walked = []
+
+    def walk_to(goal, why=""):
+        walked.append(goal)
+        p.x, p.y = goal[0] - 5.0, goal[1]
+        return NavResult("moved", True)
+    nav.move_toward = walk_to
+    res = nav.pad_step((1100.0, 1400.0), "journal")      # 60 away: walk
+    assert walked == [(1060.0, 1000.0)] and res.status == "moved"
+    res = nav.pad_step((1100.0, 1400.0), "journal")      # next to it: ride
+    assert res.status == "arrived" and (p.x, p.y) == (1100.0, 1300.0)
+
+
+def test_a_far_pad_across_a_gap_is_not_walked_to():
+    nav, p = pad_nav((1000.0, 1000.0), [(1060.0, 1000.0)],
+                     {(1060.0, 1000.0): (1100.0, 1300.0)})
+    _ground(nav, p, walkable=False)
+    assert nav.pad_step((1100.0, 1400.0), "journal") is None
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

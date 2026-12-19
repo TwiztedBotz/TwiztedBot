@@ -669,6 +669,14 @@ PAD_CLEARANCE = 4.0      # world units kept clear of a pad (path and clicks)
 # walking gets no closer to a far goal, a pad is taken on purpose.
 PAD_AFTER_STALLS = 4     # moves without getting closer before a pad
 PAD_REACH = 40.0         # pads this close are considered
+# ... and pads farther off that the character can walk up to. 2026-12-19
+# 10:56 and 11:54 ET, Nightmare: the Journal's arm (south) starts with two
+# pads 44-46 units from where the bot stood at the edge of the centre
+# platform; none was within 40, so no pad was taken and the arm's end was
+# skipped after 15 tries -- twice.
+PAD_WALK_REACH = 120.0
+PAD_JUMPS_PER_END = 12   # pad rides toward one branch end that are not
+                         # counted as "no closer" (bad pads are not retaken)
 PAD_JUMP = 15.0          # a move this long after the click: the pad worked
 
 
@@ -931,6 +939,9 @@ class MemNavigator:
         self._warp_rooms.clear()
         self.__dict__.get("_warp_miss", {}).clear()
         self.__dict__.get("_warp_room_checked", set()).clear()
+        # branch-end tries are kept by room address: new game, new rooms
+        self.__dict__.get("_end_fails", {}).clear()
+        self.__dict__.get("_end_pad_rides", {}).clear()
         self._border_prog.clear()
         self._warp_click = None
         self._warp_click_lift = None
@@ -2032,12 +2043,21 @@ class MemNavigator:
         classes = set(PAD_CLASSES) | {
             int(c) for c in tuning.get("nav.pad_classes", [])
             if isinstance(c, (int, float))}
+        reach = tuning.get("nav.pad_reach", PAD_REACH)
+        walk_reach = tuning.get("nav.pad_walk_reach", PAD_WALK_REACH)
         try:
-            pads = [u for u in self.r.units((UNIT_OBJECT,), with_stats=False)
-                    if u.cls in classes
-                    and math.hypot(u.x - p.x, u.y - p.y) <= PAD_REACH]
+            near_by = [u for u in self.r.units((UNIT_OBJECT,),
+                                               with_stats=False)
+                       if u.cls in classes
+                       and math.hypot(u.x - p.x, u.y - p.y) <= walk_reach]
         except Exception:
             return None
+        pads = [u for u in near_by
+                if math.hypot(u.x - p.x, u.y - p.y) <= reach]
+        farther = [u for u in near_by if u not in pads]
+        if farther:
+            ok = self._walkable_to([(u.x, u.y) for u in farther])
+            pads += [u for u, good in zip(farther, ok) if good]
         game = getattr(self, "_game", None)
         st = self.__dict__.setdefault("_pad_state", {})
         if st.get("game") != game:
@@ -2085,6 +2105,34 @@ class MemNavigator:
                         "?" if before is None else f"{before:.0f}",
                         "?" if after is None else f"{after:.0f}")
         return NavResult("arrived", True, detail="teleport pad")
+
+    def _walkable_to(self, points) -> List[bool]:
+        """For each point (a pad, cut out of the walk grid with its
+        clearance): can the character walk up next to it on the ground
+        loaded now?"""
+        out = [False] * len(points)
+        try:
+            p = self.r.player()
+            m = self.maps.local_map()
+            start = m.cell(p.x, p.y) if (m is not None and p is not None) \
+                else None
+            if start is None:
+                return out
+            walk = self._walk_grid(m, start)
+            dist = distance_field(walk, start)
+        except Exception as exc:
+            logger.debug("pad reach check failed: %s", exc)
+            return out
+        ring = int(math.ceil(PAD_CLEARANCE)) + 3
+        h, w = dist.shape
+        for i, (x, y) in enumerate(points):
+            c = m.cell(x, y)
+            if c is None:
+                continue
+            win = dist[max(0, c[1] - ring):min(h, c[1] + ring + 1),
+                       max(0, c[0] - ring):min(w, c[0] + ring + 1)]
+            out[i] = bool((win >= 0).any())
+        return out
 
     def preset_goal(self, classes, ptype: int = 2, why: str = ""):
         """The nearest placement (Room2 preset unit) of one of `classes` in
@@ -2228,6 +2276,16 @@ class MemNavigator:
         d1 = self.far_dist(r.center)
         d1 = d0 if d1 is None else d1
         best, stalls = fails.get(r.addr, (d0, 0))
+        rides = self.__dict__.setdefault("_end_pad_rides", {})
+        if getattr(res, "detail", "") == "teleport pad" and \
+                rides.get(r.addr, 0) < tuning.get("nav.pad_jumps_per_end",
+                                                  PAD_JUMPS_PER_END):
+            # a pad ride is a try of another way along the arm, not a step
+            # that got nowhere (a pad that led away is not taken again)
+            rides[r.addr] = rides.get(r.addr, 0) + 1
+            if d1 < best - 2.0:
+                fails[r.addr] = (d1, 0)
+            return res
         if d1 < best - 2.0:
             fails[r.addr] = (d1, 0)
         else:
