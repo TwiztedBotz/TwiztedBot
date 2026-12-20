@@ -161,6 +161,7 @@ check("the mercenary is found on either side", m is not None
 # take them away again (side 0 = a free slot) for the checks below
 g.unit(150, 1, 19, 40, 2, 5421, 4049, 0, FALLEN)
 g.unit(151, 1, 271, 41, 1, 5415, 4046, 0, {6: fp(54), 7: fp(54)})
+g.unit(152, 1, 359, 42, 1, 5420, 4046, 0, {6: fp(128), 7: fp(128)})
 check("town NPCs are units but never hostile",
       all(not u.hostile for u in mons if u.cls in (150, 155)))
 check("a monster whose stats cannot be verified is NOT hostile (fail closed)",

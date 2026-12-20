@@ -884,16 +884,21 @@ class D2RReader:
                     if pos is not None:
                         u.x, u.y = pos
                 u.stats = self.stats_of(u.addr)
-                if not (u.stats or {}).get(STAT_STRENGTH):
-                    # a hireling standing in town, not ours: 2026-12-19
-                    # 20:24 ET, Kurast Docks, the merc dead -- an Iron Wolf
-                    # for hire (level 34, str 0, dex 0, resists 0, no gear)
-                    # was read as the merc, alive, and the town trip "to
-                    # resurrect it" did not go to Asheara. The hired merc
-                    # carries hireling stats (17:16 MT: Desert Guard, str
-                    # 158, dex 114).
-                    continue
                 found.append(u)
+        # A hireling standing in town is not ours: 2026-12-19 20:24 ET,
+        # Kurast Docks, the merc dead -- an Iron Wolf for hire (level 34,
+        # str 0, dex 0, resists 0, no gear) was read as the merc, alive, and
+        # the town trip "to resurrect it" did not go to Asheara. The hired
+        # merc carries hireling stats (Desert Guard: str 152-159, dex
+        # 109-115, read 14:55, 19:16 and 20:27 ET). Without such a unit,
+        # only one of the class we hired (merc_cls_hint) is taken: a copy
+        # of the unit may hold its life bar alone.
+        hired = [u for u in found if (u.stats or {}).get(STAT_STRENGTH)]
+        if not hired:
+            hint = getattr(self, "merc_cls_hint", None)
+            # no merc hired yet (nothing known): as before, any
+            hired = [u for u in found if hint is None or u.cls == hint]
+        found = hired
         if not found:
             return None
         found.sort(key=lambda u: (MAXLIFE not in u.stats,

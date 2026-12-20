@@ -67,5 +67,12 @@ def test_a_hireling_for_hire_in_town_is_not_the_merc():
     g.unit(50, 1, 359, 77, 1, 5030, 5093, SIDE,
            {6: fp(128), 7: fp(128), 12: 34})
     r = d2r.D2RReader(g, MB)
+    r.merc_cls_hint = 338                    # a Desert Guard was hired
     assert r.merc() is None
     assert d2r.D2RTelemetry(r).read_merc() == -1.0
+    # the Desert Guard's copy holding only its life bar is still ours
+    g.unit(51, 1, 338, 99, 1, 5002, 5002, SIDE, {6: fp(128), 172: 2})
+    r2 = d2r.D2RReader(g, MB)
+    r2.merc_cls_hint = 338
+    m = r2.merc()
+    assert m is not None and m.cls == 338
