@@ -3173,6 +3173,13 @@ class BotEngine:
         stage = self._quest_stage(obj.quest)
         if stage is None or stage.kind != "object" or stage.portal:
             return False
+        if stage.wield or stage.insert or stage.dismiss:
+            # needs the full step (an item in hand or in the object's slot,
+            # a text box to close): 2026-12-19 20:08:09-20:08:19 ET this
+            # path clicked the Compelling Orb 9 times without Khalim's Will
+            # in hand -- nothing happened; the quest step then took the
+            # Will in hand and broke it with the first click
+            return False
         if nav.area() != stage.area:
             return False
         p = self.d2r.player()
