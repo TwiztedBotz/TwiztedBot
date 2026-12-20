@@ -627,9 +627,11 @@ class MemTown:
             self._npc_seen_game = game
             self._npc_seen_pos = {}
         predicted: Optional[Tuple[float, float]] = None
+        src = ""
         for c in cls_set:
             if (cur_area or 1, c) in self._npc_seen_pos:
                 predicted = self._npc_seen_pos[(cur_area or 1, c)]
+                src = "seen there this game"
                 break
         if predicted is None and utype == UNIT_OBJECT:
             try:
@@ -639,6 +641,7 @@ class MemTown:
                         cur_area)
                     if wp_pos is not None:
                         predicted = wp_pos
+                        src = "the waypoint's known spot"
             except Exception:
                 pass
         if predicted is None and self.learner is not None:
@@ -648,6 +651,7 @@ class MemTown:
                     off = self.learner.predict_npc_offset(cur_area or 1, c)
                     if off is not None:
                         predicted = (tc[0] + off[0], tc[1] + off[1])
+                        src = "where it was seen in earlier games"
                         break
         if predicted is None and utype == UNIT_MONSTER:
             # where the town's layout places the NPC (Room2 monster
@@ -663,6 +667,9 @@ class MemTown:
                     pr = None
                 if pr is not None:
                     predicted = (pr.x, pr.y)
+                    src = "placed in the town's layout"
+        first_goal = (predicted, src)
+        last_scan = 0.0
         pred_stuck = 0
         pred_best = float("inf")
         wp_stuck = 0
@@ -673,6 +680,9 @@ class MemTown:
                 logger.warning("TOWN: left town while walking -- stopping")
                 return False
             u, p = self._nearest(utype, cls_set)
+            if time.monotonic() - last_scan >= 1.0:
+                last_scan = time.monotonic()
+                self._note_town_npcs(cur_area or 1)
             if u is None or p is None:
                 if self.nav is None or p is None:
                     return False
@@ -765,7 +775,54 @@ class MemTown:
                        sorted(cls_set), timeout,
                        f"closest {unit_best:.0f} away, wanted {near:.0f}"
                        if unit_best < float("inf") else "never seen")
+        # ...and where it looked: 2026-12-19, Kurast Docks, Hratli "never
+        # seen" in every game all day (57 failed trades), Asheara twice
+        try:
+            q = self.r.player() if self.r is not None else None
+            g, gsrc = first_goal
+            seen = sorted(
+                (c, round(x), round(y))
+                for (a, c), (x, y) in (self._npc_seen_pos or {}).items()
+                if a == (cur_area or 1))
+            logger.warning(
+                "TOWN: ... it went for %s, ended at %s; NPCs seen in town "
+                "this game (class, x, y): %s",
+                f"{g[0]:.0f},{g[1]:.0f} ({gsrc})" if g else
+                "the town's search points (no spot known)",
+                f"{q.x:.0f},{q.y:.0f}" if q is not None else "?",
+                seen or "none")
+        except Exception:
+            pass
         return False
+
+    def _note_town_npcs(self, area: int) -> None:
+        """Every town NPC loaded now goes into this game's seen positions
+        (and the learned offsets), not only the one being walked to: an NPC
+        spotted on the way to another is then walked to directly."""
+        try:
+            classes = set()
+            for info in NPCS.values():
+                classes.add(int(info["cls"]))
+                classes.update(int(c) for c in info.get("also", ()))
+            units = self._units_of(UNIT_MONSTER, classes)
+        except Exception:
+            return
+        learner = getattr(self, "learner", None)
+        seen = self.__dict__.setdefault("_npc_seen_pos", {})
+        try:
+            tc = self._town_center() if learner is not None else None
+        except Exception:
+            tc = None
+        names = {int(i["cls"]): n for n, i in NPCS.items()}
+        for u in units or ():
+            key = (area, u.cls)
+            if key not in seen:
+                logger.info("TOWN: %s seen at %.0f,%.0f",
+                            names.get(u.cls, u.cls), u.x, u.y)
+            seen[key] = (u.x, u.y)
+            if tc is not None:
+                learner.record_npc_offset(area, u.cls, u.x - tc[0],
+                                          u.y - tc[1])
 
     def _click_world(self, wx: float, wy: float, up: int = 0,
                      button: str = "left", allow_portal: bool = False) -> None:
