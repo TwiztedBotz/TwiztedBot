@@ -4231,10 +4231,13 @@ class BotEngine:
                                 "%s", ", ".join(gone))
                 known = set(QUEST_WORD)
                 waiting = {q for q in QUEST_WORD if log.reward_waiting(q)}
+                seen = getattr(self, "_claims_seen", None) or {}
+                keep = frozenset(q for (d, q) in seen if d == diff)
                 if known and cp.apply_quest_log(
                         log.done_quests(), waiting, known,
                         allow_unmark=self._quest_log_steady(
-                            log.done_quests(), waiting)):
+                            log.done_quests(), waiting),
+                        keep_claimed=keep):
                     dirty = True
             elif cp.sync_for_character(
                     self._progression, char.level,
@@ -4424,6 +4427,12 @@ class BotEngine:
         if ok and (check != "skill_point" or after > before):
             cp.claimed.append(cp.key(obj.quest))
             logger.info("QUEST: %s reward collected from %s", obj.quest, npc)
+            if check == "skill_point" and after > before:
+                # seen arriving: the quest log's "reward waiting" bit can lag
+                # (planner.apply_quest_log keep_claimed)
+                self.__dict__.setdefault("_claims_seen", {})[
+                    (getattr(cp, "difficulty", 0) or 0, obj.quest)] = \
+                    time.monotonic()
         else:
             # no reward: the quest was not really finished (monsters left)
             if cp.is_done(obj.quest):

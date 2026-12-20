@@ -497,7 +497,8 @@ class CharProgress:
         self.waypoints[DIFFICULTIES[self.difficulty]] = sorted(levels)
 
     def apply_quest_log(self, done: set, reward_waiting: set,
-                        known: set, allow_unmark: bool = True) -> bool:
+                        known: set, allow_unmark: bool = True,
+                        keep_claimed: frozenset = frozenset()) -> bool:
         """Make the record match the game's own quest log (read from memory,
         bot/memory/d2r_quests.py) for every quest in `known`: completed ->
         done and collected; reward waiting -> done, not collected; neither
@@ -509,7 +510,13 @@ class CharProgress:
         off the record. The caller passes False until the same log has been
         read twice: 2026-12-14 10:43:39 MT, during a death, one read
         (readable only that once) showed 4 quests done and un-marked Diablo,
-        Hell's Forge, the Gidbinn, Lam Esen and more."""
+        Hell's Forge, the Gidbinn, Lam Esen and more.
+
+        keep_claimed: quests whose reward the bot saw arrive (skill points
+        up after the talk): "reward waiting" does not take them off. 2026-
+        12-19 18:51:30 MT, Izual: Tyrael gave the 2 points (spent 18:52:01)
+        but the word read 0x2002 until at least 18:52:00 and 0x2001 by
+        18:52:17 -- a second trip to Tyrael at 18:52:03, 40 s."""
         before = (list(self.done), list(self.claimed))
         for q in known:
             k = self.key(q)
@@ -519,6 +526,9 @@ class CharProgress:
                 if q in reward_waiting and not self.is_done(q):
                     self.mark_done(q)
             elif q in reward_waiting:
+                if q in keep_claimed:
+                    self.mark_claimed(q)
+                    continue
                 self.mark_done(q)
                 self.claimed = [x for x in self.claimed if x != k]
             else:

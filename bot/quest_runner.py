@@ -281,11 +281,26 @@ class QuestRunner:
         (bot/looptime.py, "town")."""
         from . import looptime as _lt
         t0 = time.perf_counter()
+        town = getattr(self, "mem_town", None)
+        clock = None
+        if town is not None:
+            try:
+                from .memory.d2r_town import TownClock
+                clock = town.__dict__.setdefault("tclock", TownClock())
+                clock.reset()
+            except Exception:
+                clock = None
         try:
             return self._town_trip(why, force=force, in_town=in_town,
                                    stay=stay)
         finally:
-            _lt.add("town", time.perf_counter() - t0)
+            t1 = time.perf_counter()
+            _lt.add("town", t1 - t0)
+            if clock is not None and clock.run_at is not None:
+                try:
+                    logger.info(clock.line(t1 - t0, t0, t1))
+                except Exception:
+                    pass
 
     def _town_trip(self, why: str, force: bool = False,
                    in_town=None, stay: bool = False) -> bool:

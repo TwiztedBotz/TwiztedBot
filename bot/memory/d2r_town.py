@@ -267,6 +267,65 @@ def prune_shots(folder: str, keep: int) -> None:
     except OSError:
         pass
 
+class TownClock:
+    """Where a town trip's time goes, for one TOWN TIME line per trip
+    (quest_runner.town_trip): walking to each NPC or the stash, time at
+    each NPC (menus, trading, talking), and the rest. Item 3 of the order of
+    2026-12-19 (faster town trips): the trips at 18:51-19:02 MT took 35-44 s
+    and the log could not say where the time went."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self) -> None:
+        self.walk: Dict[str, float] = {}
+        self.at_npc: Dict[str, float] = {}
+        self.npc: Optional[str] = None
+        self.run_at: Optional[float] = None
+        self.run_end: Optional[float] = None
+
+    def add(self, kind: str, name: str, secs: float) -> None:
+        d = self.walk if kind == "walk" else self.at_npc
+        d[name] = d.get(name, 0.0) + secs
+
+    class _At:
+        def __init__(self, clock, npc):
+            self.c, self.npc = clock, npc
+
+        def __enter__(self):
+            self.outer = self.c.npc
+            self.c.npc = self.npc
+            self.t0 = time.perf_counter()
+            self.w0 = sum(self.c.walk.values())
+            return self
+
+        def __exit__(self, *exc):
+            spent = time.perf_counter() - self.t0
+            walked = sum(self.c.walk.values()) - self.w0
+            self.c.add("at", self.npc, max(0.0, spent - walked))
+            self.c.npc = self.outer
+            return False
+
+    def at(self, npc: str) -> "TownClock._At":
+        """Time inside open_trade/talk for `npc`, less its walking."""
+        return TownClock._At(self, npc)
+
+    def line(self, total: float, start: float, end: float) -> str:
+        def part(d):
+            items = sorted(d.items(), key=lambda kv: -kv[1])
+            return ", ".join(f"{k} {v:.1f}" for k, v in items) or "none"
+        if self.run_at is None or self.run_end is None:
+            return f"TOWN TIME: {total:.1f} s (the town routine did not run)"
+        run = self.run_end - self.run_at
+        walked = sum(self.walk.values())
+        at = sum(self.at_npc.values())
+        return (f"TOWN TIME: {total:.1f} s -- getting to town "
+                f"{self.run_at - start:.1f} s, in town {run:.1f} s (walking "
+                f"{walked:.1f} s: {part(self.walk)}; at NPCs {at:.1f} s: "
+                f"{part(self.at_npc)}; the rest {max(0.0, run - walked - at):.1f}"
+                f" s), getting back {end - self.run_end:.1f} s")
+
+
 class MemTown:
     def __init__(self, cfg, reader: D2RReader, input_ctl, capture,
                  templates=None, nav=None,
@@ -612,6 +671,31 @@ class MemTown:
 
     def walk_to(self, utype: int, cls_set, near: float = 5.0,
                 timeout: float = 30.0) -> bool:
+        """Timed for the trip's TOWN TIME line (TownClock); _walk_to walks."""
+        clock = self.__dict__.get("tclock")
+        if clock is None:
+            return self._walk_to(utype, cls_set, near, timeout)
+        label = clock.npc or self._walk_label(utype, cls_set)
+        t0 = time.perf_counter()
+        try:
+            return self._walk_to(utype, cls_set, near, timeout)
+        finally:
+            clock.add("walk", label, time.perf_counter() - t0)
+
+    def _walk_label(self, utype: int, cls_set) -> str:
+        try:
+            cls = {int(c) for c in cls_set}
+        except Exception:
+            return "?"
+        if utype == UNIT_OBJECT and OBJ_STASH in cls:
+            return "stash"
+        for name, info in NPCS.items():
+            if int(info["cls"]) in cls:
+                return name
+        return f"class {min(cls)}" if cls else "?"
+
+    def _walk_to(self, utype: int, cls_set, near: float = 5.0,
+                 timeout: float = 30.0) -> bool:
         """Walk to the nearest unit of the given classes. If it is not
         loaded yet, walk through learned NPC position or town search points
         (centre first, then quadrants) -- never "explore": 14:19 the explorer
@@ -1021,6 +1105,15 @@ class MemTown:
     # ------------------------------------------------------------ NPCs
     def open_trade(self, npc: str, tries: int = 4,
                    once_per_game: bool = False) -> Optional[int]:
+        """Timed for the trip's TOWN TIME line; _open_trade does it."""
+        clock = self.__dict__.get("tclock")
+        if clock is None:
+            return self._open_trade(npc, tries, once_per_game)
+        with clock.at(npc):
+            return self._open_trade(npc, tries, once_per_game)
+
+    def _open_trade(self, npc: str, tries: int = 4,
+                    once_per_game: bool = False) -> Optional[int]:
         """Walk to the NPC, click it, pick Trade. Returns the NPC's unit
         address (its inventory holds the stock) or None.
 
@@ -1283,6 +1376,14 @@ class MemTown:
         return False
 
     def talk(self, npc: str, tries: int = 3) -> bool:
+        """Timed for the trip's TOWN TIME line; _talk does it."""
+        clock = self.__dict__.get("tclock")
+        if clock is None:
+            return self._talk(npc, tries)
+        with clock.at(npc):
+            return self._talk(npc, tries)
+
+    def _talk(self, npc: str, tries: int = 3) -> bool:
         """Walk to the NPC, open its menu and pick Talk (the line under the
         name) -- how quest rewards are collected. The speech is closed with
         Space afterwards."""
@@ -3419,6 +3520,17 @@ class MemTown:
                         "stash < %d needed)", have, min_gold)
 
     def run(self) -> TownReport:
+        """Timed for the trip's TOWN TIME line; _run does the work."""
+        clock = self.__dict__.get("tclock")
+        if clock is None:
+            return self._run()
+        clock.run_at = time.perf_counter()
+        try:
+            return self._run()
+        finally:
+            clock.run_end = time.perf_counter()
+
+    def _run(self) -> TownReport:
         """In town: sell loot first, identify/equip, restock within gold,
         repair, merc (if affordable), shop, cube, stash, drop."""
         t0 = time.monotonic()
