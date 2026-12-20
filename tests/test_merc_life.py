@@ -51,6 +51,21 @@ def test_telemetry_reads_a_full_desert_guard_as_full():
     g = FakeGame()
     g.unit(0, 0, 1, 1, 5, 5000, 5000, SIDE, PLAYER_STATS)
     g.unit(50, 1, 338, 99, 1, 5002, 5002, SIDE,
-           {6: fp(128), 7: fp(195), 172: 2})
+           {0: 158, 6: fp(128), 7: fp(195), 172: 2})
     r = d2r.D2RReader(g, MB)
     assert d2r.D2RTelemetry(r).read_merc() == 100.0
+
+
+def test_a_hireling_for_hire_in_town_is_not_the_merc():
+    """2026-12-19 20:24 ET, Kurast Docks, the merc dead: an Iron Wolf for
+    hire (level 34, str 0, dex 0, resists 0, no gear) was read as the merc,
+    alive, and the town trip to resurrect it skipped Asheara. The hired
+    merc carries hireling stats (Desert Guard: str 158, dex 114)."""
+    from tests.fake_d2r import FakeGame, MB, PLAYER_STATS, SIDE, fp
+    g = FakeGame()
+    g.unit(0, 0, 1, 1, 5, 5000, 5000, SIDE, PLAYER_STATS)
+    g.unit(50, 1, 359, 77, 1, 5030, 5093, SIDE,
+           {6: fp(128), 7: fp(128), 12: 34})
+    r = d2r.D2RReader(g, MB)
+    assert r.merc() is None
+    assert d2r.D2RTelemetry(r).read_merc() == -1.0

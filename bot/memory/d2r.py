@@ -108,6 +108,7 @@ def stat_list_head(src, statlist: int):
 # Stat ids (itemstatcost.txt)
 STR, ENE, DEX, VIT, STATPTS, NEWSKILLS = 0, 1, 2, 3, 4, 5
 LIFE, MAXLIFE, MANA, MAXMANA, STAMINA, MAXSTAMINA = 6, 7, 8, 9, 10, 11
+STAT_STRENGTH = 0
 LEVEL, EXPERIENCE, GOLD, GOLDBANK = 12, 13, 14, 15
 BLOCK_PCT, MANA_REGEN, DEFENSE = 20, 27, 31
 DAMAGE_REDUCED_FLAT, MAGIC_DAMAGE_REDUCTION, DAMAGE_REDUCED_PCT = 34, 35, 36
@@ -883,6 +884,15 @@ class D2RReader:
                     if pos is not None:
                         u.x, u.y = pos
                 u.stats = self.stats_of(u.addr)
+                if not (u.stats or {}).get(STAT_STRENGTH):
+                    # a hireling standing in town, not ours: 2026-12-19
+                    # 20:24 ET, Kurast Docks, the merc dead -- an Iron Wolf
+                    # for hire (level 34, str 0, dex 0, resists 0, no gear)
+                    # was read as the merc, alive, and the town trip "to
+                    # resurrect it" did not go to Asheara. The hired merc
+                    # carries hireling stats (17:16 MT: Desert Guard, str
+                    # 158, dex 114).
+                    continue
                 found.append(u)
         if not found:
             return None

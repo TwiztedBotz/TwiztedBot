@@ -148,10 +148,12 @@ check("a unit on both sides is listed once, from the player's side",
 # the side the player copy we read is NOT on.
 g.unit(150, 1, 19, 40, 2, 5421, 4049, OTHER_SIDE, FALLEN)        # only there
 g.unit(151, 1, 271, 41, 1, 5415, 4046, OTHER_SIDE,
-       {6: fp(54), 7: fp(54), 172: 2})                           # the merc
+       {0: 35, 6: fp(54), 7: fp(54), 172: 2})                    # the merc
 mons = r.units()
 check("monsters that exist only on the other side are still seen",
       40 in [u.id for u in mons] and 40 in [u.id for u in r.hostiles()])
+g.unit(152, 1, 359, 42, 1, 5420, 4046, OTHER_SIDE,
+       {6: fp(128), 7: fp(128), 12: 34})       # an Iron Wolf for hire
 m = r.merc()
 check("the mercenary is found on either side", m is not None
       and m.cls == 271 and m.stats.get(6) in (54, fp(54)),
@@ -539,7 +541,7 @@ client_monster(g6, 12, 178, 503, 5336, 5808, {6: fp(128), 7: fp(128), 67: 75},
 # Stale slot with side==0 and P_UNIT==0
 client_monster(g6, 13, 19, 504, 5340, 5812, FALLEN, back_ok=False)
 # Mercenary with side==0 and P_ROOM1/P_UNIT valid
-client_monster(g6, 14, 271, 505, 5335, 5811, {6: fp(50), 7: fp(50)},
+client_monster(g6, 14, 271, 505, 5335, 5811, {0: 35, 6: fp(50), 7: fp(50)},
                flags=0x02018001, ai=0x4)
 
 r6 = D2RReader(g6, MB)
