@@ -1264,6 +1264,7 @@ class BotEngine:
         self._thread.start()
         self._start_profiler()
         self._start_hang_watch()
+        self._start_watchdog()
         logger.info("Bot started (dry_run=%s)", self.cfg.dry_run)
 
     def _start_profiler(self) -> None:
@@ -1328,6 +1329,163 @@ class BotEngine:
             self.stop()
 
         HangWatch(running, on_hang).start()
+
+    # ---- progress watchdog (bot/watchdog.py) ----------------------------
+
+    def _start_watchdog(self) -> None:
+        """WATCHDOG lines, a screenshot, then a new game when the bot has
+        stopped getting anywhere (bot/watchdog.py). tuning
+        "watchdog.enabled" false turns it off."""
+        from . import tuning
+        if not tuning.get("watchdog.enabled", True):
+            return
+        from .watchdog import ProgressWatch, WatchdogThread
+        old = getattr(self, "_watchdog", None)
+        if old is not None:
+            old.stop_flag.set()
+        thread = self._thread
+
+        def running() -> bool:
+            return (not self._stop_flag.is_set() and thread is not None
+                    and thread.is_alive())
+
+        self._watchdog = WatchdogThread(
+            self._watch_snap, self._watch_diagnose, self._watch_restart,
+            running, ProgressWatch(tuning.get))
+        self._watchdog.start()
+
+    def _watch_snap(self):
+        """What the watchdog sees now (read-only; runs on its thread)."""
+        from .watchdog import Snap
+        from .memory.d2r import EXPERIENCE, GOLD, GOLDBANK, LIFE
+        now = time.monotonic()
+        state = getattr(self, "state", None)
+        if (self._stop_flag.is_set() or self._pause_flag.is_set()
+                or state not in (State.TOWN_PREP, State.RUN_ROUTE,
+                                 State.BETWEEN_RUNS)
+                or self.is_user_control):
+            return Snap(now, False)
+        try:
+            if self.survival.out_of_game():
+                return Snap(now, False)
+        except Exception:
+            pass
+        d2r = getattr(self, "d2r", None)
+        p = d2r.player() if d2r is not None else None
+        if p is None:
+            return Snap(now, False)
+        st = p.stats or {}
+        xp = st.get(EXPERIENCE)
+        gold = (None if GOLD not in st and GOLDBANK not in st
+                else int(st.get(GOLD, 0) or 0) + int(st.get(GOLDBANK, 0) or 0))
+        nav = getattr(self, "mem_nav", None)
+        area = getattr(nav, "_area", None)
+        try:
+            rooms = sum(len(v) for v in list(
+                (getattr(nav, "visited", None) or {}).values()))
+        except Exception:                    # changed while counting
+            rooms = None
+        try:
+            items = getattr(self.stats, "items_picked", None)
+        except Exception:                    # no runner yet
+            items = None
+        try:
+            foe_life = sum(int((u.stats or {}).get(LIFE, 0) or 0)
+                           for u in d2r.hostiles(max_dist=40.0))
+        except Exception:
+            foe_life = None
+        return Snap(now, True, area, p.x, p.y, xp, gold, items, rooms,
+                    foe_life)
+
+    def _watch_facts(self, w) -> str:
+        from .memory.d2r_map import level_name
+        nav = getattr(self, "mem_nav", None)
+        s = w.prev
+        where = (f"{level_name(s.area)} at {s.x:.0f},{s.y:.0f}"
+                 if s is not None and s.x is not None else "?")
+        moved = w.moved_within()
+        obj = getattr(self, "objective", None)
+        try:
+            obj_text = obj.describe() if obj is not None else "none"
+        except Exception:
+            obj_text = str(obj)
+        panels = "?"
+        try:
+            from .memory import d2r_ui
+            ui = d2r_ui.UIState(self.d2r.src, self.d2r.module_base)
+            raw = ui.flags()
+            if d2r_ui.UIState._sane(raw):
+                names = [d2r_ui.NAMES[i] for i in d2r_ui.BLOCKING if raw[i]]
+                side = ui.side() or 0
+                if not names and side:
+                    names = ["a side panel"]
+                panels = ", ".join(names) or "none"
+        except Exception:
+            pass
+        try:
+            foes = len(self.d2r.hostiles(max_dist=40.0))
+        except Exception:
+            foes = "?"
+        step = getattr(getattr(self, "runner", None), "current_step_index",
+                       None)
+        return (f"{where}; stayed within {moved:.0f} units" if moved
+                is not None else f"{where}") + (
+            f"; last progress: {w.last_kind}; state "
+            f"{getattr(getattr(self, 'state', None), 'name', '?')}"
+            f"{'' if step is None else f' (route step {int(step) + 1})'}; "
+            f"objective: {obj_text}; nav goal {getattr(nav, 'last_goal', None)}"
+            f", last click {getattr(nav, 'last_click', None)}; panels open: "
+            f"{panels}; hostiles within 40: {foes}")
+
+    def _watch_diagnose(self, w) -> None:
+        """First alarm: say what can be seen and keep a screenshot. Runs
+        on the watchdog thread: reads only, sends no input."""
+        logger.warning("WATCHDOG: no progress for %.0f s -- %s",
+                       w.quiet_for(time.monotonic()), self._watch_facts(w))
+        town = getattr(self, "mem_town", None)
+        if town is not None and hasattr(town, "_save_shot"):
+            try:
+                town._save_shot("watchdog")
+            except Exception as exc:
+                logger.debug("watchdog screenshot failed: %s", exc)
+
+    def _watch_restart(self, w, pause_instead: bool) -> None:
+        """Second alarm: a new game, or a pause. The bot thread does it
+        (_loop): here the request is left and the pause flag set, so every
+        loop in the bot returns."""
+        why = (f"no progress for {w.quiet_for(time.monotonic()):.0f} s "
+               f"({self._watch_facts(w)})")
+        if pause_instead or not getattr(self.cfg, "auto_new_game", False):
+            logger.error("WATCHDOG: %s -- %s; pausing. Press [%s] to resume.",
+                         why, "restarts did not help" if pause_instead
+                         else "auto new game is off",
+                         self.cfg.keys.pause.upper())
+            self._watch_request = ("pause", why)
+        else:
+            self._watch_request = ("new_game", why)
+        self._pause_flag.set()
+
+    def _take_watch_request(self) -> bool:
+        """On the bot thread: carry out the watchdog's request. True when
+        there was one."""
+        req = self.__dict__.pop("_watch_request", None)
+        if req is None:
+            return False
+        kind, why = req
+        if kind == "pause":
+            self._pause_flag.clear()          # pause() sets it again
+            self.pause()
+            return True
+        logger.warning("WATCHDOG: starting a new game -- %s", why)
+        self._rejoin_reason = "the watchdog saw no progress"
+        self._chicken_deadline = None
+        self._chicken_cancelled = False
+        self._chicken_auto_game = True
+        if getattr(self, "survival", None) is not None:
+            self.survival.paused.set()
+        self._pause_flag.set()
+        self._transition(State.CHICKEN_COUNTDOWN)
+        return True
 
     def pause(self) -> None:
         if self.state is State.RUN_ROUTE:
@@ -1652,6 +1810,12 @@ class BotEngine:
     def _loop(self) -> None:
         tick = 0.05                     # 20 Hz
         while not self._stop_flag.is_set():
+            if getattr(self, "_watch_request", None) is not None:
+                try:
+                    self._take_watch_request()
+                except Exception as exc:
+                    logger.error("WATCHDOG: request failed: %s", exc)
+                continue
             if self._pause_flag.is_set() \
                     and self.state is not State.CHICKEN_COUNTDOWN:
                 time.sleep(0.1)
@@ -4688,9 +4852,11 @@ class BotEngine:
                     self.cfg.keys.pause.upper())
             else:
                 logger.info(
-                    "REJOIN: area cleared -- %d-second cancelable countdown "
+                    "REJOIN: %s -- %d-second cancelable countdown "
                     "to start a new game. Press [%s] to cancel, [%s] to "
                     "resume manually.",
+                    self.__dict__.pop("_rejoin_reason", None)
+                    or "area cleared",
                     int(self.cfg.chicken_countdown_sec),
                     self.cfg.keys.kill.upper(),
                     self.cfg.keys.pause.upper())
