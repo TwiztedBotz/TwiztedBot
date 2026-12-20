@@ -3159,7 +3159,17 @@ class MemNavigator:
             now = fn(lvl) or {}
         except Exception:
             return None
-        if level_no in now or (here, level_no) in _not_this_game:
+        if level_no in now:
+            _not_this_game.discard((here, level_no))   # read this game: fact
+            return None
+        if (here, level_no) in _not_this_game:
+            return None
+        if any(b == level_no for b, _k in _suggested_links(here)):
+            # the usual layout (the link tables) has it: not to be ruled
+            # out on links read before the level is set up. 2026-12-19
+            # 18:03-18:06 ET: in Great Marsh, Flayer Jungle not set up yet,
+            # this rule sent her back to Spider Forest, and Spider Forest
+            # sent her back -- 62 crossings each way in 3 minutes
             return None
         rule_out_link(here, level_no)
         hop = route_hop(here, level_no)

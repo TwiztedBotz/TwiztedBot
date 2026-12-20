@@ -80,6 +80,25 @@ def test_a_level_set_up_and_next_door_goes_first():
     assert N.route_hop(SPIDER, FLAYER) == (FLAYER, "walk")
 
 
+
+def test_the_usual_link_is_not_ruled_out_before_the_level_is_set_up():
+    """2026-12-19 18:03-18:06 ET: in Great Marsh, Flayer Jungle not set up
+    yet, its links read only Spider Forest; the rule sent her back to
+    Spider Forest, Spider Forest sent her back -- 62 crossings each way.
+    Great Marsh -> Flayer Jungle is the usual layout: kept."""
+    setup()
+    N._mem_links[MARSH] = {SPIDER: "walk"}
+    nav = types.SimpleNamespace(maps=types.SimpleNamespace(
+        level_links=lambda a: {SPIDER: "walk"}))
+    assert N.MemNavigator._set_up_way_first(nav, MARSH, FLAYER, 0x10) is None
+    assert N.route_hop(MARSH, FLAYER) == (FLAYER, "walk")
+    # and from Spider Forest the remembered-only link still gives way
+    nav.maps.level_links = lambda a: {75: "walk", MARSH: "walk"}
+    assert N.MemNavigator._set_up_way_first(nav, SPIDER, FLAYER, 0x10)
+    assert N.route_hop(SPIDER, FLAYER) == (MARSH, "walk")
+    assert N.route_hop(MARSH, FLAYER) == (FLAYER, "walk")   # no way back
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):
