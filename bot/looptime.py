@@ -22,7 +22,8 @@ logger = get_logger("timing")
 
 TOTALS: "defaultdict[str, float]" = defaultdict(float)
 COUNTS: "defaultdict[str, int]" = defaultdict(int)
-NAMES = {"walk": "walking", "path": "path maps", "map": "map reads"}
+NAMES = {"walk": "walking", "path": "path maps", "map": "map reads",
+         "town": "town trips", "tidy": "bag tidying"}
 
 
 def add(kind: str, secs: float, n: int = 1) -> None:
@@ -82,7 +83,8 @@ class Lap:
                  f"call{'s' if self.gn[k] != 1 else ''}"
                  + (f" ({self.gn['path_hit']} from cache)"
                     if k == "path" and self.gn.get("path_hit") else "")
-                 for k in ("walk", "path", "map") if k in self.g]
+                 for k in ("walk", "path", "map", "town", "tidy")
+                 if k in self.g]
         each = f" ({self.total / self.moves:.1f} s each)" if self.moves else ""
         line = (f"TIMING {self.name}: {self.total:.1f} s, {self.moves} "
                 f"moves{each} -- {parts}"

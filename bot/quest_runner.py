@@ -277,7 +277,18 @@ class QuestRunner:
                   in_town=None, stay: bool = False) -> bool:
         """Return to town (preferring a nearby Waypoint within X distance,
         otherwise opening a Town Portal), run the memory town routine (and
-        `in_town`), then return via portal or waypoint."""
+        `in_town`), then return via portal or waypoint. Timed
+        (bot/looptime.py, "town")."""
+        from . import looptime as _lt
+        t0 = time.perf_counter()
+        try:
+            return self._town_trip(why, force=force, in_town=in_town,
+                                   stay=stay)
+        finally:
+            _lt.add("town", time.perf_counter() - t0)
+
+    def _town_trip(self, why: str, force: bool = False,
+                   in_town=None, stay: bool = False) -> bool:
         town = getattr(self, "mem_town", None)
         nav = getattr(self, "mem_nav", None)
         if town is None or nav is None:
@@ -634,7 +645,12 @@ class QuestRunner:
                 (belt_now["mp"] == 0 and bag_now["mp"] > 0)
                 or (belt_now["hp"] == 0 and bag_now["hp"] > 0)))
             if not threats_present or urgent_refill:
-                town.field_tidy()
+                from . import looptime as _lt
+                t0 = time.perf_counter()
+                try:
+                    town.field_tidy()
+                finally:
+                    _lt.add("tidy", time.perf_counter() - t0)
                 inv2 = town.inv()
                 if inv2 is not None:
                     inv = inv2
@@ -839,8 +855,12 @@ class QuestRunner:
             skip_clear = self._skip_clearing_here(area)
             lap.mark("checks")
             threats = self.combat.scan_threats()
-            self.check_readiness(threats_present=bool(threats))
             lap.mark("threat scan")
+            # its own phase: it holds the town trips and the bag tidying it
+            # starts (2026-12-19: "threat scan" was 21% of exploring with
+            # those inside it)
+            self.check_readiness(threats_present=bool(threats))
+            lap.mark("readiness")
             if threats and self._smart_fights():
                 # fight or skip by reason (bot/engage.py): the groups not
                 # worth it are left alone for a few seconds, so the fight
