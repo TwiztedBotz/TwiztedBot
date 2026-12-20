@@ -23,7 +23,8 @@ logger = get_logger("timing")
 TOTALS: "defaultdict[str, float]" = defaultdict(float)
 COUNTS: "defaultdict[str, int]" = defaultdict(int)
 NAMES = {"walk": "walking", "path": "path maps", "map": "map reads",
-         "town": "town trips", "tidy": "bag tidying"}
+         "town": "town trips", "tidy": "bag tidying",
+         "prefetch": "path maps ahead during jumps"}
 
 
 def add(kind: str, secs: float, n: int = 1) -> None:
@@ -81,9 +82,12 @@ class Lap:
                           sorted(self.acc.items(), key=lambda kv: -kv[1]))
         inner = [f"{NAMES.get(k, k)} {self.g[k]:.1f} s in {self.gn[k]} "
                  f"call{'s' if self.gn[k] != 1 else ''}"
-                 + (f" ({self.gn['path_hit']} from cache)"
+                 + (f" ({self.gn['path_hit']} from cache"
+                    + (f", {self.gn['path_pre']} of them worked out during"
+                       f" the jump" if self.gn.get("path_pre") else "")
+                    + ")"
                     if k == "path" and self.gn.get("path_hit") else "")
-                 for k in ("walk", "path", "map", "town", "tidy")
+                 for k in ("walk", "path", "map", "prefetch", "town", "tidy")
                  if k in self.g]
         each = f" ({self.total / self.moves:.1f} s each)" if self.moves else ""
         line = (f"TIMING {self.name}: {self.total:.1f} s, {self.moves} "

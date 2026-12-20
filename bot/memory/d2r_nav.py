@@ -747,12 +747,14 @@ def erode(walk: np.ndarray) -> np.ndarray:
 _N8 = ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1))
 
 
-def distance_field(walk: np.ndarray, start: Cell, limit: int = 4000
-                   ) -> np.ndarray:
+def distance_field(walk: np.ndarray, start: Cell, limit: int = 4000,
+                   prefetch: bool = False) -> np.ndarray:
     """Steps from start (8-connected) to every reachable cell, -1 elsewhere.
     start is (cx, cy). Timed (bot/looptime.py, "path"). The same ground
     and start give the same answer: the last few are kept (read-only), so a
-    step that asks again gets it at once ("from cache" in TIMING lines)."""
+    step that asks again gets it at once ("from cache" in TIMING lines).
+    prefetch: worked out ahead, during a teleport's jump (timed as
+    "prefetch"; "N worked out during the jump" when a step uses it)."""
     t0 = time.perf_counter()
     try:
         try:
@@ -765,21 +767,44 @@ def distance_field(walk: np.ndarray, start: Cell, limit: int = 4000
             hit = _DF_CACHE.get(key)
             if hit is not None:
                 _DF_CACHE.move_to_end(key)
+                if prefetch:
+                    return hit
                 _looptime.add("path_hit", 0.0)
+                if key in _PREFETCHED:
+                    del _PREFETCHED[key]
+                    _PRE_STATS[1] += 1
+                    _looptime.add("path_pre", 0.0)
                 return hit
         out = _distance_field(walk, start, limit)
+        if not prefetch:
+            _LAST_DF_SEC[0] = time.perf_counter() - t0
         if key is not None:
             out.setflags(write=False)
             _DF_CACHE[key] = out
             while len(_DF_CACHE) > _DF_CACHE_MAX:
                 _DF_CACHE.popitem(last=False)
+            if prefetch:
+                _PREFETCHED[key] = None
+                _PRE_STATS[0] += 1
+                while len(_PREFETCHED) > _DF_CACHE_MAX:
+                    _PREFETCHED.popitem(last=False)
         return out
     finally:
-        _looptime.add("path", time.perf_counter() - t0)
+        _looptime.add("prefetch" if prefetch else "path",
+                      time.perf_counter() - t0)
 
 
 _DF_CACHE: "OrderedDict[tuple, np.ndarray]" = OrderedDict()
 _DF_CACHE_MAX = 8
+
+# Path maps worked out while a teleport is in the air (Nav._prefetch_landing):
+# the bot only waits for the jump then (0.23-0.45 s), and the next step asks
+# for the path map from the cell she lands on. Keys made that way, and how
+# many were made / used, for the TIMING and teleport lines.
+_PREFETCHED: "OrderedDict[tuple, None]" = OrderedDict()
+_PRE_STATS = [0, 0]              # made, used
+_LAST_DF_SEC = [0.0]             # the last path map worked out for a step
+PREFETCH_MAX_SEC = 0.15          # slower than this: none during a jump
 
 
 def _distance_field(walk: np.ndarray, start: Cell, limit: int = 4000
@@ -3037,6 +3062,7 @@ class MemNavigator:
             return NavResult("no_map", detail="player outside loaded rooms")
         walk = self._only_levels(m, self._walk_grid(m, start), start,
                                  level_no)
+        self._recipe = ("only", level_no)
         dist = distance_field(walk, start)
         inside = (m.level == level_no) & (dist > 0)
         if not inside.any() or int((dist >= 0).sum()) < 25:
@@ -3217,12 +3243,14 @@ class MemNavigator:
             return NavResult("no_map", detail="player outside loaded rooms")
         walk = self._walk_grid(m, start)
         stay = self.target_area
+        self._recipe = ("plain",)
         if (stay is not None and self._area == stay
                 and getattr(m, "level", None) is not None):
             gcell = m.cell(*goal)
             g_in_stay = (gcell is None
                          or int(m.level[gcell[1], gcell[0]]) == stay)
             if g_in_stay:
+                self._recipe = ("stay", stay)
                 stay_walk = walk & (m.level == stay)
                 stay_walk[start[1], start[0]] = True
                 stay_dist = distance_field(stay_walk, start)
@@ -3643,13 +3671,20 @@ class MemNavigator:
             sx, sy = self._avoid_portal_click(sx, sy, p, why)
             self.input.click(sx, sy, button="left")
         t_click = time.monotonic()
-        moved = self._wait_arrival(p.x, p.y, wp, teleport, why=why)
+        pre = ((lambda: self._prefetch_landing(m, goal_c))
+               if teleport and goal_c is not None else None)
+        moved = self._wait_arrival(p.x, p.y, wp, teleport, why=why,
+                                   prefetch=pre)
+        q = self.r.player()
         if not teleport:
             self._note_pace(moved, time.monotonic() - t_click)
         else:
-            self._note_teleport(moved, getattr(self, "_tele_landed", None))
+            on_aim = None
+            if q is not None and goal_c is not None:
+                on_aim = m.cell(q.x, q.y) == tuple(goal_c)
+            self._note_teleport(moved, getattr(self, "_tele_landed", None),
+                                on_aim)
         level = self._area if self._area is not None else -1
-        q = self.r.player()
         if q is not None:
             self._mark(level, q.x, q.y, 1.0)
         if moved < STUCK_MOVE:
@@ -3668,9 +3703,37 @@ class MemNavigator:
         self.stuck = 0
         return NavResult("moved", moved=True, detail=why, target=wp)
 
+    def _prefetch_landing(self, m: LocalMap, cell: Cell) -> None:
+        """While the teleport is in the air: the path map the next step
+        will ask for if she lands on the cell aimed at and the map stays
+        the same -- the same ground as the step that sent her (move_toward
+        or goto_level, self._recipe). Kept in the path-map cache; nothing
+        else changes. dist/tuning.json "nav.prefetch_paths": 0 turns it
+        off."""
+        if not tuning.get("nav.prefetch_paths", 1):
+            return
+        rec = getattr(self, "_recipe", None)
+        if rec is None or _LAST_DF_SEC[0] > PREFETCH_MAX_SEC:
+            return
+        cx, cy = cell
+        if not (0 <= cx < m.w and 0 <= cy < m.h):
+            return
+        walk = self._walk_grid(m, cell)
+        if rec[0] == "stay":
+            if getattr(m, "level", None) is None:
+                return
+            walk = walk & (m.level == rec[1])
+            walk[cy, cx] = True
+        elif rec[0] == "only":
+            walk = self._only_levels(m, walk, cell, rec[1])
+        distance_field(walk, cell, prefetch=True)
+
     def _wait_arrival(self, x0: float, y0: float, wp, teleport: bool,
-                      why: str = "") -> float:
-        """Poll the player until it reaches the click point or stops."""
+                      why: str = "", prefetch=None) -> float:
+        """Poll the player until it reaches the click point or stops.
+        prefetch: work for the first 0.08 s, while she cannot have moved
+        yet (a teleport's jump is seen 0.23 s after the cast at the
+        earliest); the wait is the same unless it takes longer."""
         started = time.monotonic()
         deadline = started + (0.6 if teleport else 2.2)
         last = (x0, y0)
@@ -3689,7 +3752,17 @@ class MemNavigator:
             arrive_dist = max(arrive_dist, total * left)
         self._last_wait_threat = False
         self._tele_landed = None
-        self.sleep(0.08)
+        if prefetch is not None:
+            try:
+                prefetch()
+            except Exception as exc:
+                logger.debug("nav: path map ahead of the jump failed: %s",
+                             exc)
+            left = 0.08 - (time.monotonic() - started)
+            if left > 0:
+                self.sleep(left)
+        else:
+            self.sleep(0.08)
         while time.monotonic() < deadline and not self.interrupted():
             q = self.r.player()
             if q is None:
@@ -3721,22 +3794,31 @@ class MemNavigator:
 
     TELE_EVERY = 20                # teleports between summary lines
 
-    def _note_teleport(self, moved: float, landed) -> None:
+    def _note_teleport(self, moved: float, landed, on_aim=None) -> None:
         """How teleports went, every TELE_EVERY casts: how many moved her,
-        and after how long the jump was seen."""
-        acc = self.__dict__.setdefault("_tele_acc", [0, 0, []])
+        after how long the jump was seen, how many landed on the cell aimed
+        at, and how many path maps worked out during the jump were used."""
+        acc = self.__dict__.setdefault("_tele_acc", [0, 0, [], 0])
+        if len(acc) < 4:
+            acc.append(0)
         acc[0] += 1
         if moved >= STUCK_MOVE:
             acc[1] += 1
         if landed is not None:
             acc[2].append(landed)
+        if on_aim:
+            acc[3] += 1
         if acc[0] >= self.TELE_EVERY:
             ts = sorted(acc[2])
-            logger.info("nav: teleport -- %d casts, %d moved her; jump seen "
-                        "after %s s (median %s)", acc[0], acc[1],
+            logger.info("nav: teleport -- %d casts, %d moved her, %d landed "
+                        "on the cell aimed at; jump seen after %s s (median "
+                        "%s); path maps worked out during the jump: %d, used "
+                        "on landing: %d", acc[0], acc[1], acc[3],
                         "%.2f-%.2f" % (ts[0], ts[-1]) if ts else "-",
-                        "%.2f" % ts[len(ts) // 2] if ts else "-")
-            acc[:] = [0, 0, []]
+                        "%.2f" % ts[len(ts) // 2] if ts else "-",
+                        _PRE_STATS[0], _PRE_STATS[1])
+            acc[:] = [0, 0, [], 0]
+            _PRE_STATS[:] = [0, 0]
 
     def _log_no_progress(self, m, p, wp, teleport: bool, force_wall: bool,
                          why: str) -> None:
