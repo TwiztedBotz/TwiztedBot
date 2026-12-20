@@ -2565,6 +2565,8 @@ class BotEngine:
             return False
         stage = self._quest_stage(obj.quest)
         if stage is None:
+            self._quest_why(obj.quest, None, "no stage to work on (the "
+                            "script says done) -- exploring")
             self._plan_objective()
             return False
         if stage.kind == "use":
@@ -2615,7 +2617,12 @@ class BotEngine:
             return self._quest_portal(obj.quest, stage, portal)
         mine = [o for o in seen if o.cls in stage.objects]
         if not mine:
-            return self._quest_locate(obj.quest, stage, p)
+            acted = self._quest_locate(obj.quest, stage, p)
+            if not acted:
+                self._quest_why(obj.quest, stage, "not loaded, and no way "
+                                "to it from memory (placement, middle of the "
+                                "level, branch ends) -- exploring")
+            return acted
         if stage.boss_first and self._quest_boss_first(obj.quest, stage, p):
             return True
         if stage.portal and stage.name == "stones":
@@ -2631,7 +2638,13 @@ class BotEngine:
         todo = [o for o in mine if o.mode == 0
                 and tries[1].get(o.id, 0) < self.QUEST_OBJECT_TRIES]
         if not todo:
-            return self._quest_all_used(obj.quest, stage, mine, tries)
+            acted = self._quest_all_used(obj.quest, stage, mine, tries)
+            if not acted:
+                self._quest_why(obj.quest, stage, "every %s in sight used or "
+                                "given up (modes %s) -- exploring" % (
+                                    "/".join(str(c) for c in stage.objects),
+                                    sorted({o.mode for o in mine})))
+            return acted
         o = todo[0]
         d = math.hypot(o.x - p.x, o.y - p.y)
         from .memory.d2r_objects import CLICK_RANGE
@@ -3050,6 +3063,21 @@ class BotEngine:
         logger.warning("QUEST: %s -- %s: nothing came (%d/%d)", quest,
                        stage.note, tries[1][o.id], self.QUEST_OBJECT_TRIES)
         return True
+
+    def _quest_why(self, quest, stage, why: str) -> None:
+        """Say once (per game, quest and stage) why the quest step left
+        the work to the explorer. 2026-12-19 19:58-19:59 ET, Travincal:
+        with Khalim's Will made, the bot swept rooms for a minute and a
+        half and never went to the Compelling Orb -- placed in memory at
+        5456,1171 -- and nothing in the log said why."""
+        key = (getattr(getattr(self, "mem_nav", None), "_game", None), quest,
+               getattr(stage, "name", None), why)
+        said = self.__dict__.setdefault("_quest_why_said", set())
+        if key in said:
+            return
+        said.add(key)
+        logger.info("QUEST: %s%s -- %s", quest,
+                    f" ({stage.name})" if stage is not None else "", why)
 
     def _quest_locate(self, quest, stage, p) -> bool:
         """The stage's object is not loaded: find it from memory. Its
