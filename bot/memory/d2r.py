@@ -669,8 +669,17 @@ class D2RReader:
         self._player_addr, self._side = addr, u.side
         return u
 
+    SKILLS_MAX_AGE = 1.0      # s: the reader process's skill list is used
+
     def skills(self) -> Optional[set]:
-        """Skill ids the player has (None if the list cannot be read)."""
+        """Skill ids the player has (None if the list cannot be read).
+        While the reader process runs, its list when at most SKILLS_MAX_AGE
+        old (memory/world_child.py, SKILLS_EVERY): a skill learned a moment
+        ago shows up within a second."""
+        ws = getattr(self, "_world_skills", None)
+        if ws is not None and getattr(self, "world_live", False):
+            if time.monotonic() - ws[0] <= self.SKILLS_MAX_AGE:
+                return set(ws[1])
         p = self.player()
         if p is None:
             return None
