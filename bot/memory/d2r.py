@@ -890,14 +890,17 @@ class D2RReader:
         # str 0, dex 0, resists 0, no gear) was read as the merc, alive, and
         # the town trip "to resurrect it" did not go to Asheara. The hired
         # merc carries hireling stats (Desert Guard: str 152-159, dex
-        # 109-115, read 14:55, 19:16 and 20:27 ET). Without such a unit,
-        # only one of the class we hired (merc_cls_hint) is taken: a copy
-        # of the unit may hold its life bar alone.
+        # 109-115, read 14:55, 19:16 and 20:27 ET); its unit id is kept
+        # while it lives, so a copy of it holding only its life bar (or its
+        # body) is still known -- never by class: a character who hired an
+        # Iron Wolf would take Asheara's for its own (user, 20:38 ET: "if
+        # another character or class hires a iron wolf").
         hired = [u for u in found if (u.stats or {}).get(STAT_STRENGTH)]
-        if not hired:
-            hint = getattr(self, "merc_cls_hint", None)
-            # no merc hired yet (nothing known): as before, any
-            hired = [u for u in found if hint is None or u.cls == hint]
+        if hired:
+            self._merc_id = hired[0].id
+        else:
+            mid = getattr(self, "_merc_id", None)
+            hired = [u for u in found if mid is not None and u.id == mid]
         found = hired
         if not found:
             return None

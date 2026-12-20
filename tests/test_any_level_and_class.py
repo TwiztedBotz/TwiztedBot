@@ -421,7 +421,7 @@ def test_merc_hp_scale_mismatch_fixed():
     g.unit(0, 0, 1, 1, 5, 5000, 5000, SIDE, PLAYER_STATS)
     g.unit(50, 1, 338, 99, 1, 5002, 5002, SIDE,
            base_stats={6: fp(128), 172: 2},
-           full_stats={6: fp(2497), 7: fp(2497), 172: 2})
+           full_stats={0: 150, 6: fp(2497), 7: fp(2497), 172: 2})
     r = d2r.D2RReader(g, MB)
     m = r.merc()
     assert m is not None and m.stats[6] == 2497 and m.stats[7] == 2497
@@ -432,7 +432,7 @@ def test_merc_hp_scale_mismatch_fixed():
     g2.unit(0, 0, 1, 1, 5, 5000, 5000, SIDE, PLAYER_STATS)
     g2.unit(50, 1, 338, 99, 1, 5002, 5002, SIDE, {6: fp(128), 172: 2})
     g2.unit(51, 1, 338, 99, 1, 5002, 5002, OTHER_SIDE,
-            {6: fp(2497), 7: fp(2497), 172: 2})
+            {0: 150, 6: fp(2497), 7: fp(2497), 172: 2})
     r2 = d2r.D2RReader(g2, MB)
     assert d2r.D2RTelemetry(r2).read_merc() == 100.0
 
@@ -441,6 +441,7 @@ def test_merc_hp_scale_mismatch_fixed():
     g3.unit(0, 0, 1, 1, 5, 5000, 5000, SIDE, PLAYER_STATS)
     g3.unit(50, 1, 338, 99, 1, 5002, 5002, SIDE, {6: fp(128), 172: 2})
     r3 = d2r.D2RReader(g3, MB)
+    r3._merc_id = 99          # seen with its hireling stats before
     assert d2r.D2RTelemetry(r3).read_merc() == 100.0
 
 

@@ -3899,12 +3899,6 @@ class BotEngine:
             return self._merc_cache[1]
         town = getattr(self, "mem_town", None)
         st = None
-        reader = getattr(self, "d2r", None)
-        if reader is not None:
-            try:
-                reader.merc_cls_hint = (self._progress().merc or {}).get("cls")
-            except Exception:
-                pass
         if town is not None:
             try:
                 st = town.merc_status()

@@ -60,19 +60,26 @@ def test_a_hireling_for_hire_in_town_is_not_the_merc():
     """2026-12-19 20:24 ET, Kurast Docks, the merc dead: an Iron Wolf for
     hire (level 34, str 0, dex 0, resists 0, no gear) was read as the merc,
     alive, and the town trip to resurrect it skipped Asheara. The hired
-    merc carries hireling stats (Desert Guard: str 158, dex 114)."""
+    merc carries hireling stats (Desert Guard: str 158, dex 114). And never
+    by class (user, 20:38 ET): a character with a hired Iron Wolf is shown
+    here -- Asheara's Iron Wolves stand right by him."""
     from tests.fake_d2r import FakeGame, MB, PLAYER_STATS, SIDE, fp
     g = FakeGame()
     g.unit(0, 0, 1, 1, 5, 5000, 5000, SIDE, PLAYER_STATS)
     g.unit(50, 1, 359, 77, 1, 5030, 5093, SIDE,
-           {6: fp(128), 7: fp(128), 12: 34})
+           {6: fp(128), 7: fp(128), 12: 34})          # for hire, in town
     r = d2r.D2RReader(g, MB)
-    r.merc_cls_hint = 338                    # a Desert Guard was hired
-    assert r.merc() is None
+    assert r.merc() is None                            # nothing hired / dead
     assert d2r.D2RTelemetry(r).read_merc() == -1.0
-    # the Desert Guard's copy holding only its life bar is still ours
-    g.unit(51, 1, 338, 99, 1, 5002, 5002, SIDE, {6: fp(128), 172: 2})
-    r2 = d2r.D2RReader(g, MB)
-    r2.merc_cls_hint = 338
-    m = r2.merc()
-    assert m is not None and m.cls == 338
+    # our own Iron Wolf, alive: hireling stats
+    g.unit(51, 1, 359, 99, 1, 5002, 5002, SIDE,
+           {0: 120, 2: 90, 6: fp(128), 7: fp(700), 12: 56})
+    m = r.merc()
+    assert m is not None and m.id == 99
+    # ...then only its life bar readable: still ours, by its id
+    g.unit(51, 1, 359, 99, 1, 5002, 5002, SIDE, {6: fp(128), 172: 2})
+    m = r.merc()
+    assert m is not None and m.id == 99
+    # ...and gone (dead, no unit): Asheara's Iron Wolf is not taken for it
+    g.unit(51, 1, 359, 99, 1, 5002, 5002, 0, {6: fp(128), 172: 2})
+    assert r.merc() is None
