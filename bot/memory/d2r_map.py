@@ -275,7 +275,29 @@ class MapReader:
         the wrong level: on 2026-11-26 Sparky's Act 4/5 town and fields were
         logged as Kurast Docks and Frozen River. When the fresh number
         disagrees with the cache, or the act changes, every cached map read
-        is dropped."""
+        is dropped.
+
+        While the reader process runs (memory/world_proc.py) its number is
+        used when it is fresh and was read in the Room1 she stands in now
+        -- a room lies in one level, so it is that level: two reads here
+        instead of five (area() was 3% of the bot thread, PROFILE
+        2026-12-19 19:14 MT)."""
+        wa = getattr(self.r, "_world_area", None)
+        if wa is not None and getattr(self.r, "world_live", False):
+            import time as _time
+            if _time.monotonic() - wa[0] <= getattr(
+                    self.r, "WORLD_MAX_AGE", 0.12):
+                try:
+                    room1 = self.player_room1()
+                except Exception:
+                    room1 = None
+                if room1 and room1 == wa[2]:
+                    no = wa[1]
+                    act = act_of(no)
+                    if self._last_act is not None and act != self._last_act:
+                        self.reset()
+                    self._last_act = act
+                    return no
         try:
             addr = self.level_addr() or 0
             if not addr:
@@ -612,13 +634,28 @@ class MapReader:
             self._coll_cache[key] = grid
         return rect, grid
 
+    WORLD_MAP_MAX_AGE = 0.4   # s: the reader process's map is used this fresh
+
     def local_map(self) -> Optional[LocalMap]:
-        """Collision around the player, read from memory. Timed
-        (bot/looptime.py, "map")."""
+        """Collision around the player: the reader process's reading when
+        it is fresh and of the room she stands in (memory/world_map.py),
+        else read here. Timed (bot/looptime.py, "map")."""
         import time as _time
         from .. import looptime
         t0 = _time.perf_counter()
         try:
+            wm = getattr(self.r, "_world_map", None)
+            if wm is not None and getattr(self.r, "world_live", False) \
+                    and _time.monotonic() - wm[0] <= self.WORLD_MAP_MAX_AGE:
+                room1 = self.player_room1()
+                if room1 is not None and room1 == wm[2]:
+                    self.r._world_map_used = getattr(
+                        self.r, "_world_map_used", 0) + 1
+                    from .world_map import copy_map
+                    return copy_map(wm[1])
+            if getattr(self.r, "world_live", False):
+                self.r._world_map_missed = getattr(
+                    self.r, "_world_map_missed", 0) + 1
             return self._local_map()
         finally:
             looptime.add("map", _time.perf_counter() - t0)

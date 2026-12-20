@@ -49,6 +49,10 @@ def read_round(reader, wanted):
 
 
 INV_EVERY = 4                 # rounds between inventory readings
+# rounds between skill-list readings (about 0.4 s at 22 rounds/s): the list
+# is ~60 reads and changes only when a skill is learned. The bot read it on
+# every has_skill() -- 1-3% of its thread (PROFILE 2026-12-19 19:10-19:14 MT)
+SKILLS_EVERY = 9
 
 
 def child_main(pid: int, module_base: int, screen, conn,
@@ -59,15 +63,21 @@ def child_main(pid: int, module_base: int, screen, conn,
     text). extra: {"player": (read_at, unit or None), "inv": (read_at,
     Inventory or None), "phases": {...}}. Times are this process's
     monotonic clock; the bot only uses differences between them. Ends when
-    the bot's end of the pipe closes."""
+    the bot's end of the pipe closes. extra["map"]: (read_at, ("map",
+    packed) | ("same", (room1, hash)) | ("none", room1)) every 0.2 s
+    (memory/world_map.py). extra["area"]: (read_at, level number, the
+    player's Room1) every round; extra["skills"]: (read_at, skill ids or
+    None) every SKILLS_EVERY rounds."""
     _no_log_file()
     try:
         from .process import ProcessHandle
         from .d2r import D2RReader
         from .d2r_items import Inventory
+        from .world_map import MapPacker
         handle = ProcessHandle(pid, "D2R.exe")
         reader = D2RReader(handle, module_base, int(screen[0]),
                            int(screen[1]))
+        packer = MapPacker(reader)
     except Exception as exc:                   # access denied, game gone
         try:
             conn.send(("error", f"{type(exc).__name__}: {exc}"))
@@ -113,6 +123,26 @@ def child_main(pid: int, module_base: int, screen, conn,
             except Exception:
                 extra["inv"] = (time.monotonic(), None)
             phases["inv"] = time.monotonic() - t2
+        ta = time.monotonic()
+        try:
+            room1 = packer.maps.player_room1()
+            extra["area"] = (time.monotonic(), packer.maps.area(), room1)
+        except Exception:
+            pass
+        if n % SKILLS_EVERY == 1:
+            try:
+                extra["skills"] = (time.monotonic(), reader.skills())
+            except Exception:
+                pass
+        phases["area"] = time.monotonic() - ta
+        t25 = time.monotonic()
+        try:
+            got = packer.maybe(t25)
+        except Exception:
+            got = ("none", None)
+        if got is not None:
+            extra["map"] = (t25, got)
+            phases["map"] = time.monotonic() - t25
         t3 = time.monotonic()
         try:
             conn.send(("units", t3, out, t3 - t0, extra))

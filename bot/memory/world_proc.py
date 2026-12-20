@@ -66,6 +66,8 @@ class WorldProcess:
         self.phases: Dict[str, float] = {}
         self.phase_n: Dict[str, int] = {}
         self.phase_units = 0
+        self.maps_new = 0
+        self.maps_same = 0
 
     # ---- control -----------------------------------------------------------
     def start(self) -> None:
@@ -126,6 +128,15 @@ class WorldProcess:
         iv = extra.get("inv")
         if iv is not None and iv[1] is not None:
             self.r._world_inv = (stamp_of(iv[0]), iv[1])
+        mp_ = extra.get("map")
+        if mp_ is not None:
+            self._take_map(stamp_of(mp_[0]), mp_[1])
+        ar = extra.get("area")
+        if ar is not None and ar[1]:
+            self.r._world_area = (stamp_of(ar[0]), int(ar[1]), ar[2])
+        sk = extra.get("skills")
+        if sk is not None and sk[1] is not None:
+            self.r._world_skills = (stamp_of(sk[0]), frozenset(sk[1]))
         for name, sec in (extra.get("phases") or {}).items():
             if name == "units":
                 self.phase_units += int(sec)
@@ -149,6 +160,28 @@ class WorldProcess:
         self.read_sec += float(seconds)
         return n
 
+    def _take_map(self, stamp: float, got) -> None:
+        """The local map from the reader (memory/world_map.py) into
+        reader._world_map = (stamp, LocalMap, room1, hash)."""
+        kind, data = got
+        if kind == "map":
+            from .world_map import unpack_map
+            try:
+                lm = unpack_map(data)
+            except Exception:
+                self.errors += 1
+                return
+            self.r._world_map = (stamp, lm, data.get("room1"), data["hash"])
+            self.maps_new += 1
+        elif kind == "same":
+            room1, h = data
+            cur = getattr(self.r, "_world_map", None)
+            if cur is not None and cur[3] == h:
+                self.r._world_map = (stamp, cur[1], room1, h)
+                self.maps_same += 1
+        else:
+            self.r._world_map = None
+
     def summary(self, window: float) -> str:
         n = max(1, self.batches)
         names = {1: "monsters", 2: "objects", 4: "items", 0: "players"}
@@ -160,7 +193,7 @@ class WorldProcess:
         mid = ages[len(ages) // 2] if ages else 0.0
         parts = ", ".join(
             f"{name} {1000.0 * self.phases[name] / max(1, self.phase_n[name]):.0f}"
-            for name in ("scan", "stats", "player", "inv")
+            for name in ("scan", "stats", "player", "inv", "area", "map")
             if name in self.phases)
         return (f"WORLD (process): {self.batches / max(window, 1e-6):.0f} "
                 f"readings/s, {1000.0 * self.read_sec / n:.0f} ms of reading "
@@ -168,7 +201,11 @@ class WorldProcess:
                 f"{self.phase_units / n:.0f} units), "
                 f"{1000.0 * self.unpack_sec / n:.1f} ms "
                 f"to unpack here, {1000.0 * mid:.0f} ms old on arrival "
-                f"({what or 'nothing asked for'}), {self.errors} errors")
+                f"({what or 'nothing asked for'}), {self.errors} errors; "
+                f"local map: {self.maps_new} new, {self.maps_same} unchanged"
+                f", {getattr(self.r, '_world_map_used', 0)} used by the bot, "
+                f"{getattr(self.r, '_world_map_missed', 0)} read by the bot "
+                f"itself (old or another room)")
 
     def _run(self) -> None:
         conn = self._conn
@@ -224,6 +261,9 @@ class WorldProcess:
                     self.phases.clear()
                     self.phase_n.clear()
                     self.phase_units = 0
+                    self.maps_new = self.maps_same = 0
+                    self.r._world_map_used = 0
+                    self.r._world_map_missed = 0
         except (EOFError, OSError) as exc:
             if not self._halt.is_set():
                 self.error = f"pipe closed: {exc}"
