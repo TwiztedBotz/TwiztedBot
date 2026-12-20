@@ -156,7 +156,10 @@ def find_menu(bgr: np.ndarray, near: Optional[Tuple[int, int]] = None,
         min_rect = 0.85 if thr <= 28 else 0.78
         for c in cnts:
             x, y, w, h = cv2.boundingRect(c)
-            if not (90 <= w <= 360 and 80 <= h <= 420):
+            # up to 520 wide: Asheara's menu with "Resurrect Emilio: 22680"
+            # was 362 px (2026-12-19 19:09 ET) and the old 360 limit threw
+            # it away -- the merc was not resurrected
+            if not (90 <= w <= 520 and 80 <= h <= 420):
                 continue
             rect = cv2.contourArea(c) / float(w * h)
             loose = False
@@ -1196,8 +1199,7 @@ class MemTown:
                 if menu is None:
                     continue
                 img = self._grab()
-                found = find_menu(img, near=(int(sx), int(sy))) \
-                    if img is not None else None
+                found = self._menu_on_screen(img, sx, sy, menu)
             if menu is None:
                 # greeting or quest speech instead of a menu: end it, retry
                 logger.info("TOWN: %s is talking (no menu yet, try %d)",
@@ -1244,7 +1246,7 @@ class MemTown:
                 self.sleep(0.06)
                 img = self._grab()
                 if img is not None:
-                    menu = find_menu(img, near=(int(sx), int(sy)))
+                    menu = self._menu_on_screen(img, sx, sy)
             if menu is None:
                 # an NPC with news may start talking at once: no menu
                 logger.info("TOWN: no menu after clicking %s (try %d) -- "
@@ -2110,6 +2112,28 @@ class MemTown:
         self._merc_view_at = None
         return done
 
+    def _menu_on_screen(self, img, sx: float, sy: float, mem=None):
+        """The NPC menu on screen: near the NPC first; when memory says a
+        menu is up (`mem`, or read now), anywhere on screen with exactly
+        that many lines. 2026-12-19 19:09 ET: Asheara's menu was open
+        (memory and screenshot: Talk / Resurrect Emilio: 22680 / Hire /
+        Trade / Cancel), drawn near the middle of the screen 580 px from
+        her -- outside the 420 px "near the NPC" window -- and the merc was
+        not resurrected."""
+        if img is None:
+            return None
+        menu = find_menu(img, near=(int(sx), int(sy)))
+        if menu is not None:
+            return menu
+        if mem is None:
+            try:
+                mem = self.npc_menu()
+            except Exception:
+                mem = None
+        if mem is None or not getattr(mem, "options", None):
+            return None
+        return find_menu(img, near=None, expect_lines=len(mem.options) + 1)
+
     def revive_merc(self, report: "TownReport") -> bool:
         """Resurrect a dead merc at the act's mercenary NPC. The menu line
         is found by trying the lines between Talk and Cancel and checking
@@ -2143,8 +2167,7 @@ class MemTown:
             while time.monotonic() < end and menu is None:
                 img = self._grab()
                 if img is not None:
-                    menu = find_menu(img, near=(int(sx), int(sy)),
-                                     expect_lines=len(mem.options) + 1)
+                    menu = self._menu_on_screen(img, sx, sy, mem)
                 if menu is None:
                     self.sleep(0.1)
             logger.info("TOWN: %s's menu is open in memory (%s) -- %s on "
@@ -3120,7 +3143,7 @@ class MemTown:
                 self.sleep(0.06)
                 img = self._grab()
                 if img is not None:
-                    menu = find_menu(img, near=(int(sx), int(sy)))
+                    menu = self._menu_on_screen(img, sx, sy)
             if menu is None:
                 self.close_panels()
                 continue
