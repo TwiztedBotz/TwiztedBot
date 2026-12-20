@@ -3654,8 +3654,64 @@ class MemNavigator:
                     break
         return sx, sy
 
+    PANEL_CHECK_EVERY = 0.5        # s between reads of the game's UI flags
+
+    def _clear_panels(self) -> bool:
+        """Close any panel or menu open over the game world before a click:
+        with one open the view shifts and clicks land beside their target
+        (or on the panel). 2026-12-19 21:27-21:53 ET, River of Flame: the
+        quest log stood open on the left half for 25 min; teleports moved
+        her on 5-8 of 20 casts, then she walked back and forth over 7 units
+        and 36 runs found nothing -- the UI flags said "left: true" all the
+        while. Read from memory (d2r_ui.py) at most every PANEL_CHECK_EVERY
+        s; Space closes panels, Esc the game menu. True when one was
+        closed."""
+        now = time.monotonic()
+        if now - getattr(self, "_panel_checked_at", 0.0) < \
+                self.PANEL_CHECK_EVERY:
+            return False
+        self._panel_checked_at = now
+        try:
+            ui = getattr(self, "_ui", None)
+            if ui is None:
+                from .d2r_ui import UIState
+                base = getattr(self.r, "module_base", None)
+                src = getattr(self.r, "src", None)
+                if not base or src is None:
+                    return False
+                ui = self._ui = UIState(src, base)
+            from . import d2r_ui
+            raw = ui.flags()
+            side = ui.side()
+        except Exception as exc:
+            logger.debug("nav: UI flags unreadable: %s", exc)
+            return False
+        if not d2r_ui.UIState._sane(raw) or side is None or side > 3:
+            return False
+        open_ = [d2r_ui.NAMES[i] for i in d2r_ui.BLOCKING if raw[i]]
+        if not open_:
+            # a panel the flags do not name yet (cube, mercenary, ...)
+            open_ = [f"a panel on the {h} half" for bit, h in (
+                (d2r_ui.SIDE_LEFT, "left"), (d2r_ui.SIDE_RIGHT, "right"))
+                if side & bit]
+        if not open_:
+            return False
+        key = "esc" if raw[d2r_ui.ESC_MENU] else "space"
+        logger.info("UI: %s open while moving in %s -- closing it (%s)",
+                    ", ".join(open_), level_name(self._area), key)
+        try:
+            self.input.press_key(key)
+            self.sleep(0.15)
+        except Exception as exc:
+            logger.debug("nav: closing panels failed: %s", exc)
+            return False
+        self.__dict__["_panels_closed"] = \
+            self.__dict__.get("_panels_closed", 0) + 1
+        return True
+
     def _go(self, m: LocalMap, p, wp: Tuple[float, float], why: str
             ) -> NavResult:
+        self._clear_panels()
         sx, sy = self.r.world_to_screen(wp[0], wp[1], p.x, p.y)
         dist = math.hypot(wp[0] - p.x, wp[1] - p.y)
         start = m.cell(p.x, p.y)
