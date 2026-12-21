@@ -1,10 +1,11 @@
 from pathlib import Path
 from PIL import Image
 
-SRC_DIR = Path(r"dist\templates\Rejoin resources")
+ROOT_DIR = Path(__file__).resolve().parent
+SRC_DIR = ROOT_DIR / "dist" / "templates" / "Rejoin resources"
 OUT_DIRS = [
-    Path(r"templates\ui"),
-    Path(r"dist\templates\ui"),
+    ROOT_DIR / "templates" / "ui",
+    ROOT_DIR / "dist" / "templates" / "ui",
 ]
 
 # Coordinates formatted as (left, top, right, bottom) for 1920x1080

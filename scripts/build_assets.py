@@ -10,10 +10,6 @@ from typing import Iterable, List, Tuple
 import cv2
 import numpy as np
 
-DEFAULT_SRC = (
-    r"<local-path>"
-    r"7cf0a960341b\.user_uploaded\media_1795265850989_2e3ae35a.jpg"
-)
 ASSETS_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets"
 )
@@ -171,7 +167,7 @@ def _pack_ico(crop_bgr: np.ndarray, out_path: str, sizes: Iterable[int] = (16, 3
         fh.write(payload)
 
 
-def main(src_path: str = DEFAULT_SRC) -> None:
+def main(src_path: str) -> None:
     if not os.path.isfile(src_path):
         raise FileNotFoundError(f"Source artwork not found: {src_path}")
     src = cv2.imread(src_path, cv2.IMREAD_COLOR)
@@ -198,5 +194,6 @@ def main(src_path: str = DEFAULT_SRC) -> None:
 
 
 if __name__ == "__main__":
-    arg = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_SRC
-    main(arg)
+    if len(sys.argv) != 2:
+        raise SystemExit("Usage: python scripts/build_assets.py <source-artwork>")
+    main(sys.argv[1])

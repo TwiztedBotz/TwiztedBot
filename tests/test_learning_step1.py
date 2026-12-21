@@ -243,3 +243,15 @@ def test_one_learning_folder_for_exe_and_source():
     finally:
         if old is not None:
             os.environ["D2R_DATA_DIR"] = old
+
+
+def test_app_paths_ignore_unrelated_working_directory():
+    from bot.paths import app_root, working_root
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with tempfile.TemporaryDirectory() as external:
+        assert working_root(external) == root
+    assert app_root() == root
+    assert working_root(root) == root
+    if not getattr(sys, "frozen", False):
+        assert working_root(os.path.join(root, "dist")) == \
+            os.path.join(root, "dist")

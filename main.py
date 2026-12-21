@@ -170,6 +170,9 @@ def _check() -> int:
 
 
 def main() -> int:
+    from bot.paths import working_root
+    os.chdir(working_root())
+
     parser = argparse.ArgumentParser(description="D2R automation")
     parser.add_argument("--headless", action="store_true",
                         help="no GUI; control with INSERT/HOME/END")

@@ -37,6 +37,11 @@ This runs `main.py` straight from the source, using the exe's data folder
 effect the next time you start it, with no rebuild. It asks for administrator
 rights the same way the exe does.
 
+The app resolves its project or executable root automatically, so launching
+`main.py` from another working directory does not break relative files. When
+memory attaches, the D2R install folder is available from the running game
+module path; no fixed drive or manual install path is required.
+
 **Change numbers while it runs:** put overrides in `dist\tuning.json`. The
 next read picks them up, and the log says `TUNING: key = value (default
 ...)`. Keys in use today:

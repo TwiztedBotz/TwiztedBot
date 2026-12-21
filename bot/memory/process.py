@@ -11,6 +11,7 @@ struct-walking logic are tested without Windows or a running game.
 from __future__ import annotations
 
 import ctypes
+import os
 import struct
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -325,6 +326,14 @@ class ProcessHandle(MemorySource):
         if not mods:
             raise MemoryReadError("no modules enumerated")
         return next(iter(mods.values()))
+
+    @property
+    def game_install_dir(self) -> str:
+        """Return the running game's install folder from its loaded module."""
+        path = self.main_module.path
+        if not path:
+            raise MemoryReadError("the game module path is unavailable")
+        return os.path.dirname(os.path.abspath(path))
 
 
 # ----------------------------------------------------------------------

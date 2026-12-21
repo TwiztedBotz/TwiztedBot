@@ -18,7 +18,8 @@ from typing import Dict, List
 
 from bot.memory.offsets import (OffsetProfile, PathLayout, Stat,
                                 StatListLayout, UnitLayout)
-from bot.memory.process import MemoryReadError, MemorySource, Region
+from bot.memory.process import (MemoryReadError, MemorySource, Module,
+                                ProcessHandle, Region)
 from bot.memory.scanner import (PointerChain, ValueScan, build_pointer_index,
                                 find_pointer_chain, parse_pattern,
                                 pattern_scan, search_buffer)
@@ -576,6 +577,16 @@ def test_profile_io():
           OffsetProfile().tier_a_ready is False)
 
 
+def test_game_install_dir_comes_from_loaded_module():
+    path = r"C:\Games\Diablo II Resurrected\D2R.exe"
+    handle = ProcessHandle.__new__(ProcessHandle)
+    handle._modules = {
+        "d2r.exe": Module("D2R.exe", MODULE_BASE, MODULE_SIZE, path)
+    }
+    check("game install directory comes from the process module",
+          handle.game_install_dir == os.path.dirname(path))
+
+
 def main():
     print("=" * 62)
     print(" D2R bot -- memory layer test suite")
@@ -589,6 +600,7 @@ def main():
     test_telemetry_and_fallback()
     test_unit_discovery()
     test_profile_io()
+    test_game_install_dir_comes_from_loaded_module()
     print("\n" + "=" * 62)
     if FAILURES:
         print(f" {len(FAILURES)} FAILURE(S): {', '.join(FAILURES)}")

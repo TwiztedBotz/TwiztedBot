@@ -5,8 +5,11 @@ from __future__ import annotations
 import logging
 import os
 import queue
+import sys
 from typing import Optional
 from logging.handlers import RotatingFileHandler
+
+from .paths import app_root
 
 GUI_QUEUE: "queue.Queue[str]" = queue.Queue(maxsize=4000)
 _CONFIGURED = False
@@ -38,14 +41,11 @@ def default_log_dir() -> str:
     it is dist/. Same app, two different log locations, and the one you go
     looking in is usually the empty one.
     """
-    import sys
     env = os.environ.get("D2R_DATA_DIR", "").strip()
     if env:
         return os.path.abspath(env)
-    if getattr(sys, "frozen", False):
-        base = os.path.dirname(os.path.abspath(sys.executable))
-    else:
-        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    base = app_root()
+    if not getattr(sys, "frozen", False):
         # run_dev.bat starts the source from inside dist\ (next to the
         # exe): then the exe's logs are used. Anything else from source --
         # the tests above all -- keeps to <repo>/logs (2026-11-24 17:02: the

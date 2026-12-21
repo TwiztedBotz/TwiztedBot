@@ -36,6 +36,7 @@ import numpy as np
 
 from .config import ROI
 from .logkit import get_logger
+from .paths import app_root
 
 logger = get_logger("diagnostics")
 
@@ -49,9 +50,7 @@ REGION_COLOURS = {
 
 
 def app_dir() -> str:
-    if getattr(sys, "frozen", False):
-        return os.path.dirname(os.path.abspath(sys.executable))
-    return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return app_root()
 
 
 def learning_dir() -> str:
