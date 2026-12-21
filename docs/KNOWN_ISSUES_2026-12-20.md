@@ -8,6 +8,10 @@ Status after the next session (2026-12-20 evening):
 - 1. Fixed: the anya script ends with the talk to Anya; a planner claim
   for a scripted quest with no stage left marks it collected; claim trips
   are capped (3 per quest per game, then set aside 30 min).
+  The game's quest log read from memory (d2r_quests.QUEST_LIVE_RVA) stays
+  the primary source: with it readable, a step is recorded as collected
+  only when the log says done (reward waiting = done, not collected); the
+  script's steps are the fallback when the log cannot be read.
   Tests: tests/test_anya_claim.py, tests/test_act5_quests.py.
 - 2. Fixed: the watchdog's "stayed within" box is kept per level; the
   WATCHDOG line names the repeated objective (ProgressWatch.objectives).

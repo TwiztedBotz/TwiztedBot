@@ -2343,8 +2343,20 @@ class BotEngine:
                 obj.area = QUEST_BOSSES[obj.quest].area
             # a scripted quest: where its current stage happens, or a talk
             # in town (handled like collecting a reward). Act bosses with a
-            # script (Diablo's seals, Baal's waves) go this way too.
-            if obj.kind in ("quest", "boss") and obj.quest in SCRIPTS:
+            # script (Diablo's seals, Baal's waves) go this way too. A
+            # planner claim for a scripted quest goes by the script's own
+            # stage as well: its last step may be another NPC than the
+            # reward's (Anya's talk after Malah's scroll, 2026-12-20).
+            scripted_claim = False
+            if obj.kind == "claim" and obj.quest in SCRIPTS:
+                try:
+                    st = self._quest_stage(obj.quest)
+                except Exception:
+                    st = None
+                scripted_claim = st is None or st.kind in ("talk", "cube",
+                                                           "use")
+            if obj.quest in SCRIPTS and (obj.kind in ("quest", "boss")
+                                         or scripted_claim):
                 scripted = self._scripted_objective(obj, nav)
                 if scripted == "done":
                     if _depth < 5:
@@ -2675,6 +2687,18 @@ class BotEngine:
         # kill (quest_runner._skip_clearing_here)
         nav.objective_clear = bool(getattr(stage, "clear", False))
         if stage is None:
+            mem = self._quest_memory_state(obj.quest)
+            if mem in ("waiting", "not done"):
+                # the game's own quest log (memory) is the primary source:
+                # the script has no step left, yet the game says the quest
+                # is not finished. Set it aside rather than claim it.
+                if mem == "waiting":
+                    cp.mark_done(obj.quest)
+                cp.save(self._progress_path)
+                self._snooze(obj.quest, self.CLAIM_SET_ASIDE_SEC,
+                             "the script has no step left, but the game's "
+                             f"quest log (memory) says {mem}")
+                return "done"
             cp.mark_claimed(obj.quest)
             # finished by the bot itself: an earlier "not done" mark from
             # the Setup tab no longer applies
@@ -3562,6 +3586,42 @@ class BotEngine:
             return self._quest_use(quest, stage)
         return self._quest_talk(quest, stage)
 
+    def _quest_memory_state(self, quest: str):
+        """The game's own quest log for `quest`, read from memory: "done",
+        "waiting" (the reward is still to be collected), "not done", or
+        None when the log cannot be read. The primary source for whether
+        a quest is finished; the scripts only say which step would finish
+        it (d2r_quests.QUEST_LIVE_RVA, 2026-12-19)."""
+        from .memory.d2r_quests import QUEST_WORD
+        if quest not in QUEST_WORD:
+            return None
+        cp = getattr(self, "_char_progress", None)
+        diff = getattr(cp, "difficulty", 0) or 0
+        log = self._mem_quest_log(diff)
+        if log is None:
+            return None
+        if log.done(quest):
+            return "done"
+        if log.reward_waiting(quest):
+            return "waiting"
+        return "not done"
+
+    def _quest_record_done(self, quest: str, nxt) -> None:
+        """Record a finished step of a scripted quest. When the game's
+        quest log (memory) can be read it decides: claimed only if the
+        game says done, done (not claimed) if the reward is still waiting.
+        Without the log, a script with no step left is the fallback."""
+        cp = self._char_progress
+        mem = self._quest_memory_state(quest)
+        if mem == "done" or (mem is None and nxt is None):
+            cp.mark_claimed(quest)
+        elif mem == "waiting":
+            cp.mark_done(quest)
+        elif mem == "not done" and nxt is None:
+            logger.warning("QUEST: %s -- the script has no step left, but "
+                           "the game's quest log (memory) says not done",
+                           quest)
+
     def _quest_use(self, quest: str, stage) -> bool:
         """Right-click stage.item in the bag (the Scroll of Resistance) and
         record the step once it is gone."""
@@ -3578,8 +3638,7 @@ class BotEngine:
         cp = self._char_progress
         if ok:
             cp.mark_step(quest, "reward")
-            if self._quest_stage(quest) is None:
-                cp.mark_claimed(quest)
+            self._quest_record_done(quest, self._quest_stage(quest))
             logger.info("QUEST: %s -- %s", quest, stage.note)
         else:
             cp.failed[cp.key(quest)] = cp.failed.get(cp.key(quest), 0) + 1
@@ -3641,11 +3700,10 @@ class BotEngine:
         if ok and step:
             cp.mark_step(quest, step)
             nxt = self._quest_stage(quest)
-            if nxt is None:
-                # the script has nothing left after this talk: the reward
-                # is collected. (Anya's Malah step is no longer the last
-                # one -- the talk to Anya is, 2026-12-20.)
-                cp.mark_claimed(quest)
+            # the game's quest log (memory) is primary; a script with no
+            # step left is the fallback without it. (Anya's Malah step is
+            # no longer the last one -- the talk to Anya is, 2026-12-20.)
+            self._quest_record_done(quest, nxt)
             logger.info("QUEST: %s -- %s", quest, what)
             if nxt is not None and getattr(nxt, "retry_sec", 0.0) > 0:
                 # the next answer takes time (Alkor has the bird now)
@@ -4647,16 +4705,32 @@ class BotEngine:
         town = getattr(self, "mem_town", None)
         from .quests import SCRIPTS
         if obj.quest in SCRIPTS:
-            stage = getattr(obj, "stage", None) or self._quest_stage(obj.quest)
-            if stage is None:
-                # the script has nothing left: finished, as in
-                # _scripted_objective (a claim objective from the planner
-                # carries no stage of its own)
-                cp = self._char_progress
+            cp = self._char_progress
+            mem = self._quest_memory_state(obj.quest)
+            if mem == "done":
+                # the game's own quest log (memory) says done: collected,
+                # whatever the script's steps still lack
                 cp.mark_claimed(obj.quest)
                 cp.save(self._progress_path)
-                logger.info("QUEST: %s finished", obj.quest)
+                logger.info("QUEST: %s -- the game's quest log (memory) "
+                            "says done", obj.quest)
                 return True
+            stage = getattr(obj, "stage", None) or self._quest_stage(obj.quest)
+            if stage is None:
+                # the script has no step left. Without the game's log that
+                # is the answer (finished); with it, the log decides.
+                if mem is None:
+                    cp.mark_claimed(obj.quest)
+                    cp.save(self._progress_path)
+                    logger.info("QUEST: %s finished", obj.quest)
+                    return True
+                if mem == "waiting":
+                    cp.mark_done(obj.quest)
+                    cp.save(self._progress_path)
+                logger.warning("QUEST: %s -- the script has no step left, "
+                               "but the game's quest log (memory) says %s",
+                               obj.quest, mem)
+                return False
             return self._quest_errand(obj.quest, stage)
         npc, check = self.QUEST_CLAIMS.get(obj.quest, (None, None))
         if town is None or npc is None or self.d2r is None:

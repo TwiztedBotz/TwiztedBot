@@ -84,6 +84,63 @@ def test_a_planner_claim_with_no_stage_left_is_finished():
     assert cp.is_claimed("anya")
 
 
+def test_the_game_s_quest_log_in_memory_is_primary():
+    """The live quest log read from memory (d2r_quests.QUEST_LIVE_RVA) is
+    the primary source: it says whether the quest is finished, the script
+    only says which step would finish it."""
+    import bot.fsm as fsm_mod
+    orig = fsm_mod.time.sleep
+    fsm_mod.time.sleep = lambda s: None
+    try:
+        # memory says done: collected, no town talk at all
+        cp = CharProgress(difficulty=1)
+        cp.mark_done("anya")
+        cp.mark_step("anya", "reward")
+        talked = []
+        e = _engine(cp, NS(talk=lambda npc: talked.append(npc) or True), set())
+        e._quest_memory_state = lambda q: "done"
+        assert e._claim(NS(quest="anya", stage=None))
+        assert talked == [] and cp.is_claimed("anya")
+
+        # memory says the reward is still waiting: a talk to Anya that
+        # did not finish it does not mark it collected
+        cp = CharProgress(difficulty=1)
+        cp.mark_done("anya")
+        for step in ("found", "thaw", "reward"):
+            cp.mark_step("anya", step)
+        state = ["waiting"]
+        e = _engine(cp, NS(talk=lambda npc: True), set())
+        e._quest_memory_state = lambda q: state[0]
+        assert e._claim(NS(quest="anya", stage=None))     # talks to anya
+        assert cp.quest_steps("anya") >= {"anya_talk"}
+        assert cp.is_done("anya") and not cp.is_claimed("anya")
+        # the script has no step left now; the log still says waiting:
+        # nothing is claimed, _claim reports it could not finish
+        assert not e._claim(NS(quest="anya", stage=None))
+        assert not cp.is_claimed("anya")
+
+        # the log flips to done: now it is collected
+        state[0] = "done"
+        assert e._claim(NS(quest="anya", stage=None))
+        assert cp.is_claimed("anya")
+    finally:
+        fsm_mod.time.sleep = orig
+
+
+def test_script_says_done_but_memory_says_waiting_is_set_aside():
+    cp = CharProgress(difficulty=1)
+    cp.mark_done("anya")
+    e = _engine(cp, None, set())
+    e._quest_stage = lambda quest: None
+    e._quest_memory_state = lambda q: "waiting"
+    e._last_objective = None
+    nav = NS(cleared=set(), visited={})
+    out = e._scripted_objective(NS(quest="anya", kind="quest"), nav)
+    assert out == "done"
+    assert not cp.is_claimed("anya")
+    assert "anya" in e._snoozed_now()
+
+
 def test_claim_trips_are_capped_per_game():
     e = BotEngine.__new__(BotEngine)
     e.mem_nav = NS(_game=11)
