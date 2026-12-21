@@ -75,6 +75,22 @@ pickit lists"):
 - Still open from item 10: cow level; pickit priority by class/level is
   now list-driven for pickup (the lists can be edited in pickit/).
 
+Status 2026-12-20 night:
+- Runes: all El..Zod collected (RotW stackable Runes tab), and the rune
+  list is editable in the Pickit tab (`pickit/runes.json`: r01-r33, numbers,
+  names, ranges, 'all'; empty = none). The bot's own rules only; a chosen
+  D2_Agent profile still decides its own runes.
+- A Blizzard/Orb Sorceress cast Ice Bolt (F7) at lone / low-life monsters:
+  the single-target spell is now the build's SECOND attack skill when it
+  has one (Frozen Orb, on the F2 secondary key; one skill = one key, the
+  binder no longer binds it to F7), else the cheap Fire/Ice Bolt as before.
+- Old code: dist\D2R_Twizted_Bot.exe rebuilt (was 12/17, pre-list pickit);
+  main.py --check fixed (stale `blizzard_plan` import since 12/18);
+  d2r_loot no longer falls back to the old default_rule (any magic+ item)
+  when the bag cannot be read in memory mode -- the sweep waits.
+- A bot app started 21:58 (source) predates the rune-list UI / single-target
+  edits: restart it (or run the rebuilt exe) to load them.
+
 ## 1. Anya reward loop -- biggest time sink (FIX FIRST)
 - 612 town trips "collect from malah: +10 all resistances (scroll) (talk)" from 02:40 ET
   until ~10:50 ET. Every trip: talk to Malah, back out, same objective again.

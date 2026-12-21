@@ -323,6 +323,14 @@ class MemLoot:
                  inv.bag_free_cells()) if inv is not None else None)
         use_pickit = (getattr(self, "rule", default_rule) is default_rule
                       and inv is not None)
+        if (getattr(self, "rule", default_rule) is default_rule
+                and inv is None and callable(
+                    getattr(self, "profile_fn", None))):
+            # The memory pickit judges an item against the bag (class keep
+            # lists, bag room). No bag read: no loot this sweep. The old
+            # default_rule would take any magic+ item (2026-12-20: the
+            # legacy fallback must not bring junk back).
+            return []
         external = None
         if use_pickit:
             from ..pickit_rules import evaluate_ground_item

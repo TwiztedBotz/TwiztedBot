@@ -185,13 +185,23 @@ def plan_roles(learned: Sequence[int], build: Sequence[int] = (),
         elif attacks:
             plan.roles["secondary_aoe"] = attacks[0]
 
-    # the cheap one-target spell of the main element (Fire Bolt 2.5 mana
-    # against Fire Ball's 9 at level 9; Ice Bolt for cold)
+    # The single-target spell. A build with a second attack skill uses it:
+    # Blizzard / Frozen Orb -- the Orb is the single-target spell, not the
+    # 2-point Ice Bolt the bot used to cast at lone monsters and finishers
+    # (2026-12-20: "single target skill should be orb"). It stays on the
+    # secondary key (one skill has one key in D2; see SkillBinder.run).
+    # A build without a second attack gets the cheap one-target spell of
+    # its element (Fire Bolt 2.5 mana against Fire Ball's 9 at level 9;
+    # Ice Bolt for cold).
     prim = plan.roles.get("primary_aoe")
-    cheap = CHEAP_SINGLE.get(ELEMENT.get(prim, ""))
-    if cheap is not None and cheap in have and cheap != prim \
-            and cheap != plan.roles.get("secondary_aoe"):
-        plan.roles["single_target"] = cheap
+    sec = getattr(profile, "secondary", None) if profile is not None else None
+    if sec is not None and sec in have and sec != prim:
+        plan.roles["single_target"] = sec
+    else:
+        cheap = CHEAP_SINGLE.get(ELEMENT.get(prim, ""))
+        if cheap is not None and cheap in have and cheap != prim \
+                and cheap != plan.roles.get("secondary_aoe"):
+            plan.roles["single_target"] = cheap
 
     if 42 in have:
         plan.roles["static_field"] = 42
@@ -348,6 +358,7 @@ class SkillBinder:
         learned = frozenset(learned)
         plan = plan_roles(learned, build, profile=profile)
         out: Dict[str, str] = {}
+        key_of_skill: Dict[int, str] = {}     # one skill has one key in D2
         for role, skill in plan.roles.items():
             if self.interrupted():
                 break
@@ -355,8 +366,17 @@ class SkillBinder:
             if not key:
                 continue
             name = NAMES.get(skill, skill)
+            other = key_of_skill.get(skill)
+            if other is not None and other != key:
+                # e.g. single_target = Frozen Orb for a Blizzard / Orb sorc:
+                # the same skill as secondary_aoe, already on its key. Binding
+                # it again would move it off F2 (one skill, one key).
+                out[role] = (f"{name} stays on {other.upper()} (the {role} "
+                             f"key {key.upper()} is not needed)")
+                continue
             if self.selects(key) == skill:
                 out[role] = f"{key.upper()} {name} (already)"
+                key_of_skill[skill] = key
                 continue
             cells = self.map_cells(learned)
             if skill not in cells:
@@ -365,6 +385,8 @@ class SkillBinder:
             ok = self.bind(skill, key, cells[skill])
             out[role] = f"{key.upper()} {name}" + (" bound" if ok
                                                    else ": FAILED")
+            if ok:
+                key_of_skill[skill] = key
         # leave the right button on the main attack
         if plan.roles.get("primary_aoe") is not None and \
                 getattr(self.keys, "primary_aoe", None):

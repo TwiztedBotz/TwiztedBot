@@ -85,6 +85,14 @@ pickit lists". The loot log showed the sources: 10:15 unique `pax` (Poleaxe),
 - `pickit/classes/*.json` and `pickit/farming.json` regenerated; an older
   file gets the new keys (keep lists, thresholds) from the defaults when
   loaded.
+- Runes: every rune (r01 El .. r33 Zod) is collected (RotW stackable Runes
+  tab); the list is editable in the Pickit tab and stored in
+  `pickit/runes.json` (codes, numbers, names, ranges, `all`; empty = none;
+  no file = all). `parse_rune_list` / `format_rune_list` /
+  `save_rune_list` / `rune_keep_allowed` in bot/pickit_rules.py.
+- Legacy fallback: with memory loot on, if the bag cannot be read the
+  sweep now waits instead of using d2r_loot.default_rule (which took any
+  magic+ item).
 
 Sources:
 - https://github.com/blizzhackers/pickits/blob/master/NipGuide.md

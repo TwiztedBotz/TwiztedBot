@@ -127,10 +127,13 @@ class Hotkeys:
     frozen_armor: str = "f5"
     energy_shield: str = "f6"
     battle_orders: str = "f7"       # on the CTA weapon set
-    # cheap one-target spell (Fire Bolt for fire, Ice Bolt for cold): cast
-    # instead of the main spell on a lone or nearly dead monster and when
-    # mana runs low (2026-12-13: 699 Fire Balls, 214 mana potions). Shares
-    # F7 with Battle Orders, which is only used with a CTA.
+    # The single-target spell of a build that has NO second attack skill:
+    # the cheap one-target spell (Fire Bolt for fire, Ice Bolt for cold),
+    # cast instead of the main spell on a lone or nearly dead monster and
+    # when mana runs low (2026-12-13: 699 Fire Balls, 214 mana potions).
+    # A build with a second attack skill uses it instead, on the
+    # secondary_aoe key (Blizzard / Frozen Orb: the Orb). Shares F7 with
+    # Battle Orders, which is only used with a CTA.
     single_target: str = "f7"
     battle_command: str = "f8"      # on the CTA weapon set
 

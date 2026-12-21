@@ -22,10 +22,12 @@ on the ground.
   (e.g. Tal Rasha's Wrappings `amu oba uth xsk zmb`).
 - `unique_keep_types` / `set_keep_types`: item types always
   worth a look: rings (10), amulets (12), charms (83-85).
-- Runes: every rune, El (r01) to Zod (r33), is collected at
-  every level and in both modes (the RotW Runes stash tab
-  stacks them). `min_rune` / `utility_runes` stay in the file
-  for reference but no longer skip a rune.
+- `runes.json`: the runes to pick up, codes r01 (El) to r33
+  (Zod). Edit it in the Pickit tab (`Runes`, e.g. `r01-r33`,
+  `Lem-Zod`, `all`; empty = no rune); with no file every rune
+  is collected. The RotW Runes stash tab stacks them.
+  `min_rune` / `utility_runes` in the tiers are kept for
+  reference only and no longer skip a rune.
 - `tiers.<tier>.gem_grades`: gem grades (chipped ... perfect).
 - `tiers.<tier>.socket_bases`: runeword bases -- socket counts,
   types or codes, for this class and its mercenary (Spirit

@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
@@ -213,6 +214,139 @@ def level_tier(level: int) -> str:
         if lo <= lvl <= hi:
             return name
     return "endgame"
+
+
+# ---- the rune list (pickit/runes.json, edited in the Pickit tab) ----------
+
+RUNE_CODES: Tuple[str, ...] = tuple(f"r{i:02d}" for i in range(1, 34))
+RUNE_NAMES: Tuple[str, ...] = (
+    "El", "Eld", "Tir", "Nef", "Eth", "Ith", "Tal", "Ral", "Ort", "Thul",
+    "Amn", "Sol", "Shael", "Dol", "Hel", "Io", "Lum", "Ko", "Fal", "Lem",
+    "Pul", "Um", "Mal", "Ist", "Gul", "Vex", "Ohm",
+    "Lo", "Sur", "Ber", "Jah", "Cham", "Zod",
+)
+
+
+def _rune_number_of(token: str) -> Optional[int]:
+    """r01 / 1 / 'El' -> 1 (1..33); None when the token is not a rune."""
+    t = str(token).strip().lower()
+    if not t:
+        return None
+    if t.isdigit():
+        n = int(t)
+        return n if 1 <= n <= 33 else None
+    if len(t) == 3 and t[0] == "r" and t[1:].isdigit():
+        return _rune_number_of(t[1:])
+    for i, name in enumerate(RUNE_NAMES):
+        if t == name.lower():
+            return i + 1
+    return None
+
+
+def parse_rune_list(text) -> List[str]:
+    """Rune codes r01..r33 from what the user typed: codes (`r15`), numbers
+    (`15`), rune names (`Lem`), ranges (`r01-r10`, `El-Thul`), `all`; split
+    by spaces, commas or semicolons. Sorted, unique. ValueError on a token
+    that is not a rune."""
+    if isinstance(text, (list, tuple, set)):
+        text = " ".join(str(x) for x in text)
+    out: Set[int] = set()
+    for tok in re.split(r"[\s,;]+", str(text or "").strip()):
+        if not tok:
+            continue
+        if tok.lower() == "all":
+            out.update(range(1, 34))
+            continue
+        parts = tok.split("-")
+        if len(parts) == 2:
+            lo, hi = _rune_number_of(parts[0]), _rune_number_of(parts[1])
+            if lo is None or hi is None:
+                raise ValueError(f"not a rune range: {tok}")
+            if lo > hi:
+                lo, hi = hi, lo
+            out.update(range(lo, hi + 1))
+            continue
+        n = _rune_number_of(tok)
+        if n is None:
+            raise ValueError(f"not a rune: {tok} (use r01..r33, 1..33, "
+                             "El..Zod or a range like r08-r20)")
+        out.add(n)
+    return [f"r{n:02d}" for n in sorted(out)]
+
+
+def format_rune_list(codes) -> str:
+    """'r01-r33' / 'r03, r07-r09, r11': runs of consecutive runes folded."""
+    nums = sorted({n for n in (_rune_number_of(c) for c in codes or ())
+                   if n})
+    if not nums:
+        return ""
+    parts = []
+    start = prev = nums[0]
+    for n in nums[1:] + [None]:
+        if n is not None and n == prev + 1:
+            prev = n
+            continue
+        parts.append(f"r{start:02d}" if start == prev
+                     else f"r{start:02d}-r{prev:02d}")
+        if n is not None:
+            start = prev = n
+    return ", ".join(parts)
+
+
+_RUNE_CACHE: Dict[str, Tuple[float, Optional[set]]] = {}
+
+
+def rune_list_path(base_dir: str = ".") -> str:
+    return os.path.join(base_dir, "pickit", "runes.json")
+
+
+def rune_keep_allowed(base_dir: str = ".") -> Optional[Set[str]]:
+    """The rune codes the user wants picked up (pickit/runes.json), or None
+    when there is no such file (every rune is collected: since the RotW
+    update the Runes stash tab stacks them)."""
+    path = rune_list_path(base_dir)
+    try:
+        mt = os.path.getmtime(path)
+    except OSError:
+        return None
+    hit = _RUNE_CACHE.get(path)
+    if hit is not None and hit[0] == mt:
+        return hit[1]
+    try:
+        with open(path, "r", encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+        raw = data.get("runes", []) if isinstance(data, dict) else data
+        codes = parse_rune_list(raw if isinstance(raw, str)
+                                else " ".join(str(x) for x in (raw or [])))
+        out: Optional[set] = set(codes)
+    except Exception:
+        out = None                  # a broken file: pick every rune
+    _RUNE_CACHE[path] = (mt, out)
+    return out
+
+
+def save_rune_list(codes, base_dir: str = ".") -> str:
+    """Write pickit/runes.json (the Pickit tab's rune list). `codes`: a
+    list of codes or the text typed in the tab. Returns the path."""
+    if isinstance(codes, str):
+        codes = parse_rune_list(codes)
+    elif isinstance(codes, (list, tuple, set)):
+        codes = parse_rune_list(" ".join(str(x) for x in codes))
+    codes = list(codes or ())
+    path = rune_list_path(base_dir)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    payload = {
+        "_help": "Runes to pick up from the ground (memory loot): codes "
+                 "r01 (El) .. r33 (Zod). Edit in the Pickit tab or here. "
+                 "An empty list picks no rune; no file at all picks every "
+                 "rune.",
+        "runes": codes,
+    }
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(payload, fh, indent=2)
+        fh.write("\n")
+    _RUNE_CACHE.pop(path, None)
+    return path
 
 
 def rune_number(code: str) -> Optional[int]:
@@ -655,6 +789,15 @@ def ensure_pickit_files(base_dir: str = ".", overwrite: bool = False) -> str:
     if overwrite and os.path.exists(farming):
         os.remove(farming)
     _write_json_if_missing(farming, FARMING_DEFAULTS)
+    runes = os.path.join(root, "runes.json")
+    if overwrite and os.path.exists(runes):
+        os.remove(runes)
+    _write_json_if_missing(runes, {
+        "_help": "Runes to pick up from the ground (memory loot): codes "
+                 "r01 (El) .. r33 (Zod). Edit in the Pickit tab or here. An "
+                 "empty list picks no rune; no file at all picks every rune.",
+        "runes": list(RUNE_CODES),
+    })
     readme = os.path.join(root, "README.md")
     if overwrite and os.path.exists(readme):
         os.remove(readme)
@@ -681,10 +824,12 @@ def ensure_pickit_files(base_dir: str = ".", overwrite: bool = False) -> str:
                 "  (e.g. Tal Rasha's Wrappings `amu oba uth xsk zmb`).\n"
                 "- `unique_keep_types` / `set_keep_types`: item types always\n"
                 "  worth a look: rings (10), amulets (12), charms (83-85).\n"
-                "- Runes: every rune, El (r01) to Zod (r33), is collected at\n"
-                "  every level and in both modes (the RotW Runes stash tab\n"
-                "  stacks them). `min_rune` / `utility_runes` stay in the file\n"
-                "  for reference but no longer skip a rune.\n"
+                "- `runes.json`: the runes to pick up, codes r01 (El) to r33\n"
+                "  (Zod). Edit it in the Pickit tab (`Runes`, e.g. `r01-r33`,\n"
+                "  `Lem-Zod`, `all`; empty = no rune); with no file every rune\n"
+                "  is collected. The RotW Runes stash tab stacks them.\n"
+                "  `min_rune` / `utility_runes` in the tiers are kept for\n"
+                "  reference only and no longer skip a rune.\n"
                 "- `tiers.<tier>.gem_grades`: gem grades (chipped ... perfect).\n"
                 "- `tiers.<tier>.socket_bases`: runeword bases -- socket counts,\n"
                 "  types or codes, for this class and its mercenary (Spirit\n"
@@ -1013,13 +1158,18 @@ def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
     tier_cfg = rule_doc.get("tiers", {}).get(tier, {})
 
     # 6. Runes, gems, jewels, charms, endgame RotW mats. Every rune, El to
-    # Zod, at every level and in both modes: since the RotW update the stash
-    # has a stackable Runes tab (the Runes tab stacks them, gear.keep_runes),
-    # so a rune costs no bag room for long and three of a kind cube up. The
+    # Zod, at every level and in both modes unless the user's rune list
+    # (pickit/runes.json, the Pickit tab) leaves one out: since the RotW
+    # update the stash has a stackable Runes tab (gear.keep_runes), so a
+    # rune costs no bag room for long and three of a kind cube up. The
     # tier's min_rune / utility_runes no longer skip one: 2026-12-20 the
     # Countess run almost left its low runes behind (endgame asked #18+).
     if t == T_RUNE or rune_number(code):
-        return (f"rune #{rune_number(code) or 1}", True)
+        rnum = rune_number(code) or 1
+        allowed = rune_keep_allowed(base_dir)
+        if allowed is not None and f"r{rnum:02d}" not in allowed:
+            return (None, False)
+        return (f"rune #{rnum}", True)
 
     if t in GEM_TYPES or code.startswith("sk"):
         grade = gem_grade(code)

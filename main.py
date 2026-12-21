@@ -137,7 +137,7 @@ def _check() -> int:
 
     from bot.config import load_or_default
     from bot.routes import all_routes, required_templates
-    from bot.progression import SKILL_PLANS, blizzard_plan
+    from bot.progression import SKILL_PLANS, guide_plan
     from bot.vision import TemplateStore
 
     cfg = load_or_default()
@@ -149,8 +149,8 @@ def _check() -> int:
           f"at {cfg.timing.faster_cast_rate}% FCR")
     print(f"spell delay      : {cfg.timing.spell_sec():.3f}s")
     print(f"routes           : {len(all_routes())}")
-    print(f"skill plan steps : {len(blizzard_plan())} "
-          f"(builds: {', '.join(SKILL_PLANS)})")
+    print(f"skill plan steps : {len(guide_plan('blizzard'))} "
+          f"(builds: {len(SKILL_PLANS)})")
 
     store = TemplateStore(cfg.template_dir)
     required = required_templates()

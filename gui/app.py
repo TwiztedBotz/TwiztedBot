@@ -1227,6 +1227,26 @@ class BotGUI(tk.Tk):
                        "mid 25-59, endgame 60+); 'farming' uses the "
                        "multi-class list for all 8 classes.").pack(anchor="w")
         self._entry(d2a, "pickit.mode", "Rules", width=16)
+        ru = ttk.LabelFrame(tab, text="RUNES (memory loot list)")
+        ru.pack(fill="x", pady=(0, PAD))
+        ttk.Label(ru, wraplength=1100, justify="left",
+                  style="PageMuted.TLabel",
+                  text="Runes to pick up: codes r01 (El) .. r33 (Zod), "
+                       "numbers 1..33 or rune names (El..Zod), ranges like "
+                       "r01-r33 or Lem-Zod, 'all' for every rune. Empty = "
+                       "no rune. Every rune is picked unless the list leaves "
+                       "it out (the RotW Runes stash tab stacks them). Saved "
+                       "to pickit/runes.json next to the app.").pack(anchor="w")
+        ru_row = ttk.Frame(ru, style="Page.TFrame")
+        ru_row.pack(fill="x", pady=2)
+        self.runes_var = tk.StringVar(value=self._runes_text())
+        ttk.Entry(ru_row, textvariable=self.runes_var,
+                  width=72).pack(side="left")
+        ttk.Button(ru_row, text="Save runes", style="Accent.TButton",
+                   command=self._save_runes).pack(side="left", padx=8)
+        ttk.Button(ru_row, text="All runes",
+                   command=lambda: self.runes_var.set("r01-r33")).pack(
+                       side="left")
         cube = ttk.LabelFrame(tab, text="HORADRIC CUBE")
         cube.pack(fill="x", pady=(0, PAD))
         ttk.Label(cube, wraplength=1100, justify="left",
@@ -1267,6 +1287,42 @@ class BotGUI(tk.Tk):
                    ).pack(side="left", padx=8)
         ttk.Button(row, text="Test sweep now (dry run safe)",
                    command=self._test_sweep).pack(side="left")
+
+    def _runes_text(self) -> str:
+        """The pickit rune list as shown in the Pickit tab."""
+        try:
+            from bot.diagnostics import app_dir
+            from bot.pickit_rules import (RUNE_CODES, format_rune_list,
+                                          rune_keep_allowed)
+            allowed = rune_keep_allowed(app_dir())
+            if allowed is None:
+                allowed = set(RUNE_CODES)
+            return format_rune_list(sorted(allowed))
+        except Exception:
+            return "r01-r33"
+
+    def _save_runes(self) -> None:
+        from bot.diagnostics import app_dir
+        from bot.pickit_rules import (RUNE_CODES, format_rune_list,
+                                      parse_rune_list, save_rune_list)
+        text = self.runes_var.get().strip()
+        if text.lower() == "none":
+            text = ""
+        try:
+            codes = parse_rune_list(text)
+        except ValueError as exc:
+            messagebox.showerror("Runes", str(exc), parent=self)
+            return
+        try:
+            path = save_rune_list(codes, app_dir())
+        except Exception as exc:
+            messagebox.showerror("Runes", f"could not save: {exc}",
+                                 parent=self)
+            return
+        self.runes_var.set(format_rune_list(codes))
+        self._set_status(
+            f"Rune list saved: {len(codes)} of {len(RUNE_CODES)} runes "
+            f"({path}). Takes effect on the next loot sweep.")
 
     # ---------------- Log ----------------
 

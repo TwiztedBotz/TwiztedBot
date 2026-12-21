@@ -25,6 +25,40 @@ def test_roles_follow_the_build():
     assert p.roles["static_field"] == 42 and p.roles["teleport"] == 54
 
 
+def test_blizzard_orb_single_target_is_frozen_orb_not_ice_bolt():
+    """2026-12-20: "the bot is using a very weak skill for single target
+    attack on this blizzard/orb sorc, single target skill should be orb" --
+    F7 was bound to Ice Bolt (39), a 2-point pre-req."""
+    prof = types.SimpleNamespace(attack=59, secondary=64, curses=(),
+                                 buffs=(40,))
+    learned = {0, 37, 39, 40, 42, 43, 44, 45, 54, 55, 59, 64, 65, 219, 220}
+    p = plan_roles(learned, profile=prof).roles
+    assert p["primary_aoe"] == 59 and p["secondary_aoe"] == 64
+    assert p["single_target"] == 64, p     # the Orb, not Ice Bolt
+
+
+def test_one_skill_one_key_the_single_target_shares_the_secondary_key():
+    """Frozen Orb stays on F2: binding it to F7 as well would move it off
+    F2 (a skill has one key in D2)."""
+    g = Game()
+    g.cells = {}
+    g.binds = {"f1": 59, "f2": 64}
+    g.right = 59
+    reader = types.SimpleNamespace(
+        skills=lambda: {59, 64},
+        active_skill=lambda right=True: g.right)
+    keys = types.SimpleNamespace(primary_aoe="f1", secondary_aoe="f2",
+                                 single_target="f7")
+    prof = types.SimpleNamespace(attack=59, secondary=64, curses=(),
+                                 buffs=())
+    b = SkillBinder(reader, g, g.screen, keys, sleep=lambda s: None)
+    out = b.run(profile=prof)
+    assert out["secondary_aoe"].endswith("(already)"), out
+    assert "F2" in out["single_target"] and "not needed" in out["single_target"], out
+    assert g.binds == {"f1": 59, "f2": 64}, g.binds     # f7 untouched
+    assert "secondary_aoe" in b.bound and "single_target" not in b.bound
+
+
 def test_changed_cells_finds_icons():
     before = np.zeros((1080, 1920, 3), np.uint8)
     after = before.copy()

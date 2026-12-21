@@ -667,7 +667,9 @@ class SorceressCombat:
             need = max(self.cfg.combat.min_cast_mana, self._cast_cost)
             ready = getattr(self, "cheap_ready", None)
             try:
-                if callable(ready) and ready():
+                if callable(ready) and ready() \
+                        and self._single_target_key() == getattr(
+                            self.cfg.keys, "single_target", ""):
                     # Fire Bolt still flies at 2.5 mana: no waiting until
                     # there is not even that (the cast picks it, low mana)
                     need = max(self.cfg.combat.min_cast_mana, 3.0)
@@ -941,20 +943,47 @@ class SorceressCombat:
         from .playbook import static_floor
         return lp > static_floor(diff) + 5.0
 
-    # ---- mana: the cheap one-target spell --------------------------------
+    # ---- the single-target spell -----------------------------------------
     SPLASH = 6.0               # world units: another monster this near the
                                # target is worth the main spell's blast
-    CHEAP_BELOW = 70.0         # % mana: lone monsters get the cheap spell
+    CHEAP_BELOW = 70.0         # % mana: lone monsters get the single-target spell
     SAVE_BELOW = 30.0          # % mana: everything but elites does
     ELITE_SAVE_BELOW = 20.0    # % mana: elites too
     FINISH_LIFE = 30.0         # % life: a nearly dead monster gets it
 
+    def _single_target_key(self) -> str:
+        """The key of the single-target spell: the build's second attack
+        skill when it has one (Blizzard / Frozen Orb: the Orb, on the
+        secondary key -- 2026-12-20, F7 Ice Bolt was cast at lone monsters
+        and finishers), else the single-target key the binder put the cheap
+        spell on (Fire Bolt / Ice Bolt)."""
+        char = getattr(self, "character", None)
+        k = self.cfg.keys
+        sec = getattr(char, "secondary", None)
+        prim = getattr(char, "attack", None)
+        if sec is not None and sec != prim:
+            return getattr(k, "secondary_aoe", "") or ""
+        return getattr(k, "single_target", "") or ""
+
+    def single_target_ready(self, bound) -> bool:
+        """True once the skill binder has the single-target spell on its
+        key: the secondary key for a build with a second attack skill, the
+        single_target key otherwise."""
+        char = getattr(self, "character", None)
+        sec = getattr(char, "secondary", None)
+        prim = getattr(char, "attack", None)
+        role = ("secondary_aoe" if (sec is not None and sec != prim)
+                else "single_target")
+        return role in (bound or {})
+
     def _cheap_cast(self, t, choice) -> Optional[Tuple[str, str]]:
-        """(key, why) to cast the cheap one-target spell (Fire Bolt) at `t`
-        instead of the main one, or None. 2026-12-13: Sparky cast Fire Ball
-        (9 mana) 699 times, a median of once per monster, and drank 214
-        mana potions; Fire Bolt costs 2.5."""
-        key = getattr(self.cfg.keys, "single_target", "")
+        """(key, why) to cast the single-target spell at `t` instead of the
+        main one, or None. It is the build's second attack skill when it
+        has one (Frozen Orb for Blizzard / Orb); otherwise the cheap
+        one-target spell (Fire Bolt 2.5 mana -- 2026-12-13: Sparky cast
+        Fire Ball (9 mana) 699 times, a median of once per monster, and
+        drank 214 mana potions)."""
+        key = self._single_target_key()
         ready = getattr(self, "cheap_ready", None)
         if not key or self.engage.using_secondary or not callable(ready):
             return None
@@ -973,13 +1002,13 @@ class SorceressCombat:
             mp = 100.0
         elite = getattr(choice, "tier", 0) >= 2
         if elite:
-            return (key, f"cheap spell to save mana ({mp:.0f}%)") \
+            return (key, f"single-target spell to save mana ({mp:.0f}%)") \
                 if mp < self.ELITE_SAVE_BELOW else None
         life = getattr(t, "life_pct", -1.0)
         if life is not None and 0 <= life <= self.FINISH_LIFE:
-            return key, f"cheap spell to finish it (life {life:.0f}%)"
+            return key, f"single-target spell to finish it (life {life:.0f}%)"
         if mp < self.SAVE_BELOW:
-            return key, f"cheap spell to save mana ({mp:.0f}%)"
+            return key, f"single-target spell to save mana ({mp:.0f}%)"
         w = getattr(t, "world", None)
         if mp < self.CHEAP_BELOW and w is not None:
             others = [o for o in (getattr(self, "_targets", None) or [])
@@ -987,7 +1016,7 @@ class SorceressCombat:
                       and math.hypot(o.world[0] - w[0], o.world[1] - w[1])
                       <= self.SPLASH]
             if not others:
-                return key, f"cheap spell, it is alone (mana {mp:.0f}%)"
+                return key, f"single-target spell, it is alone (mana {mp:.0f}%)"
         return None
 
     MOVE_FAIL_DEFER = 3.0     # s a caster leaves a target alone when the

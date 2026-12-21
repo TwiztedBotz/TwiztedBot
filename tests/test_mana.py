@@ -84,6 +84,22 @@ def test_not_bound_or_on_the_off_element_no_cheap_spell():
         a, NORMAL) is None
 
 
+def test_blizzard_orb_casts_frozen_orb_as_the_single_target_spell():
+    """2026-12-20: "single target skill should be orb" -- the Orb is on
+    the secondary key (F2), not a separate F7 Ice Bolt."""
+    c = combat(60, targets=[tgt(1, 0, 0), tgt(2, 40, 0)])
+    c.cfg.keys = NS(secondary_aoe="f2", single_target="f7")
+    c.character = NS(attack=59, secondary=64)
+    key, why = c._cheap_cast(c._targets[0], NORMAL)
+    assert key == "f2" and "single-target spell" in why, (key, why)
+    assert c.single_target_ready({"secondary_aoe": 64}) is True
+    assert c.single_target_ready({"single_target": 39}) is False
+    # a Fire Ball build without a second attack keeps Fire Bolt on F7
+    c.character = NS(attack=47, secondary=None)
+    assert c._single_target_key() == "f7"
+    assert c.single_target_ready({"single_target": 36}) is True
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))

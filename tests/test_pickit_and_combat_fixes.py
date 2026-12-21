@@ -655,6 +655,53 @@ def test_pickit_keep_lists_leave_junk_and_other_classes_alone() -> None:
           eng._pickit_mode() == "farming", eng._pickit_mode())
 
 
+def test_rune_list_is_editable_and_filters_runes() -> None:
+    """The Pickit tab's rune list (pickit/runes.json): every rune by
+    default; the user can narrow it (codes, numbers, names, ranges)."""
+    import json
+    from bot.pickit_rules import (format_rune_list, parse_rune_list,
+                                  rune_list_path, save_rune_list)
+    check("rune list parsing: codes, numbers, names, range",
+          parse_rune_list("r01-r03, 7, Lem, Zod")
+          == ["r01", "r02", "r03", "r07", "r20", "r33"])
+    check("'all' is the 33 runes", len(parse_rune_list("all")) == 33)
+    check("format folds runs",
+          format_rune_list(["r01", "r02", "r03", "r07", "r08", "r33"])
+          == "r01-r03, r07-r08, r33")
+    bad = False
+    try:
+        parse_rune_list("xyz")
+    except ValueError:
+        bad = True
+    check("a token that is not a rune is refused", bad)
+
+    tmp = tempfile.mkdtemp()
+    ensure_pickit_files(tmp)
+    inv = Inventory(items=[], level=69, strength=60, dexterity=55,
+                    gold=1000, char_class="sorceress")
+    prof = BuildProfile(char_class="sorceress")
+    check("default runes.json: every rune picked",
+          evaluate_ground_item(gi("r01"), inv, prof, mode="auto",
+                               base_dir=tmp) == "rune #1")
+    save_rune_list("r15-r33", tmp)
+    check("edited list: El left out, Lem kept",
+          evaluate_ground_item(gi("r01"), inv, prof, mode="auto",
+                               base_dir=tmp) is None
+          and evaluate_ground_item(gi("r20"), inv, prof, mode="auto",
+                                   base_dir=tmp) == "rune #20")
+    saved = json.load(open(rune_list_path(tmp), encoding="utf-8"))
+    check("runes.json holds the codes", saved["runes"][0] == "r15"
+          and saved["runes"][-1] == "r33", saved["runes"][:3])
+    save_rune_list("", tmp)
+    check("an empty list picks no rune",
+          evaluate_ground_item(gi("r01"), inv, prof, mode="auto",
+                               base_dir=tmp) is None)
+    save_rune_list("all", tmp)
+    check("'all' picks every rune",
+          evaluate_ground_item(gi("r33"), inv, prof, mode="auto",
+                               base_dir=tmp) == "rune #33")
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

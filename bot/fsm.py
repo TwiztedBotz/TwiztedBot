@@ -153,11 +153,13 @@ class BotEngine:
         self.progression = ProgressionManager(
             self.cfg, self.input, UICoords.load(ui_path), StatPlan())
 
-        # combat casts the cheap one-target spell only once the skill binder
-        # has put it on its key (skill_keys: role "single_target")
+        # combat casts the single-target spell only once the skill binder
+        # has put it on its key: the secondary key for a build with a second
+        # attack skill (Frozen Orb for Blizzard / Orb), else the
+        # single_target key (Fire Bolt / Ice Bolt)
         self.combat.difficulty_now = lambda: self._difficulty_index()
-        self.combat.cheap_ready = lambda: "single_target" in (
-            getattr(getattr(self, "skill_binder", None), "bound", None) or {})
+        self.combat.cheap_ready = lambda: self.combat.single_target_ready(
+            getattr(getattr(self, "skill_binder", None), "bound", None))
         self.runner = QuestRunner(
             self.cfg, self.input, self.capture, self.nav, self.combat,
             self.pickit, self.progression, self.templates,
