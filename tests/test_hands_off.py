@@ -60,6 +60,33 @@ def test_hands_off_stashes_what_it_keeps_but_will_not_equip_or_sell():
         r2.boss_reasons
 
 
+def test_accidental_pickups_are_sold_in_hands_off_mode():
+    """2026-12-20: "sometimes it will accidentally pick up items and its
+    almost like it knows they are there but wont move/sell them". In hands
+    off mode the gear plan turned sell/drop into keep; now a gear item the
+    pickit would leave on the ground is sold in town."""
+    from tests.test_town import SimGame, make_town
+    g = SimGame()
+    g.level = 69
+    g.gold = 239412
+    g.add("crs", mode=1, body=4, x=4, quality=2, stats={194: 4})
+    g.add("sbw", x=0, y=0, quality=4)                       # magic bow: junk
+    g.add("pax", x=4, y=0, quality=7)                       # unique off list
+    g.add("uap", x=2, y=0, quality=7, stats={31: 141})      # Shako: on list
+    g.add("cm1", x=6, y=0, quality=4, stats={7: 11})        # charm
+    t = make_town(g)
+    t.hands_off = "level 69 (60+): endgame gear is yours"
+    _inv, plan, _need = t.plan("town")
+    sell = [d.item.info.code for d in plan.sell]
+    keep = [d.item.info.code for d in plan.keep]
+    stash = [d.item.info.code for d in plan.stash]
+    assert "sbw" in sell and "pax" in sell, (sell, keep, stash)
+    assert "uap" in stash and "pax" not in stash, (sell, keep, stash)
+    assert "cm1" in keep and "sbw" not in keep, (sell, keep, stash)
+    assert all("accidental pickup" in d.reason
+               for d in plan.sell if d.item.info.code in ("sbw", "pax"))
+
+
 def test_the_gear_advisor_names_better_gear_without_touching_it():
     """Hands off: read-only advice -- once per game, in the log."""
     import logging

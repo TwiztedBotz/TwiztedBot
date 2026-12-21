@@ -648,9 +648,11 @@ class QuestRunner:
             return None
         hp = getattr(self, "hp_pct_now", lambda: 100.0)()
         mana = getattr(self, "mana_pct_now", lambda: 100.0)()
+        hands_off = bool(getattr(town, "hands_off", None))
         r = assess(inv, town.prof, hp_pct=hp or 100.0, columns=town.columns,
                    failed_equips=getattr(town, "failed_equips", ()),
-                   mana_pct=mana if mana is not None else 100.0)
+                   mana_pct=mana if mana is not None else 100.0,
+                   hands_off=hands_off)
         self._ready_last = r
         if r.plan is not None and (r.plan.drop or (
                 r.plan.identify and inv.charges("ibk", "isc") > 0) or [
@@ -675,7 +677,8 @@ class QuestRunner:
                     r = assess(inv, town.prof, hp_pct=hp or 100.0,
                                columns=town.columns,
                                failed_equips=getattr(town, "failed_equips", ()),
-                               mana_pct=mana if mana is not None else 100.0)
+                               mana_pct=mana if mana is not None else 100.0,
+                               hands_off=hands_off)
                     self._ready_last = r
         loot = getattr(self, "mem_loot", None)
         if loot is not None and getattr(loot, "bag_full_for_loot", False):

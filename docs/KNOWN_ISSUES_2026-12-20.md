@@ -90,6 +90,14 @@ Status 2026-12-20 night:
   when the bag cannot be read in memory mode -- the sweep waits.
 - A bot app started 21:58 (source) predates the rune-list UI / single-target
   edits: restart it (or run the rebuilt exe) to load them.
+- Accidental pickups in hands-off mode (level 60+): the gear plan had moved
+  every sell/drop into "keep", so an item the pickit would not pick (magic
+  bow, off-list unique ...) stayed in the bag while the plan listed it as
+  keep. MemTown._accidental_junk now runs on every town plan in hands-off
+  mode: a bag gear item the pickit would leave on the ground is sold
+  (plan.sell -> vendor), while supplies, charms, keys, quest items, items
+  on the keep lists, runeword bases and merc upgrades stay. check_readiness
+  and the remote town_plan command pass hands_off to assess() too.
 
 ## 1. Anya reward loop -- biggest time sink (FIX FIRST)
 - 612 town trips "collect from malah: +10 all resistances (scroll) (talk)" from 02:40 ET

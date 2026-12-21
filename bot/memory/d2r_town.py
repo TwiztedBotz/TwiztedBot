@@ -3119,7 +3119,8 @@ class MemTown:
             # filled up with gear the bot would not touch, the boss gate
             # kept saying "no room for the drop" and every run was skipped
             # (2026-12-20, 206 times). Potions, scrolls, repair and the
-            # belt are still handled.
+            # belt are still handled. Junk the pickit would never have
+            # picked is sold (see _accidental_junk below).
             for k in ("identify", "equip", "sell", "drop"):
                 plan.keep += getattr(plan, k)
                 setattr(plan, k, [])
@@ -3141,7 +3142,94 @@ class MemTown:
             if failed:
                 plan.withdraw = [d for d in plan.withdraw
                                  if d.item.id not in failed]
+        if plan is not None and where == "town" and self.hands_off:
+            # Accidental pickups in hands-off mode (level 60+): gear in the
+            # bag the pickit would leave on the ground now. The gear plan
+            # had turned every sell/drop into "keep" (hands off), so the
+            # bot knew the item was there and never moved or sold it
+            # (2026-12-20). In bot-managed mode plan_gear already sells
+            # what it does not keep.
+            cfg = getattr(self, "cfg", None)
+            mode = str(getattr(getattr(cfg, "pickit", None), "mode", "")
+                       or "auto")
+            junk = self._accidental_junk(inv, plan, mode)
+            if junk:
+                gone = {d.item.id for d in junk}
+                plan.keep = [d for d in plan.keep
+                             if d.item.id not in gone]
+                plan.stash = [d for d in plan.stash
+                              if d.item.id not in gone]
+                plan.sell += junk
         return inv, plan, plan_supplies(inv, plan, self.columns)
+
+    def _accidental_junk(self, inv: Inventory, plan: GearPlan, mode: str
+                         ) -> List[Decision]:
+        """Hands-off mode (level 60+): gear in the bag (plan.keep /
+        plan.stash) that the pickit would leave on the ground now -- an
+        accidental pickup (a misclick, a race with the ground check) or
+        something put there by hand. The town trip sells it, so the bag
+        does not keep filling with items the bot knows are there and never
+        moves. Supplies, charms, keys, quest items and anything the pickit
+        (or the mercenary) still wants stay. The item is judged without
+        itself in the inventory (bag room, duplicate bases, "better than
+        what is worn" compare with the rest)."""
+        if plan is None or inv is None:
+            return []
+        from ..diagnostics import app_dir
+        from ..gear import QUEST_ITEM_CODES
+        from ..merc import ground_view, upgrades
+        from ..pickit_rules import evaluate_ground_item
+        from .d2r_loot import GroundItem
+        try:
+            merc_view = self._merc_view()
+        except Exception:
+            merc_view = None
+
+        def _for_merc(ground_item):
+            if merc_view is None:
+                return None
+            try:
+                ups = upgrades([ground_view(ground_item)], merc_view[1],
+                               merc_view[0], self.failed_merc, self._party())
+            except Exception:
+                return None
+            return "for the mercenary" if ups else None
+        handled = {d.item.id for k in ("identify", "equip", "sell", "drop",
+                                       "withdraw")
+                   for d in (getattr(plan, k, ()) or ())}
+        out: List[Decision] = []
+        for d in list(plan.keep) + list(plan.stash):
+            it = d.item
+            if it.id in handled or getattr(it, "location", "") != "bag":
+                continue
+            info = it.info
+            if info.category not in ("weapon", "armor"):
+                continue              # charms, jewels, rings: other rules
+            if info.code in QUEST_ITEM_CODES or info.potion \
+                    or info.code in ("key", "box"):
+                continue
+            g = GroundItem(addr=getattr(it, "addr", 0), cls=it.cls, id=it.id,
+                           x=0.0, y=0.0, quality=it.quality,
+                           flags=it.flags, stats=dict(it.stats or {}),
+                           layered=dict(getattr(it, "layered", {}) or {}))
+            bare = Inventory(
+                items=[i for i in inv.items if i.id != it.id],
+                level=inv.level, strength=inv.strength,
+                dexterity=inv.dexterity, gold=inv.gold,
+                gold_stash=getattr(inv, "gold_stash", 0),
+                char_class=inv.char_class)
+            try:
+                why = evaluate_ground_item(g, bare, self.prof, mode=mode,
+                                           base_dir=app_dir(),
+                                           merc_check=_for_merc)
+            except Exception as exc:
+                logger.debug("accidental-junk check failed for %s: %s",
+                             it.describe(), exc)
+                continue
+            if why is None:
+                out.append(Decision(
+                    it, "sell", "pickit would leave it: accidental pickup"))
+        return out
 
     def _shared_items(self, max_age: float = 60.0) -> List[OwnedItem]:
         """Items in the shared stash tabs (not the stacking-tab slots),

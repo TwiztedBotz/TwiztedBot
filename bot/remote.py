@@ -735,14 +735,24 @@ class RemoteChannel(threading.Thread):
         where = args.get("where", "town")
         town = getattr(self.engine, "mem_town", None)
         prof = town.prof if town is not None else None
-        plan = plan_gear(inv, prof, where=where)
+        if town is not None and hasattr(town, "plan"):
+            inv_t, plan_t, _need = town.plan(where)
+            if inv_t is not None:
+                inv = inv_t
+            if plan_t is not None:
+                plan = plan_t
+            else:
+                plan = plan_gear(inv, prof, where=where)
+        else:
+            plan = plan_gear(inv, prof, where=where)
         st = getattr(self.engine, "state_data", None)
         from .belt_plan import BeltLayout, BeltView
         layout = (town.layout if town is not None
                   else BeltLayout.from_config(self.engine.cfg))
         ready = assess(inv, prof,
                        hp_pct=getattr(st, "hp_pct", 100.0) or 100.0,
-                       columns=layout.kinds)
+                       columns=layout.kinds,
+                       hands_off=bool(getattr(town, "hands_off", None)))
         return {"plan": plan.summary(),
                 "decisions": [d.as_dict() for d in plan.all()],
                 "supplies": plan_supplies(inv, plan, layout.kinds).as_dict(),
