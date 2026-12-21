@@ -468,11 +468,19 @@ def anya_stage(f: QuestFacts) -> Optional[Stage]:
       3. Frozen River: click Anya with the potion in the bag: she thaws.
       4. Harrogath: Malah gives the Scroll of Resistance (tr2), which is
          read (right-click) for +10 to all resistances.
+      5. Harrogath: talk to Anya -- the quest's last step (she opens the
+         red portal to Nihlathak's Temple). Until then the game's quest
+         log still asks for it, and Malah has nothing more to give:
+         2026-12-20, 612 town trips to Malah in one night.
     The game's quest log (word 37) says when the quest itself is done."""
     if ITEM_RESIST_SCROLL in f.codes:
         return Stage("scroll", TOWN_ACT5, "use", item=ITEM_RESIST_SCROLL,
                      note="read the Scroll of Resistance")
     if "reward" in f.steps:
+        if "anya_talk" not in f.steps:
+            return Stage("anya_talk", TOWN_ACT5, "talk", npc="anya",
+                         note="talk to Anya -- the quest's last step "
+                              "(the portal to Nihlathak's Temple)")
         return None
     if "thaw" in f.steps:
         return Stage("reward", TOWN_ACT5, "talk", npc="malah",
@@ -563,7 +571,11 @@ def baal_stage(f: QuestFacts) -> Optional[Stage]:
     if f.area == WORLDSTONE_CHAMBER:
         return Stage("baal", WORLDSTONE_CHAMBER, "boss",
                      note="kill Baal in the Worldstone Chamber")
-    if f.area == THRONE_OF_DESTRUCTION and OBJ_BAAL_PORTAL in f.loaded:
+    if f.area == THRONE_OF_DESTRUCTION and OBJ_BAAL_PORTAL in f.opened:
+        # opened (mode != 0), not merely loaded: the portal object stands in
+        # the throne room from the start and only becomes active after the
+        # fifth wave dies and Baal walks into it (user, 2026-12-20: the bot
+        # tried to enter it before the minion waves were killed)
         return Stage("portal", THRONE_OF_DESTRUCTION, "object",
                      (OBJ_BAAL_PORTAL,), portal=OBJ_BAAL_PORTAL,
                      portal_to=WORLDSTONE_CHAMBER,
@@ -687,6 +699,9 @@ def talk_result(quest: str, stage: Stage, before: QuestFacts,
         if ITEM_RESIST_SCROLL in after.codes:
             return "reward", "Malah gave the Scroll of Resistance"
         return "reward", "talked to Malah (no scroll seen in the bag)"
+    if quest == "anya" and stage.name == "anya_talk":
+        return "anya_talk", ("talked to Anya -- the quest is done and her "
+                             "portal to Nihlathak's Temple opens")
     if stage.name == "reward":
         return "reward", f"talked to {stage.npc}"
     return stage.name, f"talked to {stage.npc}"

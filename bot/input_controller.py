@@ -184,8 +184,12 @@ class InputController:
     # when the bot last sent input (bot/user_watch.py tells the user's
     # own presses and clicks apart from the bot's with it)
     last_input_at = 0.0
+    # how many inputs the bot has sent (bot/trials.py counts them per visit,
+    # as it counts the user's from UserWatch)
+    presses = 0
 
     def _emit(self, description: str) -> None:
+        self.presses = int(getattr(self, "presses", 0) or 0) + 1
         self.last_input_at = time.monotonic()
         if self.dry_run:
             logger.info("[DRY-RUN] %s", description)

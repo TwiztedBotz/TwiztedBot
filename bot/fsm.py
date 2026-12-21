@@ -1026,16 +1026,34 @@ class BotEngine:
     # ------------------------------------------------------------------
 
     def start_user_watch(self) -> bool:
-        """Log the user's own clicks and keys in D2R (bot/user_watch.py)."""
-        if getattr(self, "user_watch", None) is not None:
+        """Log the user's own clicks and keys in D2R (bot/user_watch.py),
+        and start the human trials recorder (bot/trials.py: the user's and
+        the bot's visits, measured the same way from the game)."""
+        ok = True
+        if getattr(self, "user_watch", None) is None:
+            try:
+                from .user_watch import UserWatch
+                self.user_watch = UserWatch(self)
+                ok = self.user_watch.start()
+            except Exception as exc:
+                logger.warning("User-action log not started: %s", exc)
+                self.user_watch = None
+                ok = False
+        self.start_trials()
+        return ok
+
+    def start_trials(self) -> bool:
+        """Start the human trials recorder (bot/trials.py)."""
+        if getattr(self, "_trials", None) is not None:
             return True
         try:
-            from .user_watch import UserWatch
-            self.user_watch = UserWatch(self)
-            return self.user_watch.start()
+            from .trials import TrialRecorder
+            self._trials = TrialRecorder(self)
+            self._trials.start()
+            return True
         except Exception as exc:
-            logger.warning("User-action log not started: %s", exc)
-            self.user_watch = None
+            logger.warning("Trial recorder not started: %s", exc)
+            self._trials = None
             return False
 
     def start_remote(self) -> bool:
@@ -1394,8 +1412,13 @@ class BotEngine:
                            for u in d2r.hostiles(max_dist=40.0))
         except Exception:
             foe_life = None
+        try:
+            obj = getattr(self, "objective", None)
+            goal = obj.describe() if obj is not None else None
+        except Exception:
+            goal = None
         return Snap(now, True, area, p.x, p.y, xp, gold, items, rooms,
-                    foe_life)
+                    foe_life, goal)
 
     def _watch_facts(self, w) -> str:
         from .memory.d2r_map import level_name
@@ -1428,12 +1451,22 @@ class BotEngine:
             foes = "?"
         step = getattr(getattr(self, "runner", None), "current_step_index",
                        None)
+        rep = w.repeated_objective() if hasattr(w, "repeated_objective") \
+            else None
+        if rep is None:
+            rep_txt = ""
+        elif rep[0] == obj_text:
+            rep_txt = f" (the same objective on {rep[1]} checks)"
+        else:
+            rep_txt = (f" (repeated objective on {rep[1]} checks: "
+                       f"{rep[0]})")
         return (f"{where}; stayed within {moved:.0f} units" if moved
                 is not None else f"{where}") + (
             f"; last progress: {w.last_kind}; state "
             f"{getattr(getattr(self, 'state', None), 'name', '?')}"
             f"{'' if step is None else f' (route step {int(step) + 1})'}; "
-            f"objective: {obj_text}; nav goal {getattr(nav, 'last_goal', None)}"
+            f"objective: {obj_text}{rep_txt}; "
+            f"nav goal {getattr(nav, 'last_goal', None)}"
             f", last click {getattr(nav, 'last_click', None)}; panels open: "
             f"{panels}; hostiles within 40: {foes}")
 
@@ -1954,16 +1987,18 @@ class BotEngine:
         obj = self._plan_objective()
         if obj is not None and obj.kind == "claim" and town is not None \
                 and nav is not None and not self._should_stop():
-            try:
-                if nav.in_town():
-                    self._claim(obj)
-                else:
-                    self.runner.town_trip(f"collect: {obj.reason}",
-                                          force=True,
-                                          in_town=lambda: self._claim(obj))
-            except Exception as exc:
-                logger.error("quest claim failed: %s", exc)
-            self._plan_objective()
+            if not self._claim_exhausted(obj.quest):
+                self._claim_tried(obj.quest)
+                try:
+                    if nav.in_town():
+                        self._claim(obj)
+                    else:
+                        self.runner.town_trip(f"collect: {obj.reason}",
+                                              force=True,
+                                              in_town=lambda: self._claim(obj))
+                except Exception as exc:
+                    logger.error("quest claim failed: %s", exc)
+                self._plan_objective()
         if town is not None and nav is not None:
             try:
                 if nav.in_town() and town.has_work():
@@ -3543,7 +3578,8 @@ class BotEngine:
         cp = self._char_progress
         if ok:
             cp.mark_step(quest, "reward")
-            cp.mark_claimed(quest)
+            if self._quest_stage(quest) is None:
+                cp.mark_claimed(quest)
             logger.info("QUEST: %s -- %s", quest, stage.note)
         else:
             cp.failed[cp.key(quest)] = cp.failed.get(cp.key(quest), 0) + 1
@@ -3604,10 +3640,13 @@ class BotEngine:
             return ok
         if ok and step:
             cp.mark_step(quest, step)
-            if step == "reward":
+            nxt = self._quest_stage(quest)
+            if nxt is None:
+                # the script has nothing left after this talk: the reward
+                # is collected. (Anya's Malah step is no longer the last
+                # one -- the talk to Anya is, 2026-12-20.)
                 cp.mark_claimed(quest)
             logger.info("QUEST: %s -- %s", quest, what)
-            nxt = self._quest_stage(quest)
             if nxt is not None and getattr(nxt, "retry_sec", 0.0) > 0:
                 # the next answer takes time (Alkor has the bird now)
                 self._snooze(quest, nxt.retry_sec,
@@ -4571,12 +4610,54 @@ class BotEngine:
                             "level-up -- %s reward collected", points, q)
                 return
 
+    CLAIM_TRIES_PER_GAME = 3      # reward talks for one quest in one game
+    CLAIM_SET_ASIDE_SEC = 1800.0  # then left alone for this long
+
+    def _claim_exhausted(self, quest: str) -> bool:
+        """True when `quest` has used up its claim trips this game: set it
+        aside so a wrong NPC or a step the game still waits for cannot loop
+        town trips all night (2026-12-20: 612 trips to Malah for Anya's
+        scroll, because the talk to Anya was missing from the script)."""
+        st = self.__dict__.setdefault("_claim_tries", {})
+        nav = getattr(self, "mem_nav", None)
+        game = getattr(nav, "_game", None)
+        if st.get("game") != game:
+            st.clear()
+            st.update(game=game, counts={}, said=set())
+        if st["counts"].get(quest, 0) < self.CLAIM_TRIES_PER_GAME:
+            return False
+        if quest not in st["said"]:
+            st["said"].add(quest)
+            logger.warning("QUEST: %s -- no reward in %d claim trips this "
+                           "game; set aside for %.0f min", quest,
+                           self.CLAIM_TRIES_PER_GAME,
+                           self.CLAIM_SET_ASIDE_SEC / 60.0)
+        self._snooze(quest, self.CLAIM_SET_ASIDE_SEC,
+                     f"no reward after {self.CLAIM_TRIES_PER_GAME} claim "
+                     "trips this game")
+        return True
+
+    def _claim_tried(self, quest: str) -> None:
+        st = self.__dict__.get("_claim_tries")
+        if st is not None:
+            st["counts"][quest] = st["counts"].get(quest, 0) + 1
+
     def _claim(self, obj) -> bool:
         """In town: talk to the quest NPC and check the reward arrived."""
         town = getattr(self, "mem_town", None)
         from .quests import SCRIPTS
         if obj.quest in SCRIPTS:
-            return self._quest_errand(obj.quest, getattr(obj, "stage", None))
+            stage = getattr(obj, "stage", None) or self._quest_stage(obj.quest)
+            if stage is None:
+                # the script has nothing left: finished, as in
+                # _scripted_objective (a claim objective from the planner
+                # carries no stage of its own)
+                cp = self._char_progress
+                cp.mark_claimed(obj.quest)
+                cp.save(self._progress_path)
+                logger.info("QUEST: %s finished", obj.quest)
+                return True
+            return self._quest_errand(obj.quest, stage)
         npc, check = self.QUEST_CLAIMS.get(obj.quest, (None, None))
         if town is None or npc is None or self.d2r is None:
             return False

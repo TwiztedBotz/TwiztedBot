@@ -4,6 +4,22 @@ Times are Eastern (log times are Mountain + 2 h). Source: dist/logs/d2r_bot.log*
 Overnight: 637 runs, +62.3M XP, level 57 -> 65. Not pushed: commits 02920b8..45a0c5a,
 plus bot/trials.py (written, NOT wired in, NOT tested, not committed).
 
+Status after the next session (2026-12-20 evening):
+- 1. Fixed: the anya script ends with the talk to Anya; a planner claim
+  for a scripted quest with no stage left marks it collected; claim trips
+  are capped (3 per quest per game, then set aside 30 min).
+  Tests: tests/test_anya_claim.py, tests/test_act5_quests.py.
+- 2. Fixed: the watchdog's "stayed within" box is kept per level; the
+  WATCHDOG line names the repeated objective (ProgressWatch.objectives).
+  Tests: tests/test_watchdog.py.
+- 3. Fixed: take_portal clicks points beside the vortex first (screenshots
+  show her standing IN it, the centre click hit her own body), 6 spots x
+  3 rounds, 1 s each. Tests: tests/test_portal_back.py.
+- 9 (trials): wired in -- started from fsm.start_user_watch, bot presses
+  counted in InputController._emit. Tests: tests/test_trials.py.
+- Still open: 4-8, item 10 (Baal portal before the waves, cow level,
+  pickup priority by level/class, valuables tracker/user pickups).
+
 ## 1. Anya reward loop -- biggest time sink (FIX FIRST)
 - 612 town trips "collect from malah: +10 all resistances (scroll) (talk)" from 02:40 ET
   until ~10:50 ET. Every trip: talk to Malah, back out, same objective again.

@@ -909,12 +909,13 @@ class MemTown:
                                           u.y - tc[1])
 
     def _click_world(self, wx: float, wy: float, up: int = 0,
-                     button: str = "left", allow_portal: bool = False) -> None:
+                     button: str = "left", allow_portal: bool = False,
+                     dx: int = 0) -> None:
         p = self.r.player()
         if p is None:
             return
         sx, sy = self.r.world_to_screen(wx, wy, p.x, p.y)
-        ix, iy = int(sx), int(sy - up * self.k)
+        ix, iy = int(sx + dx * self.k), int(sy - up * self.k)
         if not allow_portal and button == "left" and self.nav is not None \
                 and hasattr(self.nav, "_avoid_portal_click"):
             ix, iy = self.nav._avoid_portal_click(ix, iy, p, "town")
@@ -2722,6 +2723,16 @@ class MemTown:
         self._save_shot("portal_not_taken")
         return False
 
+    # Where on the portal to click, (x offset, lift above its feet) in px at
+    # 1080p. The sides come first: 2026-12-20 the character often stood IN
+    # the vortex (screenshots 122247, 132116, 132447, 142103) and the centre
+    # click at a 40 px lift landed on her own body and did nothing. A click
+    # beside the vortex is ground: it walks her off it, and the next one
+    # takes her through. Five of the night's "clicking it did not take the
+    # character to town" failures looked like this.
+    PORTAL_SPOTS = ((-50, 25), (50, 25), (-75, 50), (75, 50), (0, 40),
+                    (0, 12))
+
     def take_portal(self, to_town: bool) -> bool:
         if self.cursor_item() is not None:
             self._clear_cursor()          # a held item would be dropped here
@@ -2734,16 +2745,18 @@ class MemTown:
             # From town only our own: Harrogath keeps Anya's red portal to
             # Nihlathak's Temple open for good (2026-12-13 20:55: taken as
             # "our portal back", level 24 Sparky against Pindleskin).
-            u, p = self._nearest(UNIT_OBJECT, {TOWN_PORTAL})
+            u, _p = self._nearest(UNIT_OBJECT, {TOWN_PORTAL})
             if u is None and to_town:
-                u, p = self._nearest(UNIT_OBJECT, PORTAL_OBJECTS)
+                u, _p = self._nearest(UNIT_OBJECT, PORTAL_OBJECTS)
             if u is None:
                 return False
-            self._click_world(u.x, u.y, up=40, allow_portal=True)
-            if self.wait_until(arrived, 5.0, 0.06):
-                self._wait_loaded(4.0)
-                self.sleep(0.30)
-                return True
+            for dx, lift in self.PORTAL_SPOTS:
+                self._click_world(u.x, u.y, up=lift, dx=dx,
+                                  allow_portal=True)
+                if self.wait_until(arrived, 1.0, 0.06):
+                    self._wait_loaded(4.0)
+                    self.sleep(0.30)
+                    return True
         return False
 
     # ------------------------------------------------------------ runewords

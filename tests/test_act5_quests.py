@@ -98,7 +98,19 @@ def test_anya_in_order():
     check("the scroll in the bag is read, even after the reward",
           s.kind == "use" and s.item == "tr2")
     f.codes = set()
-    check("read: done", stage_for("anya", f) is None)
+    s = stage_for("anya", f)
+    check("read, Malah done: the quest's last step is the talk to Anya",
+          s.name == "anya_talk" and s.kind == "talk" and s.npc == "anya"
+          and s.area == 109)
+    f.steps = {"found", "thaw", "reward", "anya_talk"}
+    check("talked to Anya: done", stage_for("anya", f) is None)
+    # the progress file of that night: Malah's reward recorded, no thaw
+    # step, Anya not talked to yet
+    s = stage_for("anya", QuestFacts(114, set(),
+                                     {"found", "potion", "potion_try",
+                                      "reward"}))
+    check("reward recorded without thaw: still the talk to Anya",
+          s is not None and s.name == "anya_talk" and s.npc == "anya")
 
 
 def test_malah_talks():
@@ -110,6 +122,10 @@ def test_malah_talks():
     st = stage_for("anya", QuestFacts(109, set(), {"found", "thaw"}))
     step, _ = talk_result("anya", st, QuestFacts(109), QuestFacts(109, {"tr2"}))
     check("the reward talk is the reward", step == "reward")
+    st = stage_for("anya", QuestFacts(109, set(),
+                                      {"found", "thaw", "reward"}))
+    step, _ = talk_result("anya", st, QuestFacts(109), QuestFacts(109))
+    check("Anya talked to: step recorded", step == "anya_talk")
 
 
 # ---- Nihlathak -----------------------------------------------------------------
@@ -159,7 +175,11 @@ def test_baal_waves_then_portal_then_baal():
     s = stage_for("baal", QuestFacts(131, loaded={543}))
     check("throne room, Baal still seated: hold for the waves",
           s.name == "waves")
-    s = stage_for("baal", QuestFacts(131, loaded={563}))
+    s = stage_for("baal", QuestFacts(131, loaded={543, 563}))
+    check("his portal object loaded but not open: still the waves "
+          "(no entering it before the waves die)",
+          s.name == "waves" and s.kind == "hold")
+    s = stage_for("baal", QuestFacts(131, loaded={543}, opened={563}))
     check("his portal is up: take it to the Worldstone Chamber",
           s.portal == 563 and s.portal_to == 132)
     s = stage_for("baal", QuestFacts(132))

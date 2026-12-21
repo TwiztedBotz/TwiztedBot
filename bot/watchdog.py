@@ -54,6 +54,7 @@ class Snap:
     items: Optional[int] = None        # items picked up so far
     rooms: Optional[int] = None        # rooms visited, all levels
     foe_life: Optional[int] = None     # summed life of hostiles near her
+    objective: Optional[str] = None    # the bot's current objective text
 
 
 class ProgressWatch:
@@ -71,6 +72,9 @@ class ProgressWatch:
         self.restarts = 0                       # in a row, no XP/item between
         self.area_seen: Dict[int, float] = {}
         self.box = None                         # (x0, y0, x1, y1) since then
+        self.box_area = None                    # ... in this level only
+        self.objectives: Dict[str, int] = {}    # objective text -> samples
+                                                # since the last progress
 
     def _limit(self, name: str, default: float) -> float:
         try:
@@ -84,6 +88,8 @@ class ProgressWatch:
         self.since = None
         self.stage = 0
         self.box = None
+        self.box_area = None
+        self.objectives.clear()
 
     def _progress(self, a: Snap, b: Snap) -> Optional[str]:
         def up(x, y):
@@ -117,6 +123,8 @@ class ProgressWatch:
             self.since = s.t
             self.stage = 0
             self.box = None
+            self.box_area = None
+            self.objectives.clear()
             self._note(s)
             return None
         kind = self._progress(prev, s)
@@ -126,6 +134,8 @@ class ProgressWatch:
             self.last_kind = kind
             self.stage = 0
             self.box = None
+            self.box_area = None
+            self.objectives.clear()
             if kind in ("experience", "item picked up"):
                 self.restarts = 0
             self._note(s)
@@ -148,6 +158,11 @@ class ProgressWatch:
     def _note(self, s: Snap) -> None:
         if s.area is not None:
             self.area_seen[s.area] = s.t
+            if s.area != self.box_area:
+                # coordinates are per level: a box across two levels said
+                # "stayed within 2371 units" in an 80-unit town (2026-12-20)
+                self.box_area = s.area
+                self.box = None
         if s.x is not None and s.y is not None:
             if self.box is None:
                 self.box = (s.x, s.y, s.x, s.y)
@@ -155,13 +170,27 @@ class ProgressWatch:
                 x0, y0, x1, y1 = self.box
                 self.box = (min(x0, s.x), min(y0, s.y),
                             max(x1, s.x), max(y1, s.y))
+        if s.objective:
+            self.objectives[s.objective] = \
+                self.objectives.get(s.objective, 0) + 1
 
     def quiet_for(self, now: float) -> float:
         return 0.0 if self.since is None else now - self.since
 
+    REPEAT_SAMPLES = 10
+
+    def repeated_objective(self) -> Optional[tuple]:
+        """(objective text, samples) of the objective that took most of the
+        time since the last progress, when it is at least REPEAT_SAMPLES
+        samples -- the planner asking for the same thing over and over."""
+        if not self.objectives:
+            return None
+        text, n = max(self.objectives.items(), key=lambda kv: kv[1])
+        return (text, n) if n >= self.REPEAT_SAMPLES else None
+
     def moved_within(self) -> Optional[float]:
         """The longer side of the box she stayed in since the last
-        progress."""
+        progress (in the level she is in now)."""
         if self.box is None:
             return None
         x0, y0, x1, y1 = self.box

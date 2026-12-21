@@ -190,6 +190,32 @@ def test_the_engine_snapshot():
     assert not e._watch_snap().active
 
 
+def test_the_box_is_kept_per_level():
+    """2026-12-20: "stayed within 2371 units" -- coordinates of the Arcane
+    Sanctuary mixed with Harrogath's."""
+    w = ProgressWatch()
+    w.observe(stuck(0.0, x=9200.0, area=74))
+    for t in range(1, 30):
+        area = 109 if (t // 5) % 2 else 111
+        w.observe(stuck(float(t), x=9000.0 + t, area=area))
+    assert w.moved_within() is not None and w.moved_within() <= 5.0, \
+        w.moved_within()
+
+
+def test_the_repeated_objective_is_named():
+    w = ProgressWatch()
+    claim = "collect from malah: +10 all resistances (scroll) (talk)"
+    farm = "level 65 (farming priority)"
+    a = None
+    for t in range(0, 91):
+        s = stuck(float(t))
+        s.objective = farm if t % 5 == 0 else claim
+        a = w.observe(s)
+    assert a == "diagnose"
+    text, n = w.repeated_objective()
+    assert text == claim and n >= 70, (text, n)
+
+
 def test_a_restart_goes_through_the_bot_s_own_rejoin():
     from bot.fsm import State
     e = engine()

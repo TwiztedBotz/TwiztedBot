@@ -170,6 +170,61 @@ def test_take_portal_from_town_never_picks_a_red_portal():
     assert not clicked and all(c == {59} for c in asked)
 
 
+def _portal_town(arrives):
+    """A MemTown with a portal at (100, 100) and the player on it."""
+    from bot.memory.d2r_town import MemTown
+    t = MemTown.__new__(MemTown)
+    t.cursor_item = lambda: None
+    t.k = 1.0
+    t._wait_loaded = lambda *a, **k: None
+    t.sleep = lambda *a, **k: None
+    t.interrupted = lambda: False
+    u = types.SimpleNamespace(x=100.0, y=100.0)
+    t._nearest = lambda utype, cls: (u, u)
+    t.nav = types.SimpleNamespace(in_town=arrives)
+    return t
+
+
+def test_a_character_standing_in_the_portal_is_clicked_off_it():
+    """2026-12-20: she stood in the vortex (screenshots 122247, 132116,
+    142103) and the centre click landed on her own body."""
+    t = _portal_town(lambda: False)
+    clicks, off = [], [False]
+
+    def click_world(wx, wy, up=0, button="left", allow_portal=False, dx=0):
+        clicks.append((dx, up))
+        if dx:
+            off[0] = True             # beside the vortex: ground, walks off
+        elif off[0]:
+            t.nav = types.SimpleNamespace(in_town=lambda: True)
+    t._click_world = click_world
+    assert t.take_portal(to_town=True) is True
+    assert clicks[0][0] != 0, clicks      # not the old centre click first
+    assert (0, 40) in clicks              # the centre is still tried
+
+
+def test_portal_clicks_give_up_after_three_rounds():
+    t = _portal_town(lambda: False)
+    clicks = []
+    t._click_world = lambda *a, **k: clicks.append((k.get("dx"), k.get("up")))
+    assert t.take_portal(to_town=True) is False
+    assert len(clicks) == 3 * len(t.PORTAL_SPOTS)
+
+
+def test_click_world_offsets_in_screen_pixels():
+    from bot.memory.d2r_town import MemTown
+    t = MemTown.__new__(MemTown)
+    t.k = 1.0
+    t.r = types.SimpleNamespace(
+        player=lambda: types.SimpleNamespace(x=0.0, y=0.0),
+        world_to_screen=lambda wx, wy, px, py: (960.0, 540.0))
+    got = []
+    t.input = types.SimpleNamespace(click=lambda x, y, b="left":
+                                    got.append((x, y)))
+    t._click_world(0.0, 0.0, up=40, dx=-50, allow_portal=True)
+    assert got == [(910, 500)], got
+
+
 if __name__ == "__main__":
     from tests._selfrun import run
     raise SystemExit(run(globals()))
