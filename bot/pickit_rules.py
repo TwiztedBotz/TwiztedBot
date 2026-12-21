@@ -1072,7 +1072,7 @@ def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
                      resolved_mode: str, tier: str, base_dir: str,
                      merc_check: Optional[Callable] = None,
                      chosen: Optional[Dict[str, OwnedItem]] = None,
-                     external=None,
+                     external=None, hands_off: bool = False,
                      ) -> Tuple[Optional[str], bool]:
     """Return `(reason_or_none, needs_bag_space)`. `external` is a chosen
     D2_Agent pickit (bot/pickit_d2agent.py): it then decides gear, runes,
@@ -1171,7 +1171,11 @@ def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
             return (None, False)
         return (f"rune #{rnum}", True)
 
-    if t in GEM_TYPES or code.startswith("sk"):
+    # "sk" is skulls (skc/skf/sku/skl/skz) -- not every sk* code: an
+    # assassin claw (skr) and a Skull Cap (skp) were read as gems with no
+    # grade and taken every time ("gem gem", 2026-12-21 live: superior skr
+    # and magic skp unid sat in the bag, never sold)
+    if t in GEM_TYPES or (code.startswith("sk") and gem_grade(code) is not None):
         grade = gem_grade(code)
         allowed = set(tier_cfg.get("gem_grades", ("flawless", "perfect")))
         if grade is None or grade in allowed:
@@ -1236,6 +1240,23 @@ def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
         except Exception:
             pass
 
+    # Hands off (level 60+, the user's character): the bot still looks to
+    # improve her gear, but ONLY a strict upgrade over what she is wearing
+    # counts -- the loose low-level rules below (socket bases, +skills
+    # items, class rares, magics, vendor-trash magic) were written for
+    # levelling characters and just filled the bag with random items (user,
+    # 2026-12-21: "the pickit rules should weed out the junk and keep what
+    # we value/need"). What is picked here is stashed for the user in town
+    # (the gear advisor names it). The explicit farming mode keeps its
+    # multi-class lists.
+    if hands_off and resolved_mode != "farming":
+        up = _is_direct_upgrade(owned, inv, prof, chosen=chosen)
+        if up:
+            return (up, True)
+        if code in MONARCH_CODES:
+            return ("magic Monarch (JMoD chase)", True)   # trade valuable
+        return (None, False)
+
     # 9. Socketed bases (Normal / Superior)
     if is_sock and q <= Q_SUPERIOR:
         # Reject 1-socket bases immediately whenever stat 194 is populated
@@ -1298,7 +1319,13 @@ def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
 
     # 11. Rare (quality == 6)
     if q == Q_RARE:
-        if code in JEWELLERY_CODES or code in CIRCLET_CODES:
+        if (code in JEWELLERY_CODES or code in CIRCLET_CODES) \
+                and not hands_off:
+            # Hands off (level 60+, the user's character): the bot may not
+            # identify gear, and an unid ring cannot be judged -- picking
+            # every one just filled the bag (2026-12-20, four magic rings
+            # unid, none ever identified or sold). Only a readable upgrade
+            # is picked, via the checks below.
             return ("rare jewellery/circlet", True)
         up = _is_direct_upgrade(owned, inv, prof, chosen=chosen)
         if up:
@@ -1335,7 +1362,9 @@ def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
 
     # 12. Magic (quality == 4)
     if q == Q_MAGIC:
-        if code in JEWELLERY_CODES or code in CIRCLET_CODES:
+        if (code in JEWELLERY_CODES or code in CIRCLET_CODES) \
+                and not hands_off:
+            # see the rare branch: hands off, no identify, no blind pickups
             return ("magic jewellery/circlet", True)
         if code in MONARCH_CODES:
             return ("magic Monarch (JMoD chase)", True)
@@ -1400,13 +1429,15 @@ def evaluate_ground_item(
     merc_check: Optional[Callable] = None,
     on_bag_full: Optional[Callable[[object, str], None]] = None,
     chosen: Optional[Dict[str, OwnedItem]] = None,
-    external=None,
+    external=None, hands_off: bool = False,
 ) -> Optional[str]:
     """Evaluate a ground item against class, level-tier, mode, and bag space.
 
     Returns a short pickup reason string if the item should be picked up,
     or None to leave it on the ground. Invokes `on_bag_full(item, reason)` when
-    a wanted item would not fit in the character's bag.
+    a wanted item would not fit in the character's bag. `hands_off`: the
+    character's gear is the user's (level 60+) -- the bot may not identify,
+    so unidentifiable jewellery is not picked (see _evaluate_reason).
     """
     prof = prof or BuildProfile(char_class=(inv.char_class if inv else "sorceress"))
     lvl = inv.level if inv is not None else 1
@@ -1416,6 +1447,7 @@ def evaluate_ground_item(
     reason, needs_space = _evaluate_reason(
         item, inv, prof, resolved_mode, tier, base_dir,
         merc_check=merc_check, chosen=chosen, external=external,
+        hands_off=hands_off,
     )
     if not reason:
         return None

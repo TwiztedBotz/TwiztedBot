@@ -1885,7 +1885,11 @@ class MemTown:
             return False
         inv = self.inv()
         if (it.quality >= 4 and not it.identified and inv is not None
-                and inv.charges("ibk", "isc") > 0):
+                and inv.charges("ibk", "isc") > 0 and not self.hands_off):
+            # hands off (level 60+): the bot may not identify, so an
+            # accidental unid pickup is sold as it lies -- otherwise it
+            # failed to sell on every trip (2026-12-21 01:15 live: magic
+            # wsd unid, "not selling ... identify it first")
             report.fail(f"not selling {it.describe()}: identify it first "
                         "(it sells for more)")
             return False
@@ -3118,10 +3122,23 @@ class MemTown:
             # may put what it keeps into the stash. Without that the bag
             # filled up with gear the bot would not touch, the boss gate
             # kept saying "no room for the drop" and every run was skipped
-            # (2026-12-20, 206 times). Potions, scrolls, repair and the
-            # belt are still handled. Junk the pickit would never have
-            # picked is sold (see _accidental_junk below).
-            for k in ("identify", "equip", "sell", "drop"):
+            # (2026-12-20, 206 times). Potions, scrolls, keys and ammo are
+            # supplies, not gear: their sells stay (2026-12-21 01:24: the
+            # bag filled with surplus potions and arrows, 2 cells free, the
+            # Countess boss gate paused the bot). Junk the pickit would
+            # never have picked is sold (see _accidental_junk below).
+            from ..gear import AMMO_TYPES, SCROLL_TOME
+            supplies, gear_sell = [], []
+            for d in plan.sell:
+                info = d.item.info
+                if (info.potion or info.code in SCROLL_TOME
+                        or info.code == "key" or info.type in AMMO_TYPES):
+                    supplies.append(d)
+                else:
+                    gear_sell.append(d)
+            plan.keep += gear_sell
+            plan.sell = supplies
+            for k in ("identify", "equip", "drop"):
                 plan.keep += getattr(plan, k)
                 setattr(plan, k, [])
             plan.withdraw = []
@@ -3178,7 +3195,8 @@ class MemTown:
         from ..diagnostics import app_dir
         from ..gear import QUEST_ITEM_CODES
         from ..merc import ground_view, upgrades
-        from ..pickit_rules import evaluate_ground_item
+        from ..pickit_rules import (CIRCLET_CODES, JEWELLERY_CODES,
+                                    evaluate_ground_item)
         from .d2r_loot import GroundItem
         try:
             merc_view = self._merc_view()
@@ -3202,9 +3220,18 @@ class MemTown:
             it = d.item
             if it.id in handled or getattr(it, "location", "") != "bag":
                 continue
+            handled.add(it.id)        # one decision per item: the plan can
+                                      # list it under keep twice (identify
+                                      # moved into keep) -- 2026-12-20
             info = it.info
-            if info.category not in ("weapon", "armor"):
-                continue              # charms, jewels, rings: other rules
+            jewellery = (info.code in JEWELLERY_CODES
+                         or info.code in CIRCLET_CODES)
+            if info.category not in ("weapon", "armor") and not jewellery:
+                continue              # charms, jewels: other rules
+            # rings/amulets/circlets count too: hands off, the bot may not
+            # identify an unid ring, and the pickit leaves those on the
+            # ground now -- one in the bag was picked by accident
+            # (2026-12-20, four unid magic rings piled up in the bag)
             if info.code in QUEST_ITEM_CODES or info.potion \
                     or info.code in ("key", "box"):
                 continue
@@ -3221,7 +3248,8 @@ class MemTown:
             try:
                 why = evaluate_ground_item(g, bare, self.prof, mode=mode,
                                            base_dir=app_dir(),
-                                           merc_check=_for_merc)
+                                           merc_check=_for_merc,
+                                           hands_off=bool(self.hands_off))
             except Exception as exc:
                 logger.debug("accidental-junk check failed for %s: %s",
                              it.describe(), exc)

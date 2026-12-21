@@ -397,6 +397,33 @@ check("teleports outside town once Teleport is learned",
       sim_in.casts == c0 + 1)
 world.teleport = False
 
+# A wall between here and the goal, the way round far away: Teleport crosses
+# it in one jump instead of walking to the door first (user, 2026-12-20).
+wall = np.zeros_like(WALK)
+wall[130:230, 156:162] = True
+WALK &= ~wall
+world.px, world.py = 150.5, 180.5
+world.hostiles = []
+world.teleport = True
+c0, k0 = sim_in.casts, sim_in.clicks
+res = nav.move_toward((170.5, 180.5), why="wall test")
+check("a wall one jump wide is crossed by Teleport, not walked round",
+      sim_in.casts == c0 + 1 and world.px > 162,
+      f"{res.status} casts+{sim_in.casts - c0} clicks+{sim_in.clicks - k0} "
+      f"at {world.px:.0f},{world.py:.0f}")
+check("the jump landed near the goal, east of the wall",
+      math.hypot(world.px - 170.5, world.py - 180.5) < 8,
+      f"{world.px:.0f},{world.py:.0f}")
+# without Teleport the same move walks the long way round: no cast, west
+world.px, world.py = 150.5, 180.5
+world.teleport = False
+c1 = sim_in.casts
+nav.move_toward((170.5, 180.5), why="wall test")
+check("without Teleport the way round is walked, not jumped",
+      sim_in.casts == c1 and world.px < 162,
+      f"casts+{sim_in.casts - c1} at {world.px:.0f},{world.py:.0f}")
+WALK |= wall
+
 # Stuck: the game ignores the clicks -> side-steps, does not loop forever.
 world.frozen = True
 c0 = sim_in.clicks

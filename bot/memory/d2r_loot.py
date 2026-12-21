@@ -208,6 +208,10 @@ class MemLoot:
         # Optional profile and pickit mode ("leveling" | "farming" | "auto")
         self.profile_fn = None
         self.mode_fn = None
+        # () -> bool: the character's gear is hands off (level 60+, the
+        # user's). Set by the engine: the pickit then leaves unidentifiable
+        # jewellery on the ground (it may not identify it).
+        self.hands_off_fn: Optional[Callable[[], bool]] = None
         # () -> D2AgentPickit or None: the user's D2_Agent pickit, if chosen
         self.external_fn = None
         self.bag_full_for_loot = False
@@ -288,6 +292,15 @@ class MemLoot:
                 return "auto"
         return "auto"
 
+    def _hands_off(self) -> bool:
+        fn = getattr(self, "hands_off_fn", None)
+        if callable(fn):
+            try:
+                return bool(fn())
+            except Exception:
+                return False
+        return False
+
     def _read_inv(self, prof=None):
         if getattr(self.r, "src", None) is None:
             return None
@@ -363,7 +376,7 @@ class MemLoot:
                     it, inv, eff_prof, mode=self._mode(),
                     base_dir=app_dir(), merc_check=self._extra,
                     on_bag_full=self._on_bag_full, chosen=chosen,
-                    external=external)
+                    external=external, hands_off=self._hands_off())
             else:
                 reason = self.rule(it, lvl) or self._extra(it)
                 if reason:
@@ -385,7 +398,8 @@ class MemLoot:
                         belt = self._belt_state()
                     if belt is not None:
                         call = pickup_decision(belt[0], self.belt_layout,
-                                               kind, belt[1], belt[2])
+                                               kind, belt[1], belt[2],
+                                               level=lvl)
                         if not call.pick:
                             self._record(it, "skip", "belt: " + call.reason)
                             continue
@@ -425,6 +439,110 @@ class MemLoot:
                 logger.info("[LOOT]   picked up (gone from the ground)")
                 return True
         return False
+
+    # ---- accidental pickups ------------------------------------------------
+    # A left-click on the ground (walking, melee) that lands on an item
+    # picks it up in D2. Walking to loot or fighting over a pile of junk,
+    # that put trash in the bag -- town then sold it as "pickit would leave
+    # it: accidental pickup" (2026-12-20). Field clicks are nudged off the
+    # screen hitboxes of unwanted items near the player, the way
+    # d2r_nav._avoid_portal_click nudges them off portals.
+    JUNK_REFRESH = 0.5           # s: the unwanted-item list is re-evaluated
+                                 # at most this often (it reads the bag)
+    JUNK_RADIUS = 25.0           # world units around the player
+    ITEM_HALF_W_1080 = 28        # px: the item sprite and its label
+    ITEM_UP_1080, ITEM_DOWN_1080 = 14, 10
+
+    def _junk_near(self, p) -> List[Tuple[int, float, float]]:
+        """(id, x, y) of ground items near the player that the pickit does
+        not want right now (same rules as wanted(), potion belt rule
+        included)."""
+        now = time.monotonic()
+        hit = getattr(self, "_junk_cache", None)
+        game = getattr(self.nav, "_game", None) \
+            if self.nav is not None else None
+        if hit is not None and now - hit[0] < self.JUNK_REFRESH \
+                and hit[1] == game:
+            return hit[2]
+        out: List[Tuple[int, float, float]] = []
+        try:
+            prof = self._profile()
+            inv = self._read_inv(prof)
+            if inv is not None:
+                from ..gear import BuildProfile, choose_loadout
+                from ..pickit_rules import evaluate_ground_item
+                eff_prof = prof or BuildProfile(char_class=inv.char_class)
+                chosen = choose_loadout(inv, eff_prof)
+                mode = self._mode()
+                lvl = int(getattr(inv, "level", 0) or 0)
+                belt = None
+                for it in self.ground_items():
+                    if math.hypot(it.x - p.x, it.y - p.y) > self.JUNK_RADIUS:
+                        continue
+                    try:
+                        why = evaluate_ground_item(
+                            it, inv, eff_prof, mode=mode,
+                            base_dir=app_dir(), merc_check=self._extra,
+                            chosen=chosen, hands_off=self._hands_off())
+                    except Exception:
+                        why = None
+                    if why == "potion" and self.belt_layout is not None:
+                        kind = _potion_kind(it.cls)
+                        if kind:
+                            if belt is None:
+                                belt = self._belt_state()
+                            if belt is not None:
+                                call = pickup_decision(
+                                    belt[0], self.belt_layout, kind,
+                                    belt[1], belt[2], level=lvl)
+                                if not call.pick:
+                                    why = None
+                    if not why:
+                        out.append((it.id, it.x, it.y))
+        except Exception as exc:
+            logger.debug("junk click scan failed: %s", exc)
+        self._junk_cache = (now, game, out)
+        return out
+
+    def nudge_click(self, sx: int, sy: int, p=None) -> Tuple[int, int]:
+        """Move a field left-click off the screen hitbox of an unwanted
+        ground item it would land on (picking it up by accident). A click
+        on a monster standing over the junk is left alone."""
+        if p is None:
+            try:
+                p = self.r.player()
+            except Exception:
+                p = None
+        if p is None:
+            return sx, sy
+        k = float(getattr(self.r, "screen_h", 1080) or 1080) / 1080.0
+        sw = int(getattr(self.r, "screen_w", 1920) or 1920)
+        half_w = int(self.ITEM_HALF_W_1080 * k)
+        up = int(self.ITEM_UP_1080 * k)
+        down = int(self.ITEM_DOWN_1080 * k)
+        for _uid, wx, wy in self._junk_near(p):
+            ix, iy = self.r.world_to_screen(wx, wy, p.x, p.y)
+            if not (abs(sx - ix) <= half_w
+                    and (iy - up) <= sy <= (iy + down)):
+                continue
+            try:
+                foes = self.r.hostiles(max_dist=15.0)
+            except Exception:
+                foes = []
+            for h in foes:
+                hx, hy = self.r.world_to_screen(h.x, h.y, p.x, p.y)
+                if math.hypot(sx - hx, sy - (hy - 35 * k)) <= 45 * k:
+                    return sx, sy          # aimed at a monster: leave it
+            side = 1 if sx >= ix else -1
+            nx = int(ix + side * (half_w + int(20 * k)))
+            if nx < 60 or nx > sw - 60:
+                nx = int(ix - side * (half_w + int(20 * k)))
+            nx = max(60, min(sw - 60, nx))
+            logger.info("[LOOT] click (%d,%d) nudged to (%d,%d) -- an "
+                        "unwanted item lies at (%d,%d)",
+                        sx, sy, nx, sy, ix, iy)
+            return nx, sy
+        return sx, sy
 
     _inv_cache = (0.0, None)
 

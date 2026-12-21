@@ -154,6 +154,11 @@ BAG_RESERVE = {"hp": 2, "mp": 2, "rv": 4}
 # game's recipe "3 Rejuvenation Potions -> Full Rejuvenation Potion",
 # cubemain) -- so the kept ones become full rejuvenation over time.
 BAG_CARRY_MAX = {"hp": 2, "mp": 2, "rv": 6}
+# From this level on no extra potion goes into the bag: the belt columns are
+# refilled, and a potion with no column to land in is left on the ground
+# (not picked, not bought, sold by town). User, 2026-12-20: "turn off extra
+# potions being added to our bag/inventory after level 65 or so".
+POTION_BAG_MAX_LEVEL = 65
 SMALL_REJUV, FULL_REJUV = "rvs", "rvl"
 
 
@@ -170,11 +175,15 @@ def rejuv_cubes(small: int, full: int,
 
 
 def pickup_decision(view: BeltView, layout: BeltLayout, kind: str,
-                    bag: Dict[str, int], bag_free: int) -> PickupCall:
+                    bag: Dict[str, int], bag_free: int,
+                    level: int = 0) -> PickupCall:
     """Should the bot pick up a `kind` potion lying on the ground?"""
     lands = landing_column(view, kind)
     name = NAMES.get(kind, kind)
     if lands is None:
+        if int(level or 0) >= POTION_BAG_MAX_LEVEL:
+            return PickupCall(False, f"belt full and level {int(level)}: "
+                                     f"potions go to the belt only")
         if bag_free < 1:
             return PickupCall(False, "belt and bag are full")
         if bag.get(kind, 0) >= BAG_CARRY_MAX.get(kind, 4):

@@ -625,7 +625,10 @@ def test_hands_off_keeps_the_gear():
     rep = t.run()
     print("done:", rep.done, "failed:", rep.failed)
     check("hand axe (junk the pickit would leave) IS sold", hax not in g.items)
-    check("ring (magic jewellery the pickit keeps) NOT identified or worn",
+    # 2026-12-21: hands off keeps gear that beats what is worn (strict
+    # upgrade only -- here the ring slots are empty, so the ring counts),
+    # but still never identifies or wears it
+    check("ring (upgrade over the empty ring slot) kept, not worn",
           not ring.identified and ring.mode != 1 and ring in g.items)
     check("rune kept: stashed, not sold or dropped",
           rune in g.items and rune.page == 4)

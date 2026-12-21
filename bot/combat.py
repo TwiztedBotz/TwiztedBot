@@ -142,6 +142,10 @@ class SorceressCombat:
         self._ready_at: Dict[str, float] = {}      # key -> off cooldown at
         self._rotation_said = False
         self.difficulty_now: Optional[Callable[[], int]] = None
+        # (sx, sy) -> (sx, sy): moves a field left-click off an unwanted
+        # ground item it would land on (set by the engine, MemLoot)
+        self.item_click_nudge: Optional[Callable[[int, int], Tuple[int, int]]] \
+            = None
 
     # ------------------------------------------------------------------
     # Buffs
@@ -322,6 +326,18 @@ class SorceressCombat:
     def _clock(self) -> float:
         fn = getattr(self.input, "active_clock", None)
         return float(fn()) if callable(fn) else time.monotonic()
+
+    def _field_click(self, sx: int, sy: int) -> None:
+        """A left-click in the field (melee, walk-kite), moved off any
+        unwanted ground item it would land on: clicking an item picks it up
+        (trash in the bag while killing, 2026-12-20)."""
+        fn = getattr(self, "item_click_nudge", None)
+        if callable(fn):
+            try:
+                sx, sy = fn(sx, sy)
+            except Exception:
+                pass
+        self.input.click(sx, sy, button="left")
 
     def _hp_now(self, default: float = 100.0) -> float:
         try:
@@ -597,7 +613,7 @@ class SorceressCombat:
         else:
             logger.info("Threat at %.0fpx -> walk-kiting to (%d,%d)",
                         cluster.distance_px, ex, ey)
-            self.input.click(ex, ey, button="left")
+            self._field_click(ex, ey)
             time.sleep(0.18)
 
     def tick(self) -> bool:
@@ -706,13 +722,13 @@ class SorceressCombat:
                     self._meleeing = True
                 if self._meleeing:
                     self.engage.consecutive_kites = 0
-                    self.input.click(nearest.x, nearest.y, button="left")
+                    self._field_click(nearest.x, nearest.y)
                     time.sleep(0.35)
                     return True
 
         if not self._has_attack_skill():
             self.engage.consecutive_kites = 0
-            self.input.click(nearest.x, nearest.y, button="left")
+            self._field_click(nearest.x, nearest.y)
             time.sleep(0.35)
             return True
 
@@ -777,7 +793,7 @@ class SorceressCombat:
             time.sleep(self.cfg.timing.teleport_sec())
             return True
         if kind == "melee" and nearest.distance_px > 160:
-            self.input.click(nearest.x, nearest.y, button="left")
+            self._field_click(nearest.x, nearest.y)
             time.sleep(0.3)
             return True
 
@@ -1042,7 +1058,7 @@ class SorceressCombat:
         if choice.action == "skip":
             return True                       # re-scan next tick without it
         if not self._has_attack_skill():
-            self.input.click(t.x, t.y, button="left")
+            self._field_click(t.x, t.y)
             time.sleep(0.35)
             return True
         kind = self._combat_kind()
@@ -1058,7 +1074,7 @@ class SorceressCombat:
                         "moving" if moved else "could not move")
             if not moved:
                 if kind in ("melee", "nova"):
-                    self.input.click(t.x, t.y, button="left")   # walk-click
+                    self._field_click(t.x, t.y)                 # walk-click
                     time.sleep(0.3)
                 else:
                     # a caster does not walk-click into the pack: the move
@@ -1090,7 +1106,7 @@ class SorceressCombat:
                 except Exception:
                     moved = False
             if not moved:
-                self.input.click(t.x, t.y, button="left")
+                self._field_click(t.x, t.y)
                 time.sleep(0.3)
             return True
         # cast

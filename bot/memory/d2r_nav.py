@@ -3314,6 +3314,12 @@ class MemNavigator:
         self.last_goal = goal
         gcell = m.cell(*goal)
         if gcell is not None and dist[gcell[1], gcell[0]] >= 0:
+            # The way there on foot may be the long way round, through a
+            # door: with Teleport, cross the wall in one jump instead of
+            # walking to the door first (user, 2026-12-20).
+            res = self._teleport_across(m, p, walk, dist, goal, why)
+            if res is not None:
+                return res
             return self._follow(m, p, walk, dist, gcell, why)
         start = m.cell(p.x, p.y)
         if start is not None and (
@@ -3342,7 +3348,7 @@ class MemNavigator:
         target = (int(xs[i]), int(ys[i]))
         tx, ty = m.world(*target)
         if math.hypot(tx - p.x, ty - p.y) < CLOSEST_HERE:
-            res = self._teleport_across(m, p, walk, reach, goal, why)
+            res = self._teleport_across(m, p, walk, dist, goal, why)
             if res is not None:
                 return res
             # the goal is not reachable and the nearest reachable point is
@@ -3361,29 +3367,35 @@ class MemNavigator:
         return self._follow(m, p, walk, dist, target, why)
 
     ACROSS_GAIN = 5.0            # a jump must bring the goal this much closer
+    DETOUR_FACTOR = 2.0          # walking there costs this many times the
+                                 # jump: the long way round, through the door
 
-    def _teleport_across(self, m: LocalMap, p, walk, reach, goal, why: str
+    def _teleport_across(self, m: LocalMap, p, walk, dist, goal, why: str
                          ) -> Optional[NavResult]:
-        """The goal is cut off on the ground loaded so far and the nearest
-        point we can walk to is where we stand. Teleport goes over walls:
-        jump to the walkable spot not joined to ours by ground that brings
-        the goal closest, within one teleport and on screen. 2026-12-19
-        17:44-17:48 ET, Flayer Dungeon Level 3: she had teleported over a
-        wall from the stairs up, and could not walk back to them (52 away,
-        a wall between); 75 tries in 3 minutes, "the closest reachable
-        point to the goal is here", mana full."""
+        """Teleport goes over walls: jump to the walkable spot within one
+        teleport and on screen that brings the goal closest, when the way
+        there on foot is no way at all (cut off on the ground loaded so
+        far) or the long way round -- on foot more than DETOUR_FACTOR
+        times the jump, round through the door, when the wall is one jump
+        wide. 2026-12-19 17:44-17:48 ET, Flayer Dungeon Level 3: she had
+        teleported over a wall from the stairs up, and could not walk back
+        to them (52 away, a wall between); 75 tries in 3 minutes, "the
+        closest reachable point to the goal is here", mana full.
+        2026-12-20: the bot walked to the door and teleported on the far
+        side when the goal was one jump over the wall (user)."""
         if not self._can_teleport(why=why, force_wall=True, m=m, p=p):
             return None
         here_d = math.hypot(goal[0] - p.x, goal[1] - p.y)
-        land = walk & ~reach
-        ys, xs = np.nonzero(land)
+        ys, xs = np.nonzero(walk)
         if len(xs) == 0:
             return None
         wx = xs + m.x0 + 0.5
         wy = ys + m.y0 + 0.5
         jump = np.hypot(wx - p.x, wy - p.y)
         to_goal = np.hypot(wx - goal[0], wy - goal[1])
-        ok = (jump <= REACH_TELE) & (to_goal <= here_d - self.ACROSS_GAIN)
+        walk_d = dist[ys, xs]     # -1 where no footpath reaches from here
+        ok = ((jump <= REACH_TELE) & (to_goal <= here_d - self.ACROSS_GAIN)
+              & ((walk_d < 0) | (walk_d >= self.DETOUR_FACTOR * jump)))
         if not ok.any():
             return None
         idx = np.nonzero(ok)[0]
@@ -3397,9 +3409,13 @@ class MemNavigator:
             said = self.__dict__.setdefault("_across_said", set())
             if key not in said:
                 said.add(key)
-                logger.info("nav: %s -- cut off on the ground loaded so "
-                            "far: teleporting over to %.0f,%.0f (%.0f away, "
-                            "%.0f from the goal, was %.0f)", why or "goal",
+                logger.info("nav: %s -- the way on foot is %s: teleporting "
+                            "over the wall to %.0f,%.0f (%.0f jump, %.0f "
+                            "from the goal, was %.0f)", why or "goal",
+                            "cut off on the ground loaded so far"
+                            if walk_d[i] < 0
+                            else f"{int(walk_d[i])} units round (through "
+                                 f"the door)",
                             float(wx[i]), float(wy[i]), float(jump[i]),
                             float(to_goal[i]), here_d)
             return self._go(m, p, (float(wx[i]), float(wy[i])), why)
@@ -3725,6 +3741,14 @@ class MemNavigator:
             self.input.cast_at(self.cfg.keys.teleport, sx, sy)
         else:
             sx, sy = self._avoid_portal_click(sx, sy, p, why)
+            nudge = getattr(self, "item_click_nudge", None)
+            if callable(nudge):
+                # off any unwanted ground item the click would land on
+                # (picking it up by accident, 2026-12-20)
+                try:
+                    sx, sy = nudge(sx, sy, p)
+                except Exception:
+                    pass
             self.input.click(sx, sy, button="left")
         t_click = time.monotonic()
         pre = ((lambda: self._prefetch_landing(m, goal_c))

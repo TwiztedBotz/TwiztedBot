@@ -669,7 +669,8 @@ def potion_surplus(inv: Inventory) -> Dict[int, str]:
     kept. Rejuvenation first goes through the cube, 3 into 1 full, when the
     character owns the cube (belt_plan.rejuv_cubes): those three are kept
     for it, and only what is still past the reserve after it is sold."""
-    from .belt_plan import BAG_RESERVE, SMALL_REJUV, rejuv_cubes
+    from .belt_plan import BAG_RESERVE, POTION_BAG_MAX_LEVEL, SMALL_REJUV
+    from .belt_plan import rejuv_cubes
     bag = [i for i in inv.bag() if i.info.potion in POTION_NAMES]
     if not bag:
         return {}
@@ -678,16 +679,22 @@ def potion_surplus(inv: Inventory) -> Dict[int, str]:
     except Exception:
         empty = 0
     owns_cube = any(i.info.code == "box" for i in inv.items)
+    # level POTION_BAG_MAX_LEVEL on: the belt takes every potion town
+    # keeps a place for, so a bag potion past an empty belt slot is sold
+    # (user, 2026-12-20: no extra potions in the bag past 65 or so)
+    no_reserve = int(getattr(inv, "level", 0) or 0) >= POTION_BAG_MAX_LEVEL
     out: Dict[int, str] = {}
     for kind, name in POTION_NAMES.items():
         mine = [i for i in bag if i.info.potion == kind]
-        keep_n = BAG_RESERVE[kind] + empty
+        keep_n = (0 if no_reserve else BAG_RESERVE[kind]) + empty
         if kind == "rv":
             small = sorted((i for i in mine if i.info.code == SMALL_REJUV),
                            key=lambda i: i.id)
             full = sorted((i for i in mine if i.info.code != SMALL_REJUV),
                           key=lambda i: i.id)
-            cubes = rejuv_cubes(len(small), len(full)) if owns_cube else 0
+            cubes = rejuv_cubes(len(small), len(full),
+                                reserve=0 if no_reserve
+                                else BAG_RESERVE["rv"]) if owns_cube else 0
             left = small[3 * cubes:]           # the cube takes the lowest ids
             extra = len(left) + len(full) + cubes - keep_n
             sell = (left[::-1] + full[::-1])[:max(0, extra)]

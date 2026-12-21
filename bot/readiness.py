@@ -147,16 +147,22 @@ def plan_supplies(inv: Inventory, plan: Optional[GearPlan] = None,
     # A reserve in the bag, refilled into the belt in the field (field_tidy)
     # as columns empty. 14:57: a rejuvenation potion picked up into the
     # empty mana column blocked it, the trip bought no mana, and the fight
-    # went to staff melee. Mana first: a sorceress runs on it.
+    # went to staff melee. Mana first: a sorceress runs on it. From
+    # POTION_BAG_MAX_LEVEL on the belt columns alone are refilled: no
+    # reserve is bought into the bag (user, 2026-12-20).
+    from .belt_plan import POTION_BAG_MAX_LEVEL
     free = inv.bag_free_cells()
     has_belt = inv.in_slot("belt") is not None
     belt_reserve = 0 if has_belt else 150
     spare = avail_gold - 60 * need.mp - 30 * need.hp - belt_reserve
     mp_gold_min = 120 if has_belt else 400
     mp_cushion = 60 if has_belt else 180
+    reserve = ({k: 0 for k in BAG_RESERVE}
+               if int(getattr(inv, "level", 0) or 0) >= POTION_BAG_MAX_LEVEL
+               else BAG_RESERVE)
     for kind, n, gold_min, cushion in (
-        ("mp", BAG_RESERVE["mp"], mp_gold_min, mp_cushion),
-        ("hp", BAG_RESERVE["hp"], 1200, 180),
+        ("mp", reserve["mp"], mp_gold_min, mp_cushion),
+        ("hp", reserve["hp"], 1200, 180),
     ):
         have = bag[kind]          # what is bought for the belt goes there
         extra = max(0, min(n - have, free - RESERVE_MIN_FREE))

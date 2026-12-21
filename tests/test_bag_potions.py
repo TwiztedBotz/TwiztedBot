@@ -123,6 +123,52 @@ def test_field_pickup_stops_at_the_carry_cap():
     assert not pickup_decision(full, layout, "hp", {"hp": 2}, 10).pick
 
 
+# ---- past level 65 no extra potion goes into the bag (user, 2026-12-20) ----
+
+def test_past_65_the_field_leaves_a_beltless_potion_on_the_ground():
+    layout = BeltLayout(("hp", "hp", "mp", "rv"))
+    full = BeltView.of(3, "hp hp hp", "hp hp hp", "mp mp mp", "rv rv rv")
+    call = pickup_decision(full, layout, "hp", {"hp": 0}, 20, level=66)
+    assert not call.pick and "belt only" in call.reason
+    call = pickup_decision(full, layout, "rv", {"rv": 0}, 20, level=66)
+    assert not call.pick
+    # before it, and into its own column, the old behaviour stands
+    assert pickup_decision(full, layout, "hp", {"hp": 0}, 20, level=64).pick
+    open_hp = BeltView.of(3, "hp hp hp", "hp hp", "mp mp mp", "rv rv rv")
+    assert pickup_decision(open_hp, layout, "hp", {"hp": 0}, 20,
+                           level=66).pick
+
+
+def test_past_65_town_sells_the_bag_potions_it_keeps_below():
+    inv = morning_bag()                       # belt full, level 50
+    inv.level = 66
+    out = potion_surplus(inv)
+    sold = {i.info.code: 0 for i in inv.bag()}
+    for i in inv.bag():
+        if i.id in out:
+            sold[i.info.code] += 1
+    assert sold["hp4"] == 2 and sold["hp5"] == 2     # all four, best or not
+    assert sold["mp4"] == 1 and sold["mp5"] == 2     # all three
+    assert sold["rvs"] >= 2                          # past the cube's take
+
+
+def test_past_65_town_buys_potions_for_the_belt_only():
+    from bot.readiness import plan_supplies
+
+    def inv(level):
+        items = [item("mbl", 50, mode=MODE_EQUIP, body=8)]
+        items += [item("hp5" if s % 4 < 2 else "mp5", 10 + s,
+                       mode=MODE_BELT, x=s) for s in range(12)]
+        items += [item(c, 200 + n) for n, c in enumerate(
+            ("tbk", "ibk", "box", "key"))]
+        return Inventory(items=items, level=level, gold=200000)
+
+    young = plan_supplies(inv(50), None, ("hp", "hp", "mp", "rv"))
+    old = plan_supplies(inv(66), None, ("hp", "hp", "mp", "rv"))
+    assert young.hp == 2 and young.mp == 2      # the bag reserve, as before
+    assert old.hp == 0 and old.mp == 0          # the belt is full: nothing
+
+
 # ---- the cube result and a full bag ----------------------------------------
 
 class Room:

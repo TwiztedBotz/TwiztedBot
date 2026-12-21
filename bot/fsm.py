@@ -325,6 +325,11 @@ class BotEngine:
                 belt_layout=self.belt_layout)
             self.runner.mem_loot = self.mem_loot
             self.mem_loot.on_picked = self._loot_found
+            # field left-clicks (walking, melee) are nudged off unwanted
+            # ground items, so trash is not picked up by accident (2026-12-20)
+            nudge = self.mem_loot.nudge_click
+            self.mem_nav.item_click_nudge = nudge
+            self.combat.item_click_nudge = nudge
             logger.info("Loot from memory ON (labels not needed)")
             from .memory.d2r_objects import MemObjects, Situation
             from .config import ROI as _ROI0
@@ -411,6 +416,11 @@ class BotEngine:
                 self.mem_loot.profile_fn = (
                     lambda: self.mem_town.prof
                     if getattr(self, "mem_town", None) else None)
+                # hands off (level 60+): the pickit then leaves unid
+                # jewellery on the ground -- it may not identify it
+                self.mem_loot.hands_off_fn = (
+                    lambda: bool(getattr(getattr(self, "mem_town", None),
+                                         "hands_off", None)))
                 self.mem_loot.mode_fn = self._pickit_mode
                 self.mem_loot.external_fn = self._d2agent_pickit
                 try:
@@ -4156,6 +4166,17 @@ class BotEngine:
             code = item_info(item.cls).code
         except Exception:
             return
+        if reason != "in the bag":
+            # the loot sweep's confirmed pickups: the bag watch checks each
+            # new bag item against this to say where it came from (see
+            # _note_bag_new)
+            uid = getattr(item, "id", None)
+            if uid is not None:
+                picks = self.__dict__.setdefault("_sweep_picks", {})
+                now = time.monotonic()
+                for i in [i for i, v in picks.items() if now - v[0] > 120.0]:
+                    picks.pop(i, None)
+                picks[uid] = (now, reason)
         prof = self.character
         level = prof.level if prof else int(self.cfg.character_level or 1)
         sockets = int(item.stats.get(194, 0) or 0)
@@ -4191,11 +4212,49 @@ class BotEngine:
             kind = it.info.category
         except Exception:
             kind = "misc"
+        note = getattr(self, "_note_bag_new", None)
+        if callable(note):
+            note(it)
         item = SimpleNamespace(cls=it.cls, id=getattr(it, "id", None),
                                quality=it.quality, kind=kind,
                                stats=it.stats or {},
                                ethereal=bool(getattr(it, "ethereal", False)))
         self._loot_found(item, "in the bag")
+
+    def _note_bag_new(self, it) -> None:
+        """Say how a new bag item got there: the loot sweep picked it (its
+        reason), or nothing in the sweep did -- an accidental click or the
+        player's own hand. 2026-12-20: a magic Helm the rule had skipped
+        (loot_decisions.jsonl: "skip", "rule") was in the bag, and nothing
+        recorded how it got in; this closes that gap. Logged to the bot log
+        and appended to the loot decisions file as decision "bag_new"."""
+        uid = getattr(it, "id", None)
+        now = time.monotonic()
+        hit = self.__dict__.get("_sweep_picks", {}).get(uid)
+        if hit is not None and now - hit[0] <= 30.0:
+            source, why = "loot sweep", hit[1]
+            logger.info("[BAG] + %s -- picked up by the loot sweep (%s)",
+                        it.describe(), why)
+        else:
+            source, why = "not the loot sweep", "accidental click or by hand"
+            logger.warning("[BAG] + %s -- NOT picked by the loot sweep: "
+                           "accidental click or picked by hand", it.describe())
+        try:
+            import json
+            loot = getattr(self, "mem_loot", None)
+            path = getattr(loot, "log_path", None) \
+                or os.path.join("logs", "loot_decisions.jsonl")
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({
+                    "t": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "cls": it.cls, "id": uid, "quality": it.quality,
+                    "kind": getattr(it.info, "category", "misc"),
+                    "stats": {str(k): v for k, v in (it.stats or {}).items()},
+                    "decision": "bag_new", "reason": f"{source}: {why}",
+                }) + "\n")
+        except Exception as exc:
+            logger.debug("bag_new record failed: %s", exc)
 
     def start_pickup_watch(self) -> bool:
         """Watch the bag in memory for new items whoever picked them up

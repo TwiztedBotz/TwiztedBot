@@ -74,6 +74,10 @@ def test_accidental_pickups_are_sold_in_hands_off_mode():
     g.add("pax", x=4, y=0, quality=7)                       # unique off list
     g.add("uap", x=2, y=0, quality=7, stats={31: 141})      # Shako: on list
     g.add("cm1", x=6, y=0, quality=4, stats={7: 11})        # charm
+    # 2026-12-20: four unid magic rings piled up in the bag -- the pickit
+    # always takes jewellery, but hands off may not identify or sell it
+    g.add("rin", x=1, y=1, quality=4, ident=False)
+    g.add("rin", x=3, y=1, quality=4, ident=False)
     t = make_town(g)
     t.hands_off = "level 69 (60+): endgame gear is yours"
     _inv, plan, _need = t.plan("town")
@@ -83,8 +87,54 @@ def test_accidental_pickups_are_sold_in_hands_off_mode():
     assert "sbw" in sell and "pax" in sell, (sell, keep, stash)
     assert "uap" in stash and "pax" not in stash, (sell, keep, stash)
     assert "cm1" in keep and "sbw" not in keep, (sell, keep, stash)
+    assert sell.count("rin") == 2 and "rin" not in keep \
+        and "rin" not in stash, (sell, keep, stash)
     assert all("accidental pickup" in d.reason
-               for d in plan.sell if d.item.info.code in ("sbw", "pax"))
+               for d in plan.sell if d.item.info.code in ("sbw", "pax", "rin"))
+
+
+def test_hands_off_still_sells_surplus_supplies():
+    """2026-12-21 01:24: the hands-off branch moved EVERY sell into keep,
+    so surplus potions and arrows sat in the bag until the boss gate
+    paused the bot ("no room for the drop", 2 cells free). Supplies are
+    not gear: their sells stay."""
+    from tests.test_town import SimGame, make_town
+    g = SimGame()
+    g.level = 69
+    g.gold = 50000
+    g.add("cap", mode=1, body=1, x=1, stats={31: 3, 72: 10, 73: 10})
+    g.add("sst", mode=1, body=4, x=4, quality=4, stats={23: 1, 24: 5})
+    g.add("mbl", mode=1, body=8, x=0)
+    for s in range(12):                          # a full belt: no refills
+        g.add("hp5" if s % 4 < 3 else "mp5", mode=2, x=s)
+    for i in range(4):
+        g.add("hp5", x=i, y=3)
+    g.add("aqv", x=5, y=3)                       # arrows, no bow
+    t = make_town(g)
+    t.hands_off = "level 69 (60+): endgame gear is yours"
+    _inv, plan, _need = t.plan("town")
+    sell = [d.item.info.code for d in plan.sell]
+    keep = [d.item.info.code for d in plan.keep]
+    assert sell.count("hp5") == 4 and "aqv" in sell, (sell, keep)
+    assert "hp5" not in keep and "aqv" not in keep, (sell, keep)
+
+
+def test_hands_off_sells_an_unid_accidental_pickup_without_identifying():
+    """2026-12-21 01:15 live: a magic wsd picked up by accident sat in the
+    bag -- the plan said sell, but sell() refused unid magic ("identify it
+    first"), and hands off may not identify: every town trip failed it."""
+    from tests.test_town import SimGame, make_town
+    g = SimGame()
+    g.level = 69
+    g.gold = 5000
+    g.add("cap", mode=1, body=1, x=1, stats={31: 3, 72: 10, 73: 10})
+    g.add("sst", mode=1, body=4, x=4, quality=4, stats={23: 1, 24: 5})
+    g.add("ibk", x=8, y=0, stats={70: 10})          # ID tome: guard active
+    junk = g.add("cap", x=2, y=2, quality=4, ident=False, stats={31: 1})
+    t = make_town(g)
+    t.hands_off = "level 69 (60+): endgame gear is yours"
+    rep = t.run()
+    assert junk not in g.items and not junk.identified, (rep.done, rep.failed)
 
 
 def test_the_gear_advisor_names_better_gear_without_touching_it():

@@ -626,6 +626,52 @@ check("multi-block allocator finds hostile Fallen in block2",
       [u.id for u in rm.hostiles()] == [601],
       str([u.id for u in rm.hostiles()]))
 
+# ----------------------------------------------------------------------
+# Another level's monsters, loaded with the rooms across an entrance
+# (2026-12-20: casts for minutes at a monster that was never there)
+# ----------------------------------------------------------------------
+from bot.memory import d2r_map                              # noqa: E402
+
+g7 = FakeGame()
+p7 = g7.unit(0, 0, 1, 1, 5, 5490, 4055, SIDE, PLAYER_STATS)
+# her path -> Room1 -> Room2 -> Level: the rectangle the map reader walks
+# (tiles 1080,800 24x12 -> world 5400,4000 120x60: the player stands near
+# its south edge, an entrance in front of her)
+room1 = g7.alloc(0xC0)
+room2 = g7.alloc(0x100)
+level = g7.alloc(0x200)
+p7_path = struct.unpack("<Q", g7.read(p7 + d2r.U_PATH, 8))[0]
+g7.put("<Q", p7_path + d2r_map.PATH_ROOM1, room1)
+g7.put("<Q", room1 + d2r_map.R1_ROOM2, room2)
+g7.put("<Q", room2 + d2r_map.R2_LEVEL, level)
+g7.put("<I", level + d2r_map.LV_NO, 1)                # Rogue Encampment
+g7.put("<IIII", level + d2r_map.LV_TILES, 1080, 800, 24, 12)
+g7.unit(10, 1, 19, 60, 1, 5495, 4058, SIDE, FALLEN)   # this level: 9 away
+g7.unit(11, 1, 19, 61, 1, 5500, 4075, SIDE, FALLEN)   # the level beyond the
+                                                       # entrance: 22 away,
+                                                       # inside cast range
+r7 = D2RReader(g7, MB)
+check("a monster from another level, well within cast range, is not a target",
+      [u.id for u in r7.hostiles()] == [60],
+      str([(u.id, u.x, u.y) for u in r7.hostiles()]))
+tg7 = D2RTargets(cfg, r7).scan()
+check("targeting leaves the foreign-level monster out",
+      [t.unit_id for t in tg7] == [60], str([t.unit_id for t in tg7]))
+check("the local monster beside her is still a target",
+      any(u.id == 60 for u in r7.hostiles(max_dist=60.0)))
+
+# no level rectangle readable (the Room2 chain broken): fail open, the
+# old behaviour, so a layout change never blinds the bot
+g7.put("<Q", room1 + d2r_map.R1_ROOM2, 0)
+r7.__dict__.pop("_lvl_rect_cache", None)
+check("no level rectangle readable: fail open (both monsters seen)",
+      sorted(u.id for u in r7.hostiles()) == [60, 61],
+      str([(u.id, u.x, u.y) for u in r7.hostiles()]))
+r7.__dict__.pop("_lvl_rect_cache", None)
+g7.put("<Q", room1 + d2r_map.R1_ROOM2, room2)
+check("the rectangle read again after the chain is back: filtered once more",
+      [u.id for u in r7.hostiles()] == [60])
+
 print()
 print("ALL PASS" if not FAILS else f"{len(FAILS)} FAILED")
 sys.exit(1 if FAILS else 0)

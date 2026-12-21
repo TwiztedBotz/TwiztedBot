@@ -953,10 +953,62 @@ class D2RReader:
             "side_zero_resolved": resolved,
         }
 
+    # s: the level rectangle behind hostiles() is re-read at most this
+    # often (it is four pointers and 16 bytes, but hostiles() itself runs
+    # several times a second across combat, nav and the watchers)
+    LEVEL_RECT_TTL = 0.25
+
+    def _level_rect(self) -> Optional[Tuple[int, int, int, int]]:
+        """(x, y, w, h) in world units of the level the player stands in,
+        or None when the chain cannot be read -- None means hostiles() is
+        NOT filtered (fail open, like _tiles_of_this_level in d2r_nav)."""
+        now = time.monotonic()
+        hit = getattr(self, "_lvl_rect_cache", None)
+        if hit is not None and now - hit[0] <= self.LEVEL_RECT_TTL:
+            return hit[1]
+        rect = None
+        try:
+            from .d2r_map import MapReader   # d2r_map imports this module
+            maps = getattr(self, "_maps", None)
+            if maps is None:
+                maps = self._maps = MapReader(self)
+            addr = maps.level_addr()
+            rect = maps.level_rect(addr) if addr else None
+        except Exception:
+            rect = None
+        self._lvl_rect_cache = (now, rect)
+        return rect
+
+    def _foreign_monster(self, u: Unit) -> None:
+        """Say once per monster why it was left alone: a unit from another
+        level, loaded with the rooms across an entrance -- not a detection
+        bug, and not a target either."""
+        said = self.__dict__.setdefault("_foreign_said", set())
+        if u.id in said:
+            return
+        if len(said) >= 64:
+            said.clear()
+        said.add(u.id)
+        logger.info("HOSTILE: monster %d (class %d) at %.0f,%.0f is outside "
+                    "this level's rectangle -- another level's, loaded with "
+                    "the rooms across an entrance; not ours to fight",
+                    u.id, u.cls, u.x, u.y)
+
     def hostiles(self, max_dist: float = 60.0) -> List[Unit]:
+        """Live hostile monsters near the player -- and only THIS level's:
+        the rooms across an entrance stay loaded with their monsters, whose
+        coordinates are in the other level's space. When those land within
+        cast range of the player (level coordinate ranges overlap heavily)
+        the bot shot at empty ground for minutes -- 2026-12-20 22:47 ET,
+        'took no damage from 6 casts -- not really there?' and the same
+        'AoE [f1] on cluster of 1' at one spot over and over. Navigation
+        already refuses foreign entrance tiles for the same reason
+        (_tiles_of_this_level in d2r_nav.py); the monster scan now does
+        too. Fails open: no level rectangle readable, no filter."""
         p = self.player()
         if p is None:
             return []
+        rect = self._level_rect()
         out = []
         for u in self.units((UNIT_MONSTER,)):
             if u.dead or not u.hostile:
@@ -964,6 +1016,11 @@ class D2RReader:
             if u.stats.get(LIFE, 1) <= 0:
                 continue
             if ((u.x - p.x) ** 2 + (u.y - p.y) ** 2) ** 0.5 > max_dist:
+                continue
+            if rect is not None and not (
+                    rect[0] - 2 <= u.x <= rect[0] + rect[2] + 2
+                    and rect[1] - 2 <= u.y <= rect[1] + rect[3] + 2):
+                self._foreign_monster(u)
                 continue
             out.append(u)
         return out

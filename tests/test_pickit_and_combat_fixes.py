@@ -702,6 +702,127 @@ def test_rune_list_is_editable_and_filters_runes() -> None:
                                base_dir=tmp) == "rune #33")
 
 
+# ---------------------------------------------------------------------------
+# Accidental pickups: field left-clicks are nudged off unwanted ground items
+# (user, 2026-12-20: "still accidentally picking up trash while looting/
+# killing" -- a click on an item picks it up in D2, town then sold it as
+# "pickit would leave it: accidental pickup")
+# ---------------------------------------------------------------------------
+
+class NudgeReader:
+    screen_w, screen_h = 1920, 1080
+
+    class P:
+        x, y = 100.0, 100.0
+        stats = {}
+
+    def __init__(self):
+        self.foes = []
+
+    def player(self):
+        return self.P()
+
+    def hostiles(self, max_dist=60.0):
+        return list(self.foes)
+
+    def world_to_screen(self, wx, wy, px, py):
+        dx, dy = wx - px, wy - py
+        return int(960 + (dx - dy) * 28.5), int(530 + (dx + dy) * 14.25)
+
+
+def test_hands_off_leaves_unidentifiable_jewellery_on_the_ground() -> None:
+    """2026-12-20: hands off (level 60+) may not identify gear, so an unid
+    ring cannot be judged -- but the pickit took every one ("magic
+    jewellery/circlet"), and they piled up in the bag unsold. 2026-12-21:
+    hands off still looks to improve her gear, but only a strict upgrade
+    over what she wears counts -- the loose low-level gear rules are off."""
+    tmp = tempfile.mkdtemp()
+    ensure_pickit_files(tmp)
+    inv = Inventory(
+        items=[owned("rin", mode=1, body=6, stats={7: 40}),
+               owned("rin", mode=1, body=7, stats={9: 30})],
+        level=69, strength=60, dexterity=55, gold=50000,
+        char_class="sorceress")
+    prof = BuildProfile(char_class="sorceress")
+    unid = gi("rin", quality=4)                      # unid: stats unreadable
+    check("hands off: an unid magic ring is left on the ground",
+          evaluate_ground_item(unid, inv, prof, mode="auto", base_dir=tmp,
+                               hands_off=True) is None)
+    check("bot-managed: the same ring is picked to identify later",
+          evaluate_ground_item(unid, inv, prof, mode="auto", base_dir=tmp)
+          == "magic jewellery/circlet")
+    up = gi("rin", quality=4, flags=F_IDENTIFIED, stats={7: 120})
+    why = evaluate_ground_item(up, inv, prof, mode="auto", base_dir=tmp,
+                               hands_off=True)
+    check("hands off: an identified ring that beats what is worn is picked",
+          why is not None and "upgrade" in why, str(why))
+    weak = gi("rin", quality=4, flags=F_IDENTIFIED, stats={7: 5})
+    check("hands off: a ring weaker than what is worn is left",
+          evaluate_ground_item(weak, inv, prof, mode="auto", base_dir=tmp,
+                               hands_off=True) is None)
+    armor = gi("hlm", quality=4, stats={31: 50})     # beats an empty head
+    why3 = evaluate_ground_item(armor, inv, prof, mode="auto", base_dir=tmp,
+                                hands_off=True)
+    check("hands off: an armor upgrade is picked",
+          why3 is not None and "upgrade" in why3, str(why3))
+    base = gi("hlm", quality=2, flags=F_SOCKETED, stats={194: 2})
+    check("hands off: a socket base (low-level gear rule) is left",
+          evaluate_ground_item(base, inv, prof, mode="auto", base_dir=tmp,
+                               hands_off=True) is None)
+
+
+def test_sk_prefixed_items_are_not_gems() -> None:
+    """2026-12-21 live: skr (an assassin claw) and skp (Skull Cap) start
+    with 'sk' and were read as gems with no grade -- taken every time
+    ("gem gem") and never sold."""
+    tmp = tempfile.mkdtemp()
+    ensure_pickit_files(tmp)
+    inv = Inventory(items=[owned("cap", mode=1, body=1, stats={31: 50})],
+                    level=69, strength=60, dexterity=55,
+                    gold=50000, char_class="sorceress")
+    prof = BuildProfile(char_class="sorceress")
+    claw = gi("skr", quality=3, stats={31: 10})
+    check("an assassin claw (skr) is not a gem",
+          evaluate_ground_item(claw, inv, prof, mode="auto", base_dir=tmp,
+                               hands_off=True) is None)
+    cap = gi("skp", quality=4, stats={31: 5})
+    why = evaluate_ground_item(cap, inv, prof, mode="auto", base_dir=tmp,
+                               hands_off=True)
+    check("a Skull Cap (skp) is not a gem", why is None, str(why))
+    skull = gi("skz", quality=2, stats={})
+    why2 = evaluate_ground_item(skull, inv, prof, mode="auto", base_dir=tmp,
+                                hands_off=True)
+    check("a real skull gem (skz) is still a gem",
+          why2 == "perfect gem", str(why2))
+
+
+def test_field_clicks_are_nudged_off_unwanted_ground_items() -> None:
+    reader = NudgeReader()
+    ml = MemLoot(reader, types.SimpleNamespace())
+    junk = (7, 103.0, 100.0)                 # 3 east of the player
+    ml._junk_near = lambda p: [junk]
+    ix, iy = reader.world_to_screen(103.0, 100.0, 100.0, 100.0)
+    nx, ny = ml.nudge_click(ix, iy, reader.player())
+    check("a click on an unwanted item is moved off it",
+          nx != ix and abs(nx - ix) > 28 and ny == iy, f"({ix},{iy})->({nx},{ny})")
+    check("a click on empty ground is left alone",
+          ml.nudge_click(ix + 200, iy, reader.player()) == (ix + 200, iy))
+    reader.foes = [types.SimpleNamespace(x=103.0, y=100.0)]
+    check("a click on a monster standing over the junk is left alone",
+          ml.nudge_click(ix, iy, reader.player()) == (ix, iy))
+
+    # combat's melee / walk-kite clicks go through the same nudge
+    reader.foes = []
+    events = []
+    inp = types.SimpleNamespace(
+        click=lambda x, y, button="left": events.append((x, y)))
+    cmb = SorceressCombat(BotConfig(), inp, None, targeting=None)
+    cmb.item_click_nudge = lambda sx, sy: ml.nudge_click(sx, sy)
+    cmb._field_click(ix, iy)
+    check("combat field clicks are nudged too",
+          events and events[0] == (nx, ny), str(events))
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

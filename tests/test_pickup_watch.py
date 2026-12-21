@@ -94,6 +94,51 @@ def test_an_item_in_the_bag_is_recorded_once_even_if_both_see_it():
     assert len(eng.valuables.recent()) == 2
 
 
+def test_a_new_bag_item_says_where_it_came_from():
+    """2026-12-20: a magic Helm the rule had skipped (loot_decisions:
+    "skip", "rule") sat in the bag with nothing saying how it got there.
+    Every new bag item now records its provenance: the loot sweep (with
+    the reason) or not the sweep (accidental click / by hand)."""
+    import json
+    from bot.fsm import BotEngine
+    from bot.build_id import identify
+    d = tempfile.mkdtemp()
+    log_path = os.path.join(d, "loot_decisions.jsonl")
+    eng = NS(
+        character=identify(1, 8, [{"id": 36, "name": "Fire Bolt", "cls": 1,
+                                   "hard": 7}], {}, "Testsorc"),
+        cfg=NS(character_level=1),
+        valuables=ValuableLog(os.path.join(d, "f.jsonl")),
+        mem_nav=NS(_area=4),
+        mem_loot=NS(log_path=log_path))
+    eng.area_name = lambda: BotEngine.area_name(eng)
+    eng._loot_found = lambda item, reason: BotEngine._loot_found(
+        eng, item, reason)
+    eng._note_bag_new = lambda it: BotEngine._note_bag_new(eng, it)
+
+    class It(NS):
+        def describe(self):
+            return f"{self.info.category} #{self.id}"
+
+    # the loot sweep picked a rune (confirmed: on_picked -> _loot_found)
+    ground = NS(cls=code_to_cls("r07"), id=701, quality=2, kind="misc",
+                stats={}, ethereal=False)
+    BotEngine._loot_found(eng, ground, "rune #7")
+    BotEngine._bag_found(eng, It(id=701, cls=code_to_cls("r07"), quality=2,
+                                 stats={}, ethereal=False,
+                                 info=NS(category="misc")))
+    # an item just appeared in the bag: nothing in the sweep picked it
+    BotEngine._bag_found(eng, It(id=702, cls=code_to_cls("hlm"), quality=4,
+                                 stats={"31": 18}, ethereal=False,
+                                 info=NS(category="armor")))
+    recs = [json.loads(ln) for ln in open(log_path, encoding="utf-8")]
+    bag = {r["id"]: r for r in recs if r["decision"] == "bag_new"}
+    assert "loot sweep: rune #7" in bag[701]["reason"], bag
+    assert "not the loot sweep" in bag[702]["reason"], bag
+    assert bag[702]["cls"] == code_to_cls("hlm") and bag[702]["quality"] == 4
+    assert bag[702]["stats"] == {"31": 18}
+
+
 def test_the_watch_thread_hands_new_items_over():
     from bot.memory.d2r_items import Inventory
     real = Inventory.read
