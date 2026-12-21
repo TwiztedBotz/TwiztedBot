@@ -1,4 +1,4 @@
-# D2R Bot
+# TwiztedBot
 
 Diablo II: Resurrected automation. It reads the game's memory to know what
 is going on, and plays with ordinary mouse and keyboard input. The game
