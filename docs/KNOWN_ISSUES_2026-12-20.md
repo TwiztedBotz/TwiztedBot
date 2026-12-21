@@ -1,0 +1,80 @@
+# Known issues -- night of 2026-12-19/20 (logs 02:39 .. 10:54 ET Dec 20; earlier hours rotated out)
+
+Times are Eastern (log times are Mountain + 2 h). Source: dist/logs/d2r_bot.log*.
+Overnight: 637 runs, +62.3M XP, level 57 -> 65. Not pushed: commits 02920b8..45a0c5a,
+plus bot/trials.py (written, NOT wired in, NOT tested, not committed).
+
+## 1. Anya reward loop -- biggest time sink (FIX FIRST)
+- 612 town trips "collect from malah: +10 all resistances (scroll) (talk)" from 02:40 ET
+  until ~10:50 ET. Every trip: talk to Malah, back out, same objective again.
+- Cause (user, 2026-12-20 11:00 ET): the Malah step was ALREADY done; the quest's last
+  step is talking to ANYA in Harrogath. The bot does not know that step exists until
+  the Nihlathak quest starts (it only saw it at 10:50 ET: "CLAIM nihlathak -- Anya opens
+  the portal to Nihlathak's Temple (talk to anya)"), so it kept re-claiming at Malah.
+- Also logged 5x: "QUEST: anya -- no stage to work on (the script says done) -- exploring".
+- Fix: add "talk to Anya" as the final step of the anya quest (fsm QUEST_CLAIMS has
+  "anya": ("malah", "talk") -- the claim NPC is wrong/incomplete; check bot/quests.py
+  SCRIPTS for anya). Also cap repeat CLAIM trips per quest per game so a wrong NPC
+  cannot loop all night.
+
+## 2. Watchdog (new, 45a0c5a) -- worked, needs tuning
+- 5 new games ("REJOIN: the watchdog saw no progress"), all while stuck in the Anya loop
+  in Bloody Foothills / Arreat Plateau / Frigid Highlands / Harrogath.
+- Bug: "stayed within N units" mixes coordinates across levels (423-2371 units).
+  Reset the box on area change, or report it per level.
+- Town trips that only walk/talk (no gold change) do not count as progress, so the
+  Malah loop looked "stuck" while it was really a planner loop -- the line should
+  name the repeated objective.
+
+## 3. Town portal not taken
+- 3x "TOWN portal: a portal is open but clicking it did not take the character to town"
+  -> "TOWN TRIP: could not open a portal" (04:40, ... 10:02 ET).
+
+## 4. Combat
+- 14x "Engagement timeout (45s) -- abandoning pack" (02:47 .. 10:25 ET).
+- 200x "TACTICS: N casts, no damage: changing position -> could not move";
+  14x "behind a wall: walking round -> could not move"; 9x "off screen: closing in ->
+  could not move".
+- 1x [E] "Belt is OUT of heal potions" at 07:12 ET; 2x rejuvenation at HP ~45%.
+
+## 5. Navigation (Act 5)
+- 132 "giving up on the room ... in Bloody Foothills (closest reachable point)",
+  24 Arreat Plateau, 9+2 Frigid Highlands; 15 "giving up on the Bloody Foothills border
+  ... not crossed"; 8 "giving up on the room (to Bloody Foothills border)".
+
+## 6. Town
+- 8x "TOWN: left town while walking -- stopping" (03:11 .. 10:17 ET).
+- 8 no-menu retries at Malah/Anya ("something stood in front of it", "maybe the speech
+  started by itself").
+- Town trips: 737, median 17.0 s, max 70.8 s (TOWN TIME lines).
+
+## 7. Objects / loot
+- "did not open after N clicks": jar 29, ChestSR 29, chest 27, deadbarbarian 15,
+  shrine 6, barrel 2, weapon rack 1, burial chest 1.
+- 8x "[LOOT] could not pick it up -- leaving it".
+
+## 8. Other warnings
+- 3x "CHICKEN: D2R was not the active window -- brought it to the front" (with rejoins).
+- 4x "GEAR: hands off -- level 62 (60+)" (info as a warning; expected).
+- Panel guard (8ff9cc2) closed: npc_menu 9x, waypoint 2x, a left panel 1x while moving.
+
+## 9. Measurements to follow up
+- Teleport: 5980 casts, 4216 (70%) landed on the cell aimed at.
+- Path maps worked out during the jump: 5011, used on landing 1666 (33%).
+- Reader's local map: in the last WORLD window 55 used by the bot, 0 read by the bot itself.
+- Deferred: Goldwrap/belt scoring; Stealth (Tal Eth) for spl#76646464 once an Eth drops.
+- Human trials: bot/trials.py records "you" vs "bot" per level/town visit; wire it in
+  (start from fsm.start_user_watch, count bot presses in InputController._emit), test.
+
+## 10. Reported by the user, 2026-12-20 12:50 ET
+- Baal fight (Throne of Destruction): the bot tries to enter the portal to the
+  Worldstone Chamber before the minion waves are killed. All waves must die first.
+- Cow level: it needs Wirt's Leg (Tristram) cubed with a Tome of Town Portal (in
+  Rogue Encampment, after Baal is dead in that difficulty). The bot has no such step.
+- Pickup priority by level and class: a level 68 Sorceress picks up magic polearms,
+  bows and similar items she cannot use and that are no runeword base or anything else
+  of value. Revisit the pickit rules for level and character class.
+- Valuable items tracker (the bot window): it misses some items. Items the user
+  picks up by hand are not tracked at all.
+- Inventory management is still an issue (no specific case given yet; collect
+  examples next time).
