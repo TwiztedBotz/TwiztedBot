@@ -490,7 +490,7 @@ def _build_class_rules() -> Dict[str, dict]:
                 "early": {
                     "level_range": [1, 24],
                     "min_rune": 1,
-                    "utility_runes": list(range(1, 16)),
+                    "utility_runes": list(range(1, 34)),
                     "gem_grades": ["chipped", "flawed", "standard", "flawless", "perfect"],
                     "keep_large_charm": True,
                     "keep_magic_jewellery": True,
@@ -504,8 +504,8 @@ def _build_class_rules() -> Dict[str, dict]:
                 },
                 "mid": {
                     "level_range": [25, 59],
-                    "min_rune": 7,
-                    "utility_runes": sorted(CRAFT_UTILITY_RUNES | {3}),
+                    "min_rune": 1,
+                    "utility_runes": list(range(1, 34)),
                     "gem_grades": ["standard", "flawless", "perfect"],
                     "keep_large_charm": True,
                     "keep_magic_jewellery": True,
@@ -519,8 +519,8 @@ def _build_class_rules() -> Dict[str, dict]:
                 },
                 "endgame": {
                     "level_range": [60, 99],
-                    "min_rune": 18,
-                    "utility_runes": sorted(CRAFT_UTILITY_RUNES),
+                    "min_rune": 1,
+                    "utility_runes": list(range(1, 34)),
                     "gem_grades": ["flawless", "perfect"],
                     "keep_large_charm": False,
                     "keep_magic_jewellery": True,
@@ -607,8 +607,8 @@ def _build_farming_rules() -> dict:
             },
             "mid": {
                 "level_range": [25, 59],
-                "min_rune": 7,
-                "utility_runes": sorted(CRAFT_UTILITY_RUNES | {3}),
+                "min_rune": 1,
+                "utility_runes": list(range(1, 34)),
                 "gem_grades": ["standard", "flawless", "perfect"],
                 "keep_large_charm": True,
                 "rare_min_score": 45.0,
@@ -616,8 +616,8 @@ def _build_farming_rules() -> dict:
             },
             "endgame": {
                 "level_range": [60, 99],
-                "min_rune": 18,
-                "utility_runes": sorted(CRAFT_UTILITY_RUNES),
+                "min_rune": 1,
+                "utility_runes": list(range(1, 34)),
                 "gem_grades": ["flawless", "perfect"],
                 "keep_large_charm": False,
                 "rare_min_score": 60.0,
@@ -681,7 +681,10 @@ def ensure_pickit_files(base_dir: str = ".", overwrite: bool = False) -> str:
                 "  (e.g. Tal Rasha's Wrappings `amu oba uth xsk zmb`).\n"
                 "- `unique_keep_types` / `set_keep_types`: item types always\n"
                 "  worth a look: rings (10), amulets (12), charms (83-85).\n"
-                "- `tiers.<tier>.min_rune` / `utility_runes`: runes by number.\n"
+                "- Runes: every rune, El (r01) to Zod (r33), is collected at\n"
+                "  every level and in both modes (the RotW Runes stash tab\n"
+                "  stacks them). `min_rune` / `utility_runes` stay in the file\n"
+                "  for reference but no longer skip a rune.\n"
                 "- `tiers.<tier>.gem_grades`: gem grades (chipped ... perfect).\n"
                 "- `tiers.<tier>.socket_bases`: runeword bases -- socket counts,\n"
                 "  types or codes, for this class and its mercenary (Spirit\n"
@@ -1009,14 +1012,14 @@ def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
         rule_doc = _CACHE.load_class(prof.char_class, base_dir)
     tier_cfg = rule_doc.get("tiers", {}).get(tier, {})
 
-    # 6. Runes, gems, jewels, charms, endgame RotW mats
+    # 6. Runes, gems, jewels, charms, endgame RotW mats. Every rune, El to
+    # Zod, at every level and in both modes: since the RotW update the stash
+    # has a stackable Runes tab (the Runes tab stacks them, gear.keep_runes),
+    # so a rune costs no bag room for long and three of a kind cube up. The
+    # tier's min_rune / utility_runes no longer skip one: 2026-12-20 the
+    # Countess run almost left its low runes behind (endgame asked #18+).
     if t == T_RUNE or rune_number(code):
-        rnum = rune_number(code) or 1
-        min_r = int(tier_cfg.get("min_rune", 1))
-        util = set(tier_cfg.get("utility_runes", ()))
-        if rnum >= min_r or rnum in util:
-            return (f"rune #{rnum}", True)
-        return (None, False)
+        return (f"rune #{rune_number(code) or 1}", True)
 
     if t in GEM_TYPES or code.startswith("sk"):
         grade = gem_grade(code)

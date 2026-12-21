@@ -176,24 +176,26 @@ def test_class_and_tier_rules_all_8_classes() -> None:
         check(f"{cls_name} lv{lvl} class base/item evaluated ({got})",
               (got is not None) == expect_pick)
 
-    # Endgame level 75 leveling skips chipped gems & low runes (unless craft), keeps Ist/Monarch
+    # Endgame level 75 leveling skips chipped gems, keeps Ist/Monarch and
+    # EVERY rune: 2026-12-20, a Countess run almost left its low runes
+    # behind (endgame asked rune #18+) -- the RotW stash has a stackable
+    # Runes tab, so every rune is collected now.
     inv_end = Inventory(items=[], level=75, strength=156, dexterity=80,
                         gold=500000, char_class="sorceress")
     check("endgame leveling skips Chipped Amethyst",
           evaluate_ground_item(gi("gcv"), inv_end, prof_sorc, mode="leveling",
                                base_dir=tmp) is None)
-    check("endgame leveling skips El Rune (#1)",
-          evaluate_ground_item(gi("r01"), inv_end, prof_sorc, mode="leveling",
-                               base_dir=tmp) is None)
-    check("endgame leveling keeps Tal Rune (#7) & Ist Rune (#24) & 4os Monarch",
-          evaluate_ground_item(gi("r07"), inv_end, prof_sorc, mode="leveling",
-                               base_dir=tmp) is not None
-          and evaluate_ground_item(gi("r24"), inv_end, prof_sorc, mode="leveling",
-                                   base_dir=tmp) is not None
-          and evaluate_ground_item(gi("uit", quality=2, flags=F_SOCKETED,
-                                      stats={31: 140, 194: 4}),
-                                   inv_end, prof_sorc, mode="leveling",
-                                   base_dir=tmp) is not None)
+    for code, n in (("r01", 1), ("r04", 4), ("r14", 14), ("r17", 17),
+                    ("r07", 7), ("r24", 24), ("r33", 33)):
+        got = evaluate_ground_item(gi(code), inv_end, prof_sorc,
+                                   mode="leveling", base_dir=tmp)
+        check(f"endgame leveling keeps rune #{n} ({code})",
+              got == f"rune #{n}", str(got))
+    check("endgame leveling keeps 4os Monarch",
+          evaluate_ground_item(gi("uit", quality=2, flags=F_SOCKETED,
+                                  stats={31: 140, 194: 4}),
+                               inv_end, prof_sorc, mode="leveling",
+                               base_dir=tmp) is not None)
 
 
 def test_farming_mode_multi_class() -> None:
@@ -619,6 +621,24 @@ def test_pickit_keep_lists_leave_junk_and_other_classes_alone() -> None:
     got = evaluate_ground_item(gi("uap", quality=7), inv, sorc, mode="auto",
                                base_dir=old_dir)
     check("an old pickit file still gets the keep lists", got == "unique (keep list)",
+          str(got))
+
+    # every rune at every level, both modes, even with an old min_rune
+    for mode in ("auto", "farming"):
+        got = evaluate_ground_item(gi("r01"), inv, sorc, mode=mode,
+                                   base_dir=old_dir)
+        check(f"El rune (#1) is collected at level 69 ({mode})",
+              got == "rune #1", str(got))
+    d2 = json.load(open(os.path.join(old_dir, "pickit", "classes",
+                                     "sorceress.json"), encoding="utf-8"))
+    for t in ("early", "mid", "endgame"):
+        d2["tiers"][t]["min_rune"] = 18
+        d2["tiers"][t]["utility_runes"] = [7, 8, 9]
+    json.dump(d2, open(os.path.join(old_dir, "pickit", "classes",
+                                    "sorceress.json"), "w", encoding="utf-8"))
+    got = evaluate_ground_item(gi("r01"), inv, sorc, mode="auto",
+                               base_dir=old_dir)
+    check("an old min_rune 18 does not skip El either", got == "rune #1",
           str(got))
 
     # pickit mode: the class list by default, farming only when chosen
