@@ -34,10 +34,7 @@ OUT = os.environ.get("D2R_DISCOVER_DIR",
 
 
 def _attach():
-    # D2R keeps Battle.net sockets open even offline, so the connection
-    # check cannot tell; the profile's memory_offline_confirmed is the
-    # user's word that the character is offline.
-    h = attach_to_game(require_offline=False)
+    h = attach_to_game()
     return h, h.main_module
 
 

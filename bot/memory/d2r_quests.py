@@ -1,8 +1,8 @@
 """
 The character's quest log and active waypoints, read from the game.
 
-Found 2026-11-22 on build 7f2b08c15c71555c (patch 3.4), offline character
-NovaSorc. PlayerData (player unit +0x10) holds, per difficulty:
+Found 2026-11-22 on build 7f2b08c15c71555c (patch 3.4), character NovaSorc.
+PlayerData (player unit +0x10) holds, per difficulty:
 
   +0x40 / +0x48 / +0x50   ptr -> BitBuffer {ptr data, u32 bits = 0x300 ...}
                           data = 96 bytes: 48 u16 quest words
@@ -31,9 +31,7 @@ The current game's difficulty is read too (QuestReader.difficulty; see
 PD_GAME below).
 
 Waypoint bits follow the waypoint menu order (d2r_waypoints.WAYPOINT_LEVELS,
-checked against the in-game Act V tab). NOTE: online (Battle.net) clients
-keep these records EMPTY -- the server owns them. Never attach to an online
-character; this reader returns nothing useful there anyway.
+checked against the in-game Act V tab).
 """
 
 from __future__ import annotations

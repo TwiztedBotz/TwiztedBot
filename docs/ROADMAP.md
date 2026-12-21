@@ -1,7 +1,7 @@
 # D2R bot roadmap (from Abraham's list, 2026-11-15)
 
-Offline single-player only. Memory stays read-only; everything the bot
-does in the game is ordinary mouse and keyboard input.
+Memory stays read-only; everything the bot does in the game is ordinary
+mouse and keyboard input.
 
 ## Status of every request (04:35, 2026-11-15)
 

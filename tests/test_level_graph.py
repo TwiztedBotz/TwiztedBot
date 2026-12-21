@@ -210,8 +210,8 @@ def test_check_links_tool_tells_walk_from_warp_and_needs_a_save():
     try:
         C.SAVE_DIR = d
         open(os.path.join(d, "NovaSorc.d2s"), "wb").close()
-        assert C.offline_save("NovaSorc")
-        assert not C.offline_save("Hadouken") and not C.offline_save("")
+        assert C.local_save("NovaSorc")
+        assert not C.local_save("Hadouken") and not C.local_save("")
     finally:
         C.SAVE_DIR = old
 

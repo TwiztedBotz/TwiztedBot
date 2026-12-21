@@ -385,6 +385,5 @@
   "character_level": 1,
   "build": "blizzard",
   "memory_input_inject": true,
-  "memory_enabled": true,
-  "memory_offline_confirmed": true
+  "memory_enabled": true
 }

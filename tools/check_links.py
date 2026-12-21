@@ -10,8 +10,8 @@ touch) or a warp (an entrance, stairs or door: the rooms are listed as
 neighbours but sit elsewhere on the map), next to what the link tables say.
 In the Canyon of the Magi or a tomb it also says which tomb is the true one.
 
-It only runs on an offline character: the loaded character must have a .d2s
-save in Saved Games\\Diablo II Resurrected (online characters have none).
+It needs a local character: the loaded character must have a .d2s save in
+Saved Games\\Diablo II Resurrected.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ SAVE_DIR = os.path.join(os.path.expanduser("~"), "Saved Games",
 TOUCH = 5          # world units (one tile): rooms this close share a border
 
 
-def offline_save(name: str) -> bool:
+def local_save(name: str) -> bool:
     return bool(name) and os.path.isfile(os.path.join(SAVE_DIR, f"{name}.d2s"))
 
 
@@ -63,13 +63,13 @@ def main() -> int:
     from bot.memory.d2r import D2RReader
     from bot.memory.d2r_map import MapReader, level_name
 
-    h = attach_to_game(require_offline=False)
+    h = attach_to_game()
     try:
         r = D2RReader(h, h.main_module.base, 1920, 1080)
         name = r.player_name()
-        if not offline_save(name):
+        if not local_save(name):
             print(f"Refusing: '{name}' has no {name}.d2s in {SAVE_DIR} -- "
-                  "load an offline character.")
+                  "load a local character.")
             return 2
         maps = MapReader(r)
         here = maps.area()

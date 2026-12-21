@@ -594,7 +594,7 @@ class BotGUI(tk.Tk):
         d2r = getattr(self.engine, "d2r", None)
         if d2r is None or not hasattr(d2r, "character_stats_sheet"):
             self.cs_status_label.configure(
-                text="Memory reader not attached (start D2R offline)")
+                text="Memory reader not attached (start D2R)")
             return
         sheet = d2r.character_stats_sheet()
         if not sheet.get("available"):
@@ -723,19 +723,15 @@ class BotGUI(tk.Tk):
                     tooltip=">= 0.04")
         self._entry(timing, "timing.menu_animation_sec", "ESC menu wait (s)")
 
-        mem = ttk.LabelFrame(left, text="MEMORY READING (OFFLINE ONLY)")
+        mem = ttk.LabelFrame(left, text="MEMORY READING")
         mem.pack(fill="x", pady=PAD)
-        self._entry(mem, "memory_offline_confirmed",
-                    "Offline character confirmed", width=8,
+        self._entry(mem, "memory_enabled", "Enabled", width=8,
                     tooltip="true / false")
         ttk.Label(mem, style="Muted.TLabel", wraplength=500,
                   justify="left",
                   text="Reads life, mana, level, points and monsters straight "
-                       "from the game (read-only). D2R keeps Battle.net "
-                       "connections open even offline, so the bot cannot "
-                       "tell by itself. Never for online characters. Restart "
-                       "the app after changing.").pack(anchor="w",
-                                                       pady=(4, 0))
+                       "from the game (read-only). Restart the app after "
+                       "changing.").pack(anchor="w", pady=(4, 0))
         rejoin = ttk.LabelFrame(left, text="AUTO REJOIN")
         rejoin.pack(fill="x", pady=PAD)
         self._entry(rejoin, "auto_new_game",
@@ -1452,7 +1448,7 @@ class BotGUI(tk.Tk):
 
     def _start(self) -> None:
         if (not self.cfg.dry_run and self.cfg.hp_globe_full_pixels == 0
-                and not getattr(self.cfg, "memory_offline_confirmed", False)):
+                and not getattr(self.cfg, "memory_enabled", True)):
             if not messagebox.askyesno(
                     "Globes not calibrated",
                     "Memory reading is off and the life and mana globes "

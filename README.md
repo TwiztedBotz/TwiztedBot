@@ -1,16 +1,15 @@
 # D2R Bot
 
-Offline single-player Diablo II: Resurrected automation. It reads the game's
-memory to know what is going on, and plays with ordinary mouse and keyboard
-input. Nothing is written to the game, no game files are changed, and
-nothing leaves the machine.
+Diablo II: Resurrected automation. It reads the game's memory to know what
+is going on, and plays with ordinary mouse and keyboard input. The game
+handle is read-only, no game files are changed, and nothing leaves the
+machine.
 
-Python 3.12 · Windows · 1920x1080 · **offline characters only**
+Python 3.12 · Windows · 1920x1080
 
 The goal is a character that plays the campaign from the Rogue Encampment
-onward without help. Acts 1-4 of Normal have been played live (an offline
-Fire Ball Sorceress, to level 27); Act 5 is written but not yet run in a
-game. See [Where it stands](#where-it-stands).
+onward without help. Normal and Nightmare have been completed live on a
+Sorceress; Hell is in progress. See [Where it stands](#where-it-stands).
 
 ---
 
@@ -69,19 +68,18 @@ Example: `{"survival.tp_chicken_mana": 25, "town.npc_hover_sec": 0.25}`.
 
 ---
 
-## Offline only
+## Memory reading
 
-Memory reading is switched on per character in the Setup tab (**Offline
-character confirmed**). D2R keeps Battle.net connections open even offline,
-so the bot cannot tell an offline character from an online one by itself.
-This switch is you telling it. **Never use it on an online character.**
+Memory reading is switched on in the Setup tab (**Enabled**) and is on by
+default. The game is opened read-only: the handle has no write access, and
+memory input injection is disabled, so nothing in the app writes to the
+game.
 
-The game is opened read-only: the handle has no write access, and nothing
-in the app asks for one. Offsets are found on your machine
-(`tools/find_offsets.py`, run as administrator with an offline character in
-game), never hard-coded. If a patch moves something, the layout checks fail
-and the bot falls back to reading the screen rather than trusting a wrong
-address. Findings are in `docs/D2R_MEMORY_FINDINGS.md` and `README_MEMORY.md`.
+The reader (`bot/memory/d2r.py`) targets a verified D2R build and checks the
+layout before trusting it. If a patch moves something, the layout checks
+fail and the bot falls back to reading the screen rather than trusting a
+wrong address. Findings are in `docs/D2R_MEMORY_FINDINGS.md` and
+`README_MEMORY.md`.
 
 ---
 
@@ -93,10 +91,10 @@ address. Findings are in `docs/D2R_MEMORY_FINDINGS.md` and `README_MEMORY.md`.
   alignment, objects (chests, shrines, portals, quest objects), ground items.
 - **Items:** inventory, belt, stash, cube, vendor stock, with item stats for
   the pickit.
-- **UI:** which panel or NPC menu is open, the waypoint menu, loading screens.
-- **Quests:** quest state and waypoints. Opening the quest log after a quest
-  is part of the flow, because D2R only marks some quests complete once the
-  log has been opened.
+- **UI:** which panel or NPC menu is open and the waypoint menu.
+- **Quests:** quest state, difficulty and waypoints. Opening the quest log
+  after a quest is part of the flow, because D2R only marks some quests
+  complete once the log has been opened.
 - **The map:** the collision grid around you, the level's rooms, preset
   placements in each room, and which rooms link to other levels.
 
@@ -166,10 +164,9 @@ The **Save & Exit chicken** stays armed below that, for when the town portal
 can't save you.
 
 **After a death** the corpse is picked up in town first, even when the
-death itself was missed: offline, a dead player unit in town can only be
-your own corpse. The reader always takes the living character, never the
-corpse, and no objective is chosen until the character's level is in
-memory.
+death itself was missed: a dead player unit in town can only be your own
+corpse. The reader always takes the living character, never the corpse, and
+no objective is chosen until the character's level is in memory.
 
 **When something repeats.** The same error 20 times in a row pauses the
 bot. A goal that cannot be reached from where the character stands is
@@ -205,18 +202,20 @@ wired for the Sorceress only.
 
 | Area | State |
 |---|---|
+| Campaign | Normal and Nightmare completed live; Hell in progress (level 65+). |
 | Act 1 | Runs live. |
 | Act 2 | Runs live through the Arcane Sanctuary, the Summoner, the tombs, the staff and the Orifice. |
-| Duriel | Reached. Early on, the merc dies fast and a solo caster rarely survives; a readiness gate for this fight is still to come. |
-| Act travel | All four act exits checked in game; Acts 1 → 2 → 3 → 4 run live. |
-| Acts 3-4 | Played live: Lam Esen's Tome, the Golden Bird, the Gidbinn, Izual, City of the Damned and River of Flame. |
-| Hellforge | Needs a hand: the bot finds the forge but does not yet pick up the Hellforge Hammer, take Mephisto's Soulstone from the stash or strike the forge. |
-| Act 5 | Quest stages written, not yet run live. Chaos Sanctuary seals and Baal's waves are not done. |
-| Merc in Act 4 | Fixed 2026-12-14, not yet seen live: Tyrael's resurrect menu (wings drawn over its frame) was never found; it now is when memory says a menu is open, and the line clicked is the one memory names, never Travel. |
-| Mana | Runs dry every minute or two in the tombs on a 2-row belt. |
-| Classes | Ranged casters work. Melee is partial; summoner and trap builds are not done. |
+| Act 3-4 | Played live, including Lam Esen's Tome, the Gidbinn, Izual, the Chaos Sanctuary seals and Diablo. |
+| Act 5 | Played live through Anya, Nihlathak, the Ancients and Baal's waves. |
+| Act travel | All act transitions run live. |
+| Duriel | Scripted and reached live; readiness and merc survival tuning continues. |
+| Hellforge | Finds the forge; Hellforge Hammer/Soulstone handling is still partial. |
+| Merc | Resurrected at Tyrael in Act 4 live. |
+| Classes | Sorceress and Warlock builds are supported; other classes are partial. |
 | Gambling | Not implemented. |
-| Screen fallback | Vitals, belt and panels still work from the screen when memory is off. Template-based routes remain from the earlier design, but memory navigation replaced them. |
+| Screen fallback | Vitals, belt and panels still work from the screen when memory reading is off. Template-based routes remain from the earlier design, but memory navigation replaced them. |
+
+Open items are tracked in `docs/KNOWN_ISSUES_2026-12-20.md`.
 
 Live notes are kept in `docs/run_notes_*.md`, the plan in
 `docs/CAMPAIGN_PLAN.md`, and regressions in `docs/REGRESSION_LOG.md`.
@@ -243,14 +242,14 @@ clicks save a screenshot to `dist\logs\` named after what went wrong
 **Remote channel.** While the app is open it watches `remote\inbox\`. A
 request is a small JSON file, for example `{"id": "x1", "cmd": "status"}`;
 the answer appears in `remote\outbox\x1.json`, and `remote\heartbeat.json`
-updates every two seconds. It has 41 read-only commands (`help` lists them
+updates every two seconds. It has 46 read-only commands (`help` lists them
 from the running app):
 
-* general: `ping`, `help`, `status`, `diagnose`, `screenshot`, `probe`,
-  `log_tail`, `config_get`, `pause`, `stop`
-* game state: `nav`, `units`, `objects`, `items`, `inventory`, `belt`,
-  `stacks`, `vendor`, `town_plan`, `panels`, `objective`, `character`,
-  `skills`, `merc`, `health`, `vitals_trace`, `alerts`, `pool`
+* general: `ping`, `stacks`, `help`, `status`, `diagnose`, `screenshot`,
+  `probe`, `runewords`, `log_tail`, `config_get`, `pause`, `stop`
+* game state: `units`, `nav`, `items`, `health`, `vitals_trace`,
+  `inventory`, `vendor`, `town_plan`, `panels`, `objects`, `pool`, `skills`,
+  `belt`, `character`, `alerts`, `merc`, `stash_tabs`, `objective`
 * memory tools: `mem_attach`, `mem_modules`, `mem_regions`, `mem_read`,
   `mem_chain`, `mem_pattern`, `mem_find_value`, `mem_find_pointer_to`,
   `mem_scan_bytes`, `mem_fields`, `mem_hash_walk`, `mem_snapshot`,
@@ -259,25 +258,22 @@ from the running app):
 It cannot start the bot, press keys, write memory or run code. Turn it off
 with `"remote_channel": false` in the profile.
 
-**Local AI API (off by default).** With `ai_api_enabled`, an HTTP API runs
-on `127.0.0.1:ai_api_port` for status, logs, prompts, pause and resume. It
-refuses to start without `ai_api_key` (sent as `Authorization: Bearer
-<key>`), and it rejects browser requests, so a web page cannot drive the
-bot.
-
 ---
 
 ## Tests
 
 Most test files are plain scripts: each runs its checks and exits non-zero
-on a failure. The ones with no `if __name__ == "__main__":` block (18 of
-80) hold only `test_` functions and must be run with `pytest`; run as plain
-scripts they do nothing. To run them all:
+on a failure. Twelve of the 114 files hold only `test_` functions and must
+be run with `pytest`; run as plain scripts they do nothing. To run them all:
 
 ```powershell
 Get-ChildItem tests\test_*.py | ForEach-Object {
-  if (Select-String -Quiet '__main__' $_.FullName) { .venv\Scripts\python.exe $_.FullName *> $null }
-  else { .venv\Scripts\python.exe -m pytest -q $_.FullName *> $null }
+  $text = Get-Content $_.FullName -Raw
+  if ($text -match '__main__' -or $text -match '(?m)^check\(') {
+    .venv\Scripts\python.exe $_.FullName *> $null
+  } else {
+    .venv\Scripts\python.exe -m pytest -q $_.FullName *> $null
+  }
   if ($LASTEXITCODE) { "FAIL $($_.Name)" } }
 ```
 

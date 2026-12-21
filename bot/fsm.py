@@ -573,7 +573,7 @@ class BotEngine:
             # the game wasn't fully loaded when _wire_memory first ran.
             self._wire_input_injector()
             return True
-        if not (self.cfg.memory_enabled and self.cfg.memory_offline_confirmed):
+        if not self.cfg.memory_enabled:
             return False
         if not self._try_attach_d2r():
             return False
@@ -586,11 +586,6 @@ class BotEngine:
         self.d2r = None
         if not self.cfg.memory_enabled:
             logger.info("Memory reading switched off in the profile")
-            return False
-        if not self.cfg.memory_offline_confirmed:
-            logger.info("Memory reading is available but NOT enabled: tick "
-                        "'Offline character confirmed' in Setup (offline "
-                        "single-player only).")
             return False
         try:
             from .memory.process import ProcessHandle, find_processes
@@ -686,7 +681,7 @@ class BotEngine:
             return False
         try:
             from .memory.process import attach_to_game
-            handle = attach_to_game(require_offline=False)
+            handle = attach_to_game()
         except Exception as exc:
             logger.warning("Not attaching to the game: %s", exc)
             return False
@@ -939,7 +934,7 @@ class BotEngine:
         elif getattr(self, "d2r", None) is None:
             problems.append(
                 "MEMORY READER NOT ATTACHED YET: make sure D2R.exe is running "
-                "offline with an in-game character loaded.")
+                "with an in-game character loaded.")
 
         # 4. Templates.
         missing = self.missing_templates()
@@ -1260,7 +1255,7 @@ class BotEngine:
         still cannot be read, do not start on the screen alone."""
         if self.ensure_memory():
             return True
-        if not (self.cfg.memory_enabled and self.cfg.memory_offline_confirmed):
+        if not self.cfg.memory_enabled:
             return True                    # screen-only by the user's choice
         logger.warning("NOT STARTING: memory reading is on but the game "
                        "cannot be read yet (menu or loading screen?). Enter "
@@ -5260,13 +5255,12 @@ class BotEngine:
     def _collect_corpse_if_needed(self) -> bool:
         """Pick up the character's corpse in town after a death + rejoin.
 
-        Offline single-player has no other players, so a dead player-type
-        unit that is not the character is the character's corpse, with the
-        gear on it. 2026-12-14 06:16 ET: the Save & Exit chicken took 9 s
-        (two unconfirmed attempts) at 23% HP; next game the character wore
-        nothing and a dead player unit lay in town, and no death had been
-        logged. The pickup called MemNavigator.step_toward, which does not
-        exist, 1256 times in a row."""
+        A dead player-type unit that is not the character is the character's
+        corpse, with the gear on it. 2026-12-14 06:16 ET: the Save & Exit
+        chicken took 9 s (two unconfirmed attempts) at 23% HP; next game the
+        character wore nothing and a dead player unit lay in town, and no
+        death had been logged. The pickup called MemNavigator.step_toward,
+        which does not exist, 1256 times in a row."""
         d2r = getattr(self, "d2r", None)
         nav = getattr(self, "mem_nav", None)
         if d2r is None:
@@ -5399,7 +5393,6 @@ class BotEngine:
             time.sleep(1.5)
 
         # --- Gather navigation context ---
-        offline = bool(getattr(self.cfg, "memory_offline_confirmed", False))
         char_name = getattr(self.cfg, "auto_new_game_character", "") or ""
         if not char_name:
             char_name = self._last_character_name() or ""
@@ -5441,15 +5434,13 @@ class BotEngine:
 
         # Build the ordered navigation steps
         steps = build_navigation_steps(
-            offline=offline,
             char_name=char_name,
             difficulty=difficulty,
             normal_completed=normal_completed,
         )
-        logger.info("CHICKEN: menu navigation -- %d steps, offline=%s, "
+        logger.info("CHICKEN: menu navigation -- %d steps, "
                     "char='%s', difficulty=%s, normal_done=%s",
-                    len(steps), offline, char_name, difficulty,
-                    normal_completed)
+                    len(steps), char_name, difficulty, normal_completed)
 
         # We need to capture frames ourselves for the find callback
         last_frame = [None]
@@ -5500,7 +5491,7 @@ class BotEngine:
             return False
 
         # Wait for the game to load: player unit appears in memory.
-        # If we are still sitting on the menu/difficulty modal in offline mode,
+        # If we are still sitting on the menu/difficulty modal,
         # retry Play or difficulty selection up to 3 times instead of idling.
         wait_start = time.monotonic()
         deadline = wait_start + 20.0
@@ -5512,7 +5503,7 @@ class BotEngine:
                 logger.info("CHICKEN: back in game after auto new game")
                 return True
             elapsed = time.monotonic() - wait_start
-            if offline and diff_retries < 3 \
+            if diff_retries < 3 \
                     and elapsed >= 2.5 + diff_retries * 3.0:
                 frame = _grab()
                 if not is_loading_screen(frame):

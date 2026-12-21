@@ -1,12 +1,10 @@
 """D2R main-menu navigation.
 
 Drives the pre-game rejoin sequence from Character Select (Play -> optional
-Difficulty -> online Create Game) using fixed clicks, hotkeys, and template
-matching.
+Difficulty) using fixed clicks, hotkeys, and template matching.
 
-The flow depends on:
-  * offline / online  (cfg.memory_offline_confirmed)
-  * difficulty        (CharProgress.difficulty: 0=normal, 1=nightmare, 2=hell)
+The flow depends on difficulty (CharProgress.difficulty: 0=normal,
+1=nightmare, 2=hell).
 """
 
 from __future__ import annotations
@@ -22,15 +20,10 @@ logger = logging.getLogger("d2r.menu_nav")
 # Template names (PNG files in templates/ui/)
 T_TITLE_SCREEN     = "ui/title_screen"
 T_MAIN_MENU        = "ui/main_menu"
-T_OFFLINE          = "ui/offline"
-T_ONLINE           = "ui/online"
-T_CHARACTER_SELECT = "ui/character_select"
-T_CHARACTER_SLOT   = "ui/character_slot"
 T_PLAY             = "ui/play"
 T_DIFFICULTY_NORMAL     = "ui/difficulty_normal"
 T_DIFFICULTY_NIGHTMARE  = "ui/difficulty_nightmare"
 T_DIFFICULTY_HELL       = "ui/difficulty_hell"
-T_CREATE_GAME      = "ui/create_game"
 
 # Difficulty name -> template
 DIFFICULTY_TEMPLATES = {
@@ -53,7 +46,7 @@ DIFFICULTY_FALLBACK_Y = {
     "hell":      592,
 }
 
-# Native D2R offline difficulty selection modal shortcuts
+# Native D2R difficulty selection modal shortcuts
 DIFFICULTY_HOTKEYS = {
     "normal":    "r",   # noRmal
     "nightmare": "n",   # Nightmare
@@ -168,7 +161,6 @@ def detect_ingame_difficulty(frame) -> Optional[str]:
 
 
 def build_navigation_steps(
-    offline: bool,
     char_name: str = "",
     difficulty: str = "normal",
     normal_completed: bool = False,
@@ -176,7 +168,6 @@ def build_navigation_steps(
     """Build the ordered list of navigation steps for a character rejoin.
 
     Args:
-        offline: True for offline characters, False for online
         char_name: character name (for logging; clicking uses template match)
         difficulty: "normal" | "nightmare" | "hell"
         normal_completed: if True, show difficulty select screen
@@ -186,13 +177,13 @@ def build_navigation_steps(
     """
     steps = []
 
-    # 1. Play button: match ui/play wherever D2R draws it (centered x=960
-    #    or left-of-Lobby x=800 at 1920x1080), falling back to default coords.
+    # 1. Play button: match ui/play wherever D2R draws it, falling back to
+    #    the centered 1920x1080 position.
     steps.append(NavStep(
         template=T_PLAY,
         description="Play",
         wait_after=1.2,
-        fallback_x=960 if offline else 800,
+        fallback_x=960,
         fallback_y=970,
     ))
 
@@ -208,17 +199,8 @@ def build_navigation_steps(
                 optional=True,
                 fallback_x=960,
                 fallback_y=diff_y,
-                hotkey=DIFFICULTY_HOTKEYS.get(difficulty) if offline else None,
+                hotkey=DIFFICULTY_HOTKEYS.get(difficulty),
             ))
-
-    # 3. Create game (online lobby only; offline enters directly after Play)
-    if not offline:
-        steps.append(NavStep(
-            template=T_CREATE_GAME,
-            description="Create Game",
-            wait_after=0.0,   # caller waits for player in memory
-            optional=True,
-        ))
 
     return steps
 

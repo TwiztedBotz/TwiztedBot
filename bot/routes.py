@@ -544,7 +544,7 @@ def all_routes() -> List[Route]:
 def required_templates() -> List[str]:
     """Every template name the routes reference, for the GUI's asset checker."""
     from bot.menu_nav import (
-        T_PLAY, T_CREATE_GAME,
+        T_PLAY,
         DIFFICULTY_TEMPLATES,
     )
     names: Set[str] = set()
@@ -556,6 +556,5 @@ def required_templates() -> List[str]:
                 names.add(d)
     # Menu navigation templates (for auto-new-game / chicken rejoin)
     names.add(T_PLAY)
-    names.add(T_CREATE_GAME)
     names.update(DIFFICULTY_TEMPLATES.values())
     return sorted(names)

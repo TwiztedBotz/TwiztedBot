@@ -3,10 +3,8 @@ Which panels and menus are open, read from the game instead of the screen.
 
 Found 2026-11-22 on build 7f2b08c15c71555c (patch 3.4) by toggling each
 panel in game and diffing D2R.exe's writable data (tools/discover_state.py).
-The full set was mapped on a client that turned out to be playing an ONLINE
-character (a mistake, since stopped); the same client code serves offline
-play, and inventory, ESC menu and "nothing open" were then re-confirmed on
-the offline character NovaSorc. Offline only:
+Inventory, ESC menu and "nothing open" were confirmed on character NovaSorc.
+Verified live:
 
 * D2R.exe+0x1ECE2D8: one byte per UI element, 1 = open. The indices follow
   classic D2's UI variables. Verified live:

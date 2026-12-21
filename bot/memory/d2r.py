@@ -613,9 +613,9 @@ class D2RReader:
         candidates = [base]
         if self._player_addr and self._player_addr != base:
             candidates.insert(0, self._player_addr)
-        # A living unit before a dead one: offline the only other player
-        # units are the character's own corpse (gear on it), which a dead
-        # mode lets through without stats. 2026-12-14 06:16 ET it was read
+        # A living unit before a dead one: the only other player unit is the
+        # character's own corpse (gear on it), which a dead mode lets through
+        # without stats. 2026-12-14 06:16 ET it was read
         # as the character for 40 s after a rejoin: level 0, no stats, an
         # empty belt, an objective in Blood Moor.
         dead = None

@@ -1,6 +1,6 @@
 """Quest log and waypoints from memory (bot/memory/d2r_quests.py), on the
-records read live from the offline character NovaSorc on 2026-11-22 -- the
-same bytes as its .d2s save."""
+records read live from character NovaSorc on 2026-11-22 -- the same bytes
+as its .d2s save."""
 
 import os
 import struct

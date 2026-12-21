@@ -46,6 +46,8 @@ k2 = Hotkeys(pause="scroll lock")
 check("custom non-game control keys survive", not fix_control_keys(k2)
       and k2.pause == "scroll lock")
 
+check("memory reading is on by default", BotConfig().memory_enabled)
+
 k3 = Hotkeys(town_portal="f8", battle_command="f8")
 check("Town Portal and Battle Command on one key is a clash",
       any("town_portal" in c for c in duplicate_skill_keys(k3)))

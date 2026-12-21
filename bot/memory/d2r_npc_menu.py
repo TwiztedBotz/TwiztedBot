@@ -3,8 +3,8 @@ The NPC menu that is open right now -- its NPC and its options, by name --
 read from the game, so the bot picks "trade", "go east" or "gamble" by what
 the option IS instead of by its line on screen.
 
-Found 2026-11-22 on build 7f2b08c15c71555c (patch 3.4), offline character
-NovaSorc, by diffing D2R.exe's data with Warriv's menu closed and open:
+Found 2026-11-22 on build 7f2b08c15c71555c (patch 3.4), character NovaSorc,
+by diffing D2R.exe's data with Warriv's menu closed and open:
 
   D2R.exe+0x1EDAFB0  ptr -> menu object while a menu is up, else 0
   D2R.exe+0x1EDB0C0  the same pointer (used as a cross-check)

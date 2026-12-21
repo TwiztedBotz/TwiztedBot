@@ -562,14 +562,12 @@ class BotConfig:
     # ---- Runtime options ----
     dry_run: bool = True   # log intended actions, send NO input.  Default ON.
     remote_channel: bool = True   # remote/inbox troubleshooting (read-only)
-    # Memory reading (read-only). D2R keeps Battle.net connections open even
-    # in offline play, so the bot cannot tell offline from online by itself:
-    # you confirm it. Never set this for an online character.
     # Spend stat/skill points on level-up (memory-verified). Set by the user
     # on 2026-11-15: "Yes, use that plan".
     auto_spend_points: bool = False
+    # Memory reading (read-only): life, mana, level, points, monsters, items
+    # and map data straight from the game.
     memory_enabled: bool = True
-    memory_offline_confirmed: bool = False
     # Reads per second of the vitals loop (life/mana). 100 = every 10 ms.
     memory_sample_hz: float = 100.0
     # monsters, ground items and objects read by a background thread

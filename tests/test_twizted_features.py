@@ -214,7 +214,7 @@ def test_pause_resume_keeps_loop_unless_contradicted():
 def test_menu_nav_fallback_and_starter_warlock():
     clicks = []
     steps = build_navigation_steps(
-        offline=True, char_name="TestLock", difficulty="nightmare",
+        char_name="TestLock", difficulty="nightmare",
         normal_completed=True)
     ok = execute_navigation(
         steps=steps,
@@ -231,7 +231,7 @@ def test_menu_nav_fallback_and_starter_warlock():
 
     clicks_norm = []
     steps_norm = build_navigation_steps(
-        offline=True, char_name="Sparky", difficulty="normal",
+        char_name="Sparky", difficulty="normal",
         normal_completed=False)
     ok_norm = execute_navigation(
         steps=steps_norm,
@@ -242,7 +242,7 @@ def test_menu_nav_fallback_and_starter_warlock():
         screen_size=(1920, 1080),
         timeout_per_step=0.1,
     )
-    check("menu_nav skips offline/character/difficulty when normal not completed",
+    check("menu_nav skips character/difficulty when normal not completed",
           ok_norm and len(steps_norm) == 1
           and steps_norm[0].template == "ui/play"
           and clicks_norm == [(960, 970)],
@@ -319,7 +319,6 @@ def test_attempt_new_game_clears_emergency_and_ignores_pause():
 
     eng = BotEngine.__new__(BotEngine)
     eng.cfg = BotConfig()
-    eng.cfg.memory_offline_confirmed = True
     eng.cfg.auto_new_game_character = "TestSorc"
     eng.cfg.difficulty = "normal"
     eng._stop_flag = threading.Event()
@@ -1915,7 +1914,7 @@ def test_difficulty_detection_and_selection_recovery():
     keys_pressed = []
     clicks_load = []
     grab_frames = [np.full((1080, 1920, 3), 60, dtype=np.uint8)] * 2 + [black_load]
-    steps = build_navigation_steps(offline=True, char_name="Sorceress", difficulty="hell", normal_completed=True)
+    steps = build_navigation_steps(char_name="Sorceress", difficulty="hell", normal_completed=True)
     ok_hk = execute_navigation(
         steps=steps,
         find_template=lambda name: None,
@@ -1953,7 +1952,6 @@ def test_difficulty_detection_and_selection_recovery():
     # 4. Matriarch with normal:baal done + quest_points=12 + cfg.difficulty="normal" still triggers Normal difficulty step
     eng = BotEngine.__new__(BotEngine)
     eng.cfg = BotConfig()
-    eng.cfg.memory_offline_confirmed = True
     eng.cfg.difficulty = "normal"
     eng._stop_flag = threading.Event()
     eng._pause_flag = threading.Event()
@@ -1991,7 +1989,6 @@ def test_difficulty_detection_and_selection_recovery():
     # 5. Post-Play retry recovers even if initial normal_completed was False
     eng2 = BotEngine.__new__(BotEngine)
     eng2.cfg = BotConfig()
-    eng2.cfg.memory_offline_confirmed = True
     eng2.cfg.difficulty = "normal"
     eng2._stop_flag = threading.Event()
     eng2._pause_flag = threading.Event()
@@ -2121,20 +2118,6 @@ def test_play_button_template_matches_shifted_position():
     import cv2
     from bot.vision import TemplateStore
 
-    fb_clicks = []
-    ok_fb = execute_navigation(
-        steps=build_navigation_steps(offline=False, difficulty="normal", normal_completed=False),
-        find_template=lambda name: None,
-        click_func=lambda x, y: fb_clicks.append((x, y)),
-        grab_func=lambda: "frame",
-        should_stop=lambda: False,
-        screen_size=(1920, 1080),
-        timeout_per_step=0.1,
-    )
-    check("online Play step falls back to (800, 970) when ui/play template is absent",
-          ok_fb and fb_clicks == [(800, 970)],
-          (ok_fb, fb_clicks))
-
     off_shot = os.path.join("dist", "templates", "Rejoin resources", "Screenshot 2026-11-16 133249.png")
     on_shot = os.path.join("dist", "templates", "Rejoin resources", "Screenshot 2026-11-16 133303.png")
     if os.path.isfile(off_shot) and os.path.isfile(on_shot):
@@ -2154,7 +2137,7 @@ def test_play_button_template_matches_shifted_position():
 
                 ok = execute_navigation(
                     steps=build_navigation_steps(
-                        offline=True, char_name="Sparky",
+                        char_name="Sparky",
                         difficulty="normal", normal_completed=False),
                     find_template=lambda n: store.find(frame_box[0], n) if frame_box[0] is not None else None,
                     click_func=lambda x, y: clicks.append((x, y)),

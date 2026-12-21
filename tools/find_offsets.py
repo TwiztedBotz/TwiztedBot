@@ -36,7 +36,6 @@ BANNER = """
 
  Before you start:
    * Be IN GAME with a character, not at the menu.
-   * Use an OFFLINE single player character.
    * Have the life orb clearly visible and not covered by any
      overlay or notification.
    * The screen reader must already be calibrated, or the
@@ -89,7 +88,7 @@ def main() -> int:
         return 1
 
     try:
-        handle = attach_to_game(require_offline=False)
+        handle = attach_to_game()
     except MemoryReadError as exc:
         print(f"\nCould not attach: {exc}")
         return 1

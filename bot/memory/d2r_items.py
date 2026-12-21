@@ -527,7 +527,7 @@ def store_items(reader: D2RReader) -> List[OwnedItem]:
 
 # ---- stash tabs: shared tabs and the Gems / Materials / Runes tabs -----------
 #
-# Verified live 2026-12-18 03:40-04:30 ET (build 7f2b08c15c71555c, offline,
+# Verified live 2026-12-18 03:40-04:30 ET (build 7f2b08c15c71555c,
 # Sparky level 44, through the remote channel, read-only):
 #
 #  * The shared stash tabs and the stacking tabs are held by hidden PLAYER

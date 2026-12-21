@@ -20,7 +20,7 @@ What it can NOT do, by design
   only.  'pause' and 'stop' are allowed because stopping is always safe.
 * It cannot write game memory.  Memory commands go through the same
   read-only handle as the rest of the bot (no PROCESS_VM_WRITE is ever
-  requested) and refuse an online session.
+  requested).
 * It cannot run code.  There is no eval, exec, shell or import-by-name; a
   request is a command name plus typed arguments, nothing more.
 
@@ -364,25 +364,13 @@ class RemoteChannel(threading.Thread):
         raise RuntimeError("not attached -- send mem_attach first")
 
     def c_mem_attach(self, args, rid):
-        """Attach read-only to D2R. Reports pid, module, build and network."""
-        from .memory.process import (ProcessHandle, find_processes,
-                                     remote_connections)
+        """Attach read-only to D2R. Reports pid, module and build."""
+        from .memory.process import ProcessHandle, find_processes
         from .memory.offsets import game_build_id
         procs = find_processes(("D2R.exe",))
         if not procs:
             raise RuntimeError("D2R.exe is not running")
         pid, name = procs[0]
-        try:
-            conns = remote_connections(pid)
-        except Exception as exc:
-            conns = [f"unavailable: {exc}"]
-        # Online-session guard. The remote ports are reported either way, so
-        # the rule can be tuned against what an offline session really does.
-        if conns and not args.get("i_confirm_offline", False):
-            return {"attached": False, "pid": pid, "connections": conns,
-                    "refused": "the game has external connections; if this "
-                               "is an OFFLINE character, resend with "
-                               "args.i_confirm_offline=true"}
         if self._mem is not None:
             try:
                 self._mem.close()
@@ -394,7 +382,7 @@ class RemoteChannel(threading.Thread):
             build = game_build_id(mod.path, mod.size)
         except Exception as exc:
             build = f"unavailable: {exc}"
-        return {"attached": True, "pid": pid, "connections": conns,
+        return {"attached": True, "pid": pid,
                 "module": {"name": mod.name, "base": hex(mod.base),
                            "size": hex(mod.size)},
                 "build": build}

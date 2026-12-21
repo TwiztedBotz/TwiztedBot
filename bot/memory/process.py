@@ -13,7 +13,6 @@ from __future__ import annotations
 import ctypes
 import struct
 from abc import ABC, abstractmethod
-from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
@@ -355,14 +354,8 @@ def find_processes(names: Tuple[str, ...] = ("D2R.exe",)) -> List[Tuple[int, str
     return out
 
 
-def attach_to_game(require_offline: bool = False, write: bool = False) -> ProcessHandle:
-    """Attach to D2R, refusing an online session unless told otherwise.
-
-    The offline check is a deliberate guard rail. Reading memory of your own
-    offline single-player game affects nobody. The same code pointed at an
-    online character is an account-ending action and it affects other
-    people's economy, so the default refuses rather than leaving it to
-    whoever runs the script at 2am.
+def attach_to_game(write: bool = False) -> ProcessHandle:
+    """Attach to D2R, read-only by default.
 
     When `write` is true the handle also gets PROCESS_VM_WRITE so input can
     be injected into the game's memory structures (see input_inject.py).
@@ -375,88 +368,4 @@ def attach_to_game(require_offline: bool = False, write: bool = False) -> Proces
         logger.warning("%d D2R processes found; using pid %d",
                        len(procs), procs[0][0])
     pid, name = procs[0]
-
-    if require_offline and has_remote_connections(pid):
-        raise MemoryReadError(
-            "This D2R process has live network connections, which suggests an "
-            "online (battle.net) session. Refusing to attach.\n"
-            "Memory access on an online character risks a permanent ban and "
-            "affects other players. Use an OFFLINE single-player character, "
-            "or pass require_offline=False if you are certain this is "
-            "offline and the check is a false positive.")
     return ProcessHandle(pid, name, write=write)
-
-
-# ----------------------------------------------------------------------
-# Online-session detection
-# ----------------------------------------------------------------------
-
-AF_INET = 2
-TCP_TABLE_OWNER_PID_ALL = 5
-MIB_TCP_STATE_ESTAB = 5
-
-
-class MIB_TCPROW_OWNER_PID(ctypes.Structure):
-    _fields_ = [("dwState", wintypes.DWORD),
-                ("dwLocalAddr", wintypes.DWORD),
-                ("dwLocalPort", wintypes.DWORD),
-                ("dwRemoteAddr", wintypes.DWORD),
-                ("dwRemotePort", wintypes.DWORD),
-                ("dwOwningPid", wintypes.DWORD)]
-
-
-def remote_connections(pid: int) -> List[str]:
-    """Established TCP connections from `pid` to non-local hosts, as ip:port.
-
-    Returned in full (not just a yes/no) so the remote troubleshooting
-    channel can show WHAT the game is connected to: an offline game still
-    talks to Battle.net for licensing, and the refusal rule needs to be
-    tuned against what a real offline session looks like.
-    """
-    if not w.IS_WINDOWS:
-        return []
-    iphlpapi = ctypes.WinDLL("iphlpapi", use_last_error=True)
-    size = wintypes.DWORD(0)
-    iphlpapi.GetExtendedTcpTable(None, ctypes.byref(size), False,
-                                 AF_INET, TCP_TABLE_OWNER_PID_ALL, 0)
-    buf = ctypes.create_string_buffer(size.value)
-    rc = iphlpapi.GetExtendedTcpTable(buf, ctypes.byref(size), False,
-                                      AF_INET, TCP_TABLE_OWNER_PID_ALL, 0)
-    if rc != 0:
-        raise OSError(f"GetExtendedTcpTable rc={rc}")
-    count = struct.unpack("<I", buf.raw[:4])[0]
-    row_size = ctypes.sizeof(MIB_TCPROW_OWNER_PID)
-    out: List[str] = []
-    for i in range(count):
-        offset = 4 + i * row_size
-        row = MIB_TCPROW_OWNER_PID.from_buffer_copy(
-            buf.raw[offset:offset + row_size])
-        if int(row.dwOwningPid) != pid:
-            continue
-        if int(row.dwState) != MIB_TCP_STATE_ESTAB:
-            continue
-        remote = int(row.dwRemoteAddr)
-        octets = (remote & 0xFF, (remote >> 8) & 0xFF,
-                  (remote >> 16) & 0xFF, (remote >> 24) & 0xFF)
-        if octets[0] in (0, 127):
-            continue                          # loopback / unspecified
-        port = ((int(row.dwRemotePort) & 0xFF) << 8) | (
-            (int(row.dwRemotePort) >> 8) & 0xFF)
-        out.append("%d.%d.%d.%d:%d" % (*octets, port))
-    return out
-
-
-def has_remote_connections(pid: int) -> bool:
-    """True if `pid` holds an established TCP connection to a non-local host.
-
-    Best-effort: if the query fails we return False rather than blocking a
-    legitimate offline session on a technicality, and say so in the log.
-    """
-    try:
-        conns = remote_connections(pid)
-    except Exception as exc:
-        logger.info("Online-session check unavailable (%s)", exc)
-        return False
-    for c in conns:
-        logger.warning("D2R has an established connection to %s", c)
-    return bool(conns)

@@ -15,7 +15,7 @@ User, 2026-12-17: "We need the bot to be able to read those tabs for crafting".
 * The deposited unit is destroyed (that is why bot/memory/d2r_town.py stash() sees
   the rune "disappear").
 
-## Verified live 2026-12-18 03:40-04:30 ET (build 7f2b08c15c71555c, offline, Sparky lvl 44)
+## Verified live 2026-12-18 03:40-04:30 ET (build 7f2b08c15c71555c, Sparky lvl 44)
 
 Read-only, through the remote channel (`mem_read`, `mem_scan_bytes`).
 

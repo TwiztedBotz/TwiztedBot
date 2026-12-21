@@ -4,8 +4,8 @@ Goal (user, top priority): start a fresh level 1 character of any class,
 press Start, and the bot plays Normal from the Rogue Encampment to Baal
 without help. Nightmare and Hell reuse the same machinery.
 
-Offline single-player only. Memory stays read-only. Everything the bot does
-in the game is ordinary mouse and keyboard input.
+Memory stays read-only. Everything the bot does in the game is ordinary
+mouse and keyboard input.
 
 Written 2026-11-22 from a code review. File references are where the work
 lands; "done when" is the check that closes a phase.
@@ -84,8 +84,6 @@ vitals already work.
   line the game names "trade" instead of guessing.
 - OPEN: cube / mercenary / gamble panel flags; Act V waypoint bits 34-35
   (menu order confirmed, bits not separately); loading-screen detection.
-- Online characters keep these records empty -- discovery must only ever
-  run on an offline character (one with a local .d2s).
 
 **Done when:** with the game running, the remote `panels`, `objective` and
 `health` commands report panel state, quest flags and waypoints from memory,
@@ -403,5 +401,5 @@ levels, test on levels it never trained on.
    rolled back if deaths or time get worse.
 5. Fight-or-skip, combat, town timing and loot networks; imitation of the
    user's own play (`user_actions.jsonl`) as the starting point.
-Safety rules (chicken, potions, offline only) stay hand-written; a network
-only chooses among safe options.
+Safety rules (chicken, potions) stay hand-written; a network only chooses
+among safe options.

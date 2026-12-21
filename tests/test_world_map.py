@@ -82,25 +82,29 @@ def test_each_caller_gets_its_own_copy():
 
 def test_the_bot_keeps_the_reader_s_map():
     r = D2RReader(LiveSrc(), 0x1000)
-    w = WorldProcess(r, 42, clock=time.monotonic)
+    now = time.monotonic()
+    ticks = [now]
+    w = WorldProcess(r, 42, clock=lambda: ticks[0])
     lm = a_map()
     d = pack_map(lm, 0x77)
-    now = time.monotonic()
     w.take(("units", now, [], 0.01, {"map": (now, ("map", d))}))
     stamp, got, room1, h = r._world_map
     assert same(got, lm) and room1 == 0x77 and h == d["hash"]
     assert w.maps_new == 1
     # unchanged: only the time and the room move on
     later = now + 0.2
+    ticks[0] = later
     w.take(("units", later, [], 0.01,
             {"map": (later, ("same", (0x78, d["hash"])))}))
     assert r._world_map[1] is got and r._world_map[2] == 0x78
     assert r._world_map[0] > stamp and w.maps_same == 1
     # "same" as a map this bot never got: ignored
+    ticks[0] = later + 0.2
     w.take(("units", later + 0.2, [], 0.01,
             {"map": (later + 0.2, ("same", (0x79, b"other")))}))
     assert r._world_map[2] == 0x78
     # no map in the reader: none here either
+    ticks[0] = later + 0.4
     w.take(("units", later + 0.4, [], 0.01,
             {"map": (later + 0.4, ("none", None))}))
     assert r._world_map is None

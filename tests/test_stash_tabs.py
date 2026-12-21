@@ -1,7 +1,7 @@
 """
 The Gems / Materials / Runes stash tabs, read from memory (fake process).
 
-Layout verified live 2026-12-18 (build 7f2b08c15c71555c, offline): the shared
+Layout verified live 2026-12-18 (build 7f2b08c15c71555c): the shared
 stash tabs and the stacking tabs are hidden player units (type 0, side 0, an
 inventory at +0x90) next to the character. One of them holds every stacking
 slot: one item unit per class, mode 0, page 4, its count a byte at
