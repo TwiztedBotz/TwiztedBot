@@ -288,3 +288,92 @@ class ValuableLog:
             return 0
         self._hist_cache = (key[0], key[1], count)
         return count
+
+
+class PickupTracker:
+    """New item ids in the bag between two looks: whoever picked them up,
+    the bot or the user by hand. The dashboard used to record only the
+    bot's own pickups (2026-12-20: "Items the user picks up by hand are not
+    tracked at all")."""
+
+    def __init__(self, keep: int = 500):
+        self.keep = keep
+        self.seen: Optional[set] = None     # None: first look (baseline)
+
+    def reset(self) -> None:
+        self.seen = None
+
+    def new_items(self, bag_items) -> List:
+        """The items in the bag now that were not in it at the last look.
+        The first look only records what is already carried."""
+        ids = {it.id for it in bag_items}
+        if self.seen is None:
+            self.seen = set(ids)
+            return []
+        new = [it for it in bag_items if it.id not in self.seen]
+        self.seen |= ids
+        if len(self.seen) > self.keep:
+            # forget ids long gone from the bag (the ones carried stay)
+            self.seen = set(ids)
+        return new
+
+
+class PickupWatch(threading.Thread):
+    """Reads the bag from memory once a second and reports items that
+    newly appeared in it in the field (not in town: buys, withdrawals).
+    Read-only: it sends no input and runs whoever is playing."""
+
+    EVERY = 1.0
+
+    def __init__(self, engine, on_item, towns=(1, 40, 75, 103, 109)):
+        super().__init__(daemon=True, name="pickup-watch")
+        self.engine = engine
+        self.on_item = on_item
+        self.towns = set(towns)
+        self.stop_flag = threading.Event()
+        self.tracker = PickupTracker()
+        self._game = None
+
+    def sample(self):
+        """The items in the bag now, or None (not in a game, in town)."""
+        e = self.engine
+        r = getattr(e, "d2r", None)
+        if r is None:
+            return None
+        nav = getattr(e, "mem_nav", None)
+        game = getattr(nav, "_game", None) if nav is not None else None
+        if game != self._game:
+            self._game = game
+            self.tracker.reset()
+        try:
+            if nav is not None:
+                if nav.in_town():
+                    return None
+                if getattr(nav, "area", lambda: None)() in self.towns:
+                    return None
+        except Exception:
+            pass
+        try:
+            from .memory.d2r_items import Inventory
+            inv = Inventory.read(r)
+        except Exception as exc:
+            logger.debug("pickup watch: %s", exc)
+            return None
+        if inv is None:
+            self.tracker.reset()       # the menu / no player: start over
+            return None
+        return inv.bag()
+
+    def run(self) -> None:
+        while not self.stop_flag.is_set():
+            try:
+                bag = self.sample()
+                if bag is not None:
+                    for it in self.tracker.new_items(bag):
+                        try:
+                            self.on_item(it)
+                        except Exception as exc:
+                            logger.debug("pickup report failed: %s", exc)
+            except Exception as exc:            # never fatal
+                logger.debug("pickup watch tick failed: %s", exc)
+            self.stop_flag.wait(self.EVERY)

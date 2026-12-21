@@ -990,6 +990,9 @@ class SorceressCombat:
                 return key, f"cheap spell, it is alone (mana {mp:.0f}%)"
         return None
 
+    MOVE_FAIL_DEFER = 3.0     # s a caster leaves a target alone when the
+                              # move to its casting spot failed
+
     def _tactical_tick(self, tactics) -> bool:
         """One tick against the target tactics picks. False = fall back to
         the cluster logic below."""
@@ -1025,8 +1028,19 @@ class SorceressCombat:
             logger.info("TACTICS: %s -> %s", choice.reason,
                         "moving" if moved else "could not move")
             if not moved:
-                self.input.click(t.x, t.y, button="left")   # walk-click
-                time.sleep(0.3)
+                if kind in ("melee", "nova"):
+                    self.input.click(t.x, t.y, button="left")   # walk-click
+                    time.sleep(0.3)
+                else:
+                    # a caster does not walk-click into the pack: the move
+                    # to the casting spot failed (blocked, already there,
+                    # no route), so leave the target alone for a moment
+                    # instead. 2026-12-20: 190 'could not move' walked
+                    # straight at the pack.
+                    defer = getattr(tactics, "defer", None)
+                    if callable(defer):
+                        defer(t, self.MOVE_FAIL_DEFER)
+                    time.sleep(0.15)
             return True
         if kind == "nova" and t.distance_px > 180:
             moved = False

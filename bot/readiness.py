@@ -195,14 +195,23 @@ def assess(inv: Inventory, prof: Optional[BuildProfile] = None,
            hp_pct: float = 100.0,
            columns: Sequence[str] = DEFAULT_COLUMNS,
            failed_equips=(),
-           mana_pct: float = 100.0) -> Readiness:
+           mana_pct: float = 100.0,
+           hands_off: bool = False) -> Readiness:
     """failed_equips: items the game refused, or that an equip swapped out
     (MemTown.failed_equips) -- the same list the town plan uses. Without
     it the boss gate kept saying "better gear sitting in the bag" about a
-    ring the town trip would never put on (19:48 live, Tristram)."""
+    ring the town trip would never put on (19:48 live, Tristram).
+
+    hands_off: the character's gear is the user's (level 60+): the plan
+    may stash what it keeps but never equips, identifies, sells or drops,
+    so none of those may hold it back."""
     prof = prof or BuildProfile(char_class=inv.char_class)
     r = Readiness()
     plan = plan_gear(inv, prof, where="field", failed_equips=failed_equips)
+    if hands_off and plan is not None:
+        for k in ("identify", "equip", "sell", "drop"):
+            plan.keep += getattr(plan, k)
+            setattr(plan, k, [])
     r.plan = plan
     belt = inv.potions("belt")
     allp = inv.potions("all")

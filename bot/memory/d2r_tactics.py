@@ -422,6 +422,11 @@ class Tactics:
                         best_pt = (cx_w, cy_w)
         return best_pt if best_pt is not None else fallback
 
+    def defer(self, t, sec: float) -> None:
+        """Leave target `t` alone for `sec` seconds: the move to a casting
+        spot failed (blocked, already there, no route)."""
+        self._ignored[t.unit_id] = self.clock() + sec
+
     def _reposition(self, t, why: str,
                     player_xy: Optional[Tuple[float, float]] = None) -> Choice:
         n = self._moves.get(t.unit_id, 0) + 1

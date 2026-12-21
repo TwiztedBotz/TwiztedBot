@@ -54,6 +54,19 @@ from typing import Dict, List, Optional, Sequence
 
 DIFFICULTIES = ["normal", "nightmare", "hell"]
 
+# Nightmare and Hell: a quest's area may be this many levels above the
+# character. 2026-12-14 Sparky (Fire Ball) cleared Nightmare Andariel at
+# about 37 (Catacombs Level 4: monster level 43) while the planner still
+# asked 45-50 for Nightmare Act 1. Quest levels in progression.json are the
+# area's monster level minus this too (never under the Normal level), and
+# capped along the quest line (see _cap_quest_levels below).
+HIGHER_DIFF_GAP = 6
+# a farm area picked on the Setup tab is left alone when its monsters are
+# more than this many levels above the character in this difficulty
+# (2026-12-20: 'farm Tower Cellar Level 5' from Nightmare carried into Hell,
+# monster level 79 at character level 68)
+FARM_AREA_GAP = HIGHER_DIFF_GAP
+
 # Levels.txt ids (Act 1..5) used below
 AREA_NAMES = {
     1: "Rogue Encampment", 2: "Blood Moor", 3: "Cold Plains",
@@ -104,10 +117,13 @@ DEFAULT_FARM = [
     FarmRule(1, 1, 43, 36), FarmRule(1, 43, 48, 65),
     FarmRule(1, 48, 52, 76), FarmRule(1, 52, 56, 107),
     FarmRule(1, 56, 60, 111), FarmRule(1, 60, 100, 132),
-    # Hell
-    FarmRule(2, 1, 72, 16), FarmRule(2, 72, 78, 65),
-    FarmRule(2, 78, 82, 83), FarmRule(2, 82, 86, 107),
-    FarmRule(2, 86, 90, 111), FarmRule(2, 90, 100, 132),
+    # Hell (monster levels in Hell: Cold Plains 68, Catacombs 3 73,
+    # Rocky Waste 75, Spider Forest 79, River of Flame 85, Worldstone Keep
+    # Level 1 85. The old table sent a level 61-72 character to the Pit
+    # Level 2, monster level 85, to level up: 2026-12-20.)
+    FarmRule(2, 1, 74, 3), FarmRule(2, 74, 79, 41),
+    FarmRule(2, 79, 82, 76), FarmRule(2, 82, 86, 107),
+    FarmRule(2, 86, 90, 128), FarmRule(2, 90, 100, 132),
 ]
 
 
@@ -277,6 +293,39 @@ DEFAULT_QUESTS = [
           "next difficulty", boss=True, requires=["ancients"]),
 ]
 
+# where moving up a difficulty takes you: level_for_nightmare / level_for_hell
+# below (Blood Moor minus HIGHER_DIFF_GAP)
+_LINE_ENTRY = {"nightmare": 30, "hell": 61}
+
+
+def _uncapped_level(q: "Quest", diff: int, name: str) -> int:
+    """The Nightmare/Hell level of `q` by its area alone: monster level
+    minus HIGHER_DIFF_GAP, never under the Normal level. The rule before
+    2026-12-20 and the 'old default' merge_quests upgrades."""
+    from .area_levels import area_level
+    alvl = area_level(q.area, diff)
+    return max(q.level["normal"],
+               (alvl - HIGHER_DIFF_GAP) if alvl else 0)
+
+
+def _cap_quest_levels() -> None:
+    """Nightmare and Hell quest levels follow the quest line: the area's
+    rule (_uncapped_level), capped at one level per quest from the
+    difficulty's entry level. Since a quest gives at least a level of XP,
+    finishing one quest always leaves the character high enough for the
+    next in order -- no farming first, and never an area harder than the
+    quest itself. 2026-12-20: Hell Den of Evil asked level 73 (its area is
+    monster level 79) while Sparky came out of Nightmare at 68, and the
+    Hell farm table sent her to the Pit (85) to make up the difference.
+    """
+    for diff, name in ((1, "nightmare"), (2, "hell")):
+        entry = _LINE_ENTRY[name]
+        for i, q in enumerate(DEFAULT_QUESTS):
+            q.level[name] = min(_uncapped_level(q, diff, name), entry + i)
+
+
+_cap_quest_levels()
+
 
 # names as the game's quest log shows them (Setup tab, dashboard)
 QUEST_TITLES = {
@@ -328,8 +377,16 @@ def merge_quests(saved: List[dict]) -> List["Quest"]:
     out = []
     for d in DEFAULT_QUESTS:
         lv = dict(d.level)
-        lv.update({k: int(v) for k, v in levels.get(d.key, {}).items()
-                   if isinstance(v, (int, float))})
+        saved = {k: int(v) for k, v in levels.get(d.key, {}).items()
+                 if isinstance(v, (int, float))}
+        # a Nightmare/Hell level still equal to the old default (the area
+        # rule, uncapped) is upgraded to the quest-line level; a level the
+        # user changed by hand is kept
+        for diff, name in ((1, "nightmare"), (2, "hell")):
+            if saved.get(name) == _uncapped_level(d, diff, name) \
+                    and d.level[name] != _uncapped_level(d, diff, name):
+                saved[name] = d.level[name]
+        lv.update(saved)
         out.append(Quest(d.key, d.act, d.area, lv, d.reward, boss=d.boss,
                          npc=d.npc, claim=d.claim, main=d.main,
                          requires=list(d.requires)))
@@ -656,14 +713,6 @@ def _blocked_by(q: "Quest", cp: "CharProgress") -> List[str]:
     return blocked
 
 
-# Nightmare and Hell: a quest's area may be this many levels above the
-# character. 2026-12-14 Sparky (Fire Ball) cleared Nightmare Andariel at
-# about 37 (Catacombs Level 4: monster level 43) while the planner still
-# asked 45-50 for Nightmare Act 1. Quest levels in progression.json are the
-# area's monster level minus this too (never under the Normal level).
-HIGHER_DIFF_GAP = 6
-
-
 def _area_need(q: "Quest", difficulty: int,
                area_gap: Optional[int]) -> Optional[int]:
     """The character level the quest's area asks for (its monster level
@@ -679,10 +728,19 @@ def _area_need(q: "Quest", difficulty: int,
 
 
 def _too_hard(q: "Quest", level: int, difficulty: int,
-              area_gap: Optional[int]) -> Optional[str]:
-    """Why the quest's area is too hard for `level` now, or None."""
+              area_gap: Optional[int], early: int = 0) -> Optional[str]:
+    """Why the quest's area is too hard for `level` now, or None. Once the
+    quest is due by its own level threshold (level + early) the quest line
+    decides: a quest in order is never too hard, even when its area's
+    monster level is above the gap (Hell Den of Evil: 79, due at 61). The
+    area check guards quests pulled ahead of their threshold (a pick on
+    the Setup tab, questing early)."""
     need = _area_need(q, difficulty, area_gap)
     if need is None or level >= need:
+        return None
+    diff = DIFFICULTIES[difficulty] if 0 <= difficulty < len(DIFFICULTIES) \
+        else "normal"
+    if level + early >= q.level.get(diff, 999):
         return None
     from .area_levels import area_level
     return (f"its area's monsters are level "
@@ -774,10 +832,23 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
                 return Objective("claim", None,
                                  f"collect from {q.npc}: {q.reward} "
                                  f"({q.claim})", q.key)
-        area = farm_area or pick_farm_area(prog.farm, cp.difficulty, level,
-                                           learner=learner,
-                                           max_act=current_act(prog, cp))
-        return Objective("farm", area, f"level {level} (farming priority)")
+        why = ""
+        area = farm_area or None
+        if area is not None:
+            from .area_levels import area_level
+            alvl = area_level(area, cp.difficulty)
+            if alvl and level < alvl - FARM_AREA_GAP:
+                # the picked farm area belongs to another difficulty (or is
+                # above the character now): the farm rules decide instead
+                why = (f"; farm area {area} is monsters level {alvl} here, "
+                       f"{alvl - FARM_AREA_GAP} first")
+                area = None
+        if area is None:
+            area = pick_farm_area(prog.farm, cp.difficulty, level,
+                                  learner=learner,
+                                  max_act=current_act(prog, cp))
+        return Objective("farm", area,
+                         f"level {level} (farming priority{why})")
     early = QUEST_EARLY_LEVELS if priority == "questing" else 0
     act = current_act(prog, cp)
     unclaimed = []
@@ -801,8 +872,8 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
             elif _blocked_by(q, cp):
                 why = "needs " + ", ".join(
                     quest_title(r) for r in _blocked_by(q, cp))
-            elif _too_hard(q, level, cp.difficulty, area_gap):
-                why = _too_hard(q, level, cp.difficulty, area_gap)
+            elif _too_hard(q, level, cp.difficulty, area_gap, early):
+                why = _too_hard(q, level, cp.difficulty, area_gap, early)
             if why is None:
                 return Objective("boss" if q.boss else "quest", q.area,
                                  f"your pick on the Setup tab: {q.reward}",
@@ -882,7 +953,7 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
             continue
         need = q.level.get(diff, 999)
         if level + early < need or _too_hard(q, level, cp.difficulty,
-                                             area_gap):
+                                             area_gap, early):
             waiting = q                   # level up first, do not jump ahead
             break
         if q.boss:
@@ -903,11 +974,10 @@ def next_objective(level: int, prog: Progression, cp: CharProgress,
                           max_act=current_act(prog, cp))
     note = ""
     if waiting is not None:
-        hard = _too_hard(waiting, level, cp.difficulty, area_gap)
-        need_lv = max(waiting.level.get(diff, 999) - early,
-                      _area_need(waiting, cp.difficulty, area_gap) or 0)
-        note += (f" (next quest: {waiting.key} at level {need_lv}"
-                 + (f" -- {hard}" if hard else "") + ")")
+        # the quest line decides once a quest's threshold is reached (a due
+        # quest is never 'too hard' by its area): the threshold is the wait
+        need_lv = waiting.level.get(diff, 999) - early
+        note += f" (next quest: {waiting.key} at level {need_lv})"
     if skipped:
         note += f" (skipped for now: {', '.join(skipped)})"
     if unclaimed:

@@ -263,6 +263,12 @@ class BotEngine:
             def _tactics_move(goal):
                 res = _nav.move_toward((float(goal[0]), float(goal[1])),
                                        why="tactics")
+                if not getattr(res, "moved", False):
+                    # why a reposition failed: already there, blocked, ...
+                    logger.info("TACTICS: move to %.0f,%.0f: %s (%s)",
+                                goal[0], goal[1],
+                                getattr(res, "status", "blocked"),
+                                getattr(res, "detail", ""))
                 return bool(getattr(res, "moved", False))
             self.combat.tactics = Tactics(
                 reader, maps=_nav.maps, move=_tactics_move,
@@ -273,6 +279,7 @@ class BotEngine:
             from .memory.d2r_bosses import BossWatch
             self.boss_watch = BossWatch(reader, self.combat.tactics.flags)
             self.runner.boss_check = self._boss_check
+            self.runner.on_gate_stall = self._gate_stall_pause
             # scripted quests (bot/quests.py): The Search for Cain
             self.runner.quest_hook = self._quest_step
             self.runner.quest_near = self._quest_near
@@ -1040,6 +1047,7 @@ class BotEngine:
                 self.user_watch = None
                 ok = False
         self.start_trials()
+        self.start_pickup_watch()
         return ok
 
     def start_trials(self) -> bool:
@@ -3526,8 +3534,9 @@ class BotEngine:
             self._quest_inv = None
             self._plan_objective()
         else:
-            logger.warning("QUEST: %s -- the portal did not take us to %s",
-                           quest, stage.portal_to)
+            logger.warning("QUEST: %s -- the portal (mode %s) did not take "
+                           "us to %s", quest, getattr(portal, "mode", "?"),
+                           stage.portal_to)
         return True
 
     def _quest_insert(self, quest, stage, o, tries) -> bool:
@@ -3729,6 +3738,16 @@ class BotEngine:
                                stage.npc, what if ok else "could not talk")
         cp.save(self._progress_path)
         return ok
+
+    def _gate_stall_pause(self, area, why: str) -> None:
+        """The boss gate refused the area after its town trips again and
+        again: pause with the reason instead of skipping run after run
+        (2026-12-20: 206 skipped runs, 'no room for the drop')."""
+        if self._pause_flag.is_set():
+            return
+        logger.error("BOSS GATE: %s -- pausing (press [%s] to resume)",
+                     why, self.cfg.keys.pause.upper())
+        self.pause()
 
     def _boss_check(self, obj=None) -> bool:
         """True once the boss of the current quest objective is dead (and
@@ -4004,12 +4023,14 @@ class BotEngine:
                 town.hands_off = why_off
                 if why_off:
                     logger.warning("GEAR: hands off -- %s. The bot will not "
-                                   "sell, drop, stash, equip or buy gear; "
-                                   "potions, scrolls and repair only.",
-                                   why_off)
+                                   "sell, drop, equip or buy gear (it only "
+                                   "stashes what it keeps); potions, "
+                                   "scrolls and repair only.", why_off)
                 else:
                     logger.info("GEAR: managed by the bot (its own "
                                 "levelling character)")
+            if why_off:
+                self._gear_advisor(town, prof)
         try:
             import json
             os.makedirs("logs", exist_ok=True)
@@ -4089,6 +4110,41 @@ class BotEngine:
                 logger.warning("Character check failed: %s", exc)
         threading.Thread(target=work, daemon=True).start()
 
+    def _gear_advisor(self, town, prof) -> None:
+        """Hands off (level 60+): the bot will not touch the gear, but says
+        once per game what better gear the character already owns (bag or
+        stash) -- read-only, so it fits the hands-off rule (2026-12-20:
+        level 68 in a normal Great Helm and Splint Mail with uniques and
+        sets in stash page 4)."""
+        reader = getattr(self, "d2r", None)
+        if reader is None or town is None or prof is None:
+            return
+        nav = getattr(self, "mem_nav", None)
+        game = getattr(nav, "_game", None)
+        if game is None or getattr(self, "_advisor_game", None) == game:
+            return
+        self._advisor_game = game
+        try:
+            from .memory.d2r_items import Inventory
+            from .gear import plan_gear, potential_score
+            inv = Inventory.read(reader)
+            if inv is None:
+                return
+            plan = plan_gear(inv, town.prof or prof, where="town")
+            tips = []
+            for d in plan.equip:
+                cur = d.replaces
+                now = potential_score(cur, town.prof or prof) \
+                    if cur is not None else 0.0
+                then = potential_score(d.item, town.prof or prof)
+                tips.append(f"{d.item.describe()} in the {d.item.location} "
+                            f"for {d.slot}: {then:.0f} vs {now:.0f}")
+            if tips:
+                logger.info("GEAR ADVISOR (hands off -- nothing is changed, "
+                            "yours to equip): %s", "; ".join(tips))
+        except Exception as exc:
+            logger.debug("gear advisor failed: %s", exc)
+
     def _loot_found(self, item, reason: str) -> None:
         """MemLoot picked something up: record it if it is worth showing."""
         from .valuables import why_valuable
@@ -4104,12 +4160,55 @@ class BotEngine:
                            bool(getattr(item, "ethereal", False)))
         if not why:
             return
+        # the bag watch reports the same pickup a moment later (same unit
+        # id): record each item once
+        seen = self.__dict__.setdefault("_valuable_ids", {})
+        now = time.monotonic()
+        if len(seen) > 200:
+            for i in [i for i, t in seen.items() if now - t > 120.0]:
+                seen.pop(i, None)
+        uid = getattr(item, "id", None)
+        if uid is not None and uid in seen:
+            return
+        if uid is not None:
+            seen[uid] = now
         rec = self.valuables.add(code, item.quality, item.kind, level,
                                  self.area_name(), why,
                                  prof.name if prof else "", sockets,
                                  bool(getattr(item, "ethereal", False)))
         logger.info("VALUABLE: %s -- %s (level %d, %s)", rec["item"], why,
                     level, rec["area"])
+
+    def _bag_found(self, it) -> None:
+        """An item that newly appeared in the bag while in the field (the
+        memory bag watch, bot/valuables.PickupWatch): the bot's pickup or
+        the user's own by hand -- the same record as _loot_found."""
+        from types import SimpleNamespace
+        try:
+            kind = it.info.category
+        except Exception:
+            kind = "misc"
+        item = SimpleNamespace(cls=it.cls, id=getattr(it, "id", None),
+                               quality=it.quality, kind=kind,
+                               stats=it.stats or {},
+                               ethereal=bool(getattr(it, "ethereal", False)))
+        self._loot_found(item, "in the bag")
+
+    def start_pickup_watch(self) -> bool:
+        """Watch the bag in memory for new items whoever picked them up
+        (bot/valuables.PickupWatch). Runs while memory is attached, also
+        with the bot paused."""
+        if getattr(self, "_pickup_watch", None) is not None:
+            return True
+        try:
+            from .valuables import PickupWatch
+            self._pickup_watch = PickupWatch(self, self._bag_found)
+            self._pickup_watch.start()
+            return True
+        except Exception as exc:
+            logger.warning("Bag pickup watch not started: %s", exc)
+            self._pickup_watch = None
+            return False
 
     def area_name(self) -> str:
         """Last area the navigator saw (no memory read: safe for the GUI)."""

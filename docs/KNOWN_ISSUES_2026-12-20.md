@@ -24,6 +24,43 @@ Status after the next session (2026-12-20 evening):
 - Still open: 4-8, item 10 (Baal portal before the waves, cow level,
   pickup priority by level/class, valuables tracker/user pickups).
 
+Status after the review of the live Hell session (2026-12-20 evening):
+- Hell min levels: Nightmare/Hell quest levels are capped along the quest
+  line (enter + one level per quest, never above the area rule): Hell Den
+  of Evil 73 -> 61, Blood Raven 74 -> 62, Countess 73 -> 64 ... Following
+  the line no longer stalls on a level only a harder area could give.
+  A due quest is never "too hard" by its area (Fights: Smart still guards
+  early picks). Saved progression.json values equal to the old area rule
+  migrate to the line levels; hand-edited ones are kept.
+  DEFAULT_FARM Hell: Cold Plains (68) 1-74, Rocky Waste (75) 74-79, Spider
+  Forest (79) 79-82, River of Flame (85) 82-86, Worldstone Keep 1 (85)
+  86-90, Worldstone Chamber 90-100 (was: the Pit Level 2, 85, for 1-72).
+  A Setup-tab farm area from another difficulty is left alone when its
+  monster level here is more than 6 above the character (Tower Cellar 5
+  is 79 in Hell). Tests: tests/test_difficulty_levels.py.
+- Hands off at 60+ (206x BOSS GATE "no room for the drop"): the town plan
+  never stashed, so the bag could not be emptied; it now stashes what it
+  keeps (still never sells, drops, equips, identifies or buys gear) and
+  assess() ignores gear it will not wear. A boss gate that still refuses
+  the area 3 times in a game pauses the bot with the reason.
+  Tests: tests/test_hands_off.py.
+- Tactics: a failed move to a casting spot no longer walk-clicks into the
+  pack; a caster leaves that target alone 3 s, the move's status/detail is
+  logged. Tests: tests/test_tactics.py.
+- Baal portal failures were the old pre-waves clicks (see the opened-mode
+  fix); the warning now says the portal's mode.
+- Bag pickup watch (valuables tracker): new item ids in the bag in the
+  field are recorded whoever picked them up (bot or the user by hand),
+  once per item. Tests: tests/test_pickup_watch.py.
+- Town walk to our own portal stepping into it: no more "left town while
+  walking" (15x) -- it is the portal taken. Object clicks try a taller
+  point on the second attempt (18x "did not open after 2 clicks").
+- Gear advisor: once per game in hands off mode, logs better gear the
+  character already owns (bag or stash); read-only.
+- Not done: teleport landing accuracy / prefetch reuse (needs more than a
+  quick pass), "could not pick it up" for non-valuables (already 2 spots
+  and 6 for valuables), cow level and pickit priority rules.
+
 ## 1. Anya reward loop -- biggest time sink (FIX FIRST)
 - 612 town trips "collect from malah: +10 all resistances (scroll) (talk)" from 02:40 ET
   until ~10:50 ET. Every trip: talk to Malah, back out, same objective again.

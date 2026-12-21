@@ -761,6 +761,13 @@ class MemTown:
         unit_best, unit_stuck = float("inf"), 0
         while time.monotonic() < end and not self.interrupted():
             if started_in_town and self._in_town() is False:
+                if utype == UNIT_OBJECT and TOWN_PORTAL in set(cls_set):
+                    # walking at the town portal itself: a click on it steps
+                    # into the vortex and takes the character through -- that
+                    # is the way out, not a stray walk (15 warnings a day
+                    # 2026-12-20)
+                    logger.info("TOWN: stepped into the town portal -- taken")
+                    return True
                 logger.warning("TOWN: left town while walking -- stopping")
                 return False
             u, p = self._nearest(utype, cls_set)
@@ -3106,10 +3113,14 @@ class MemTown:
                          failed_equips=self.failed_equips,
                          stash_known=self._shared_items())
         if self.hands_off and plan is not None:
-            # A character the bot did not build (a level 99, another
-            # class): never sell, drop, stash, equip or swap its gear.
-            # Potions, scrolls, repair and the belt are still handled.
-            for k in ("identify", "equip", "stash", "sell", "drop"):
+            # A character the bot did not build (level 60+, another class):
+            # never sell, drop, equip, identify or buy its gear -- but it
+            # may put what it keeps into the stash. Without that the bag
+            # filled up with gear the bot would not touch, the boss gate
+            # kept saying "no room for the drop" and every run was skipped
+            # (2026-12-20, 206 times). Potions, scrolls, repair and the
+            # belt are still handled.
+            for k in ("identify", "equip", "sell", "drop"):
                 plan.keep += getattr(plan, k)
                 setattr(plan, k, [])
             plan.withdraw = []

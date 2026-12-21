@@ -62,6 +62,7 @@ CLICK_RANGE = 14.0                  # world units: close enough to just click
 WP_CLICK_RANGE = 8.0                # closer for waypoints before clicking
 WP_CLICK_UPS = (22, 40, 10)
 OBJ_UP_1080 = 22                    # px above the ground point (the sprite)
+OBJECT_CLICK_UPS = (OBJ_UP_1080, 55, 95)   # one per try, taller after a miss
 MAX_TRIES = 2
 
 OBJECTS: Dict[int, Tuple[str, str]] = {
@@ -668,10 +669,15 @@ class MemObjects:
                         self._give_up(o, "cannot walk there")
                 continue
             ok, why = worth_it(o, self.situation(), time.monotonic())
+            # a tall sprite (barrel, jar, shrine) is not at +22 px: the
+            # second click aims higher (2026-12-20: 18x 'did not open after
+            # 2 clicks', both at the same point)
+            ups = OBJECT_CLICK_UPS
+            up = ups[min(tries[o.id], len(ups) - 1)]
             sx, sy = self.r.world_to_screen(o.x, o.y, p.x, p.y)
-            sy -= int(OBJ_UP_1080 * self.r.screen_h / 1080)
-            logger.info("[OBJECT] %s at %.0f,%.0f, %.0f away (%s)",
-                        o.describe(), o.x, o.y, d, why)
+            sy -= int(up * self.r.screen_h / 1080)
+            logger.info("[OBJECT] %s at %.0f,%.0f, %.0f away (%s) +%dpx",
+                        o.describe(), o.x, o.y, d, why, up)
             self.input.click(int(sx), int(sy), button="left")
             changed = False
             for _ in range(int(3.5 / 0.1)):

@@ -154,15 +154,16 @@ def test_same_act_handles_none_area_and_cross_act_waypoints():
     eng.waypoints = types.SimpleNamespace(_skip={(5, "checked"): 9999999.0})
     nav = types.SimpleNamespace(area=lambda: 1, waypoint_hook=lambda h, t: None)
 
-    # Objective with area=None resolves to Act 1 Hell area (Pit Level 2 = 16)
+    # Objective with area=None resolves to the Act 1 Hell farm area
+    # (Cold Plains = 3; the old table's Pit Level 2 is monster level 85)
     obj_none = Objective("farm", None, "level 99")
     BotEngine._same_act(eng, obj_none, nav)
-    assert obj_none.area == 16, obj_none
+    assert obj_none.area == 3, obj_none
 
     # Act 5 objective when only Act 1 waypoints are known falls back to Act 1
     obj_a5 = Objective("farm", 111, "level 99")
     BotEngine._same_act(eng, obj_a5, nav)
-    assert obj_a5.area == 16, obj_a5
+    assert obj_a5.area == 3, obj_a5
 
     # Act 5 objective when Act 5 waypoint 111 IS known stays on 111
     eng._wp_known = lambda: {1, 6, 111}

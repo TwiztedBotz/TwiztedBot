@@ -597,8 +597,11 @@ def test_short_on_gold_buys_up_to_five():
 
 
 def test_hands_off_keeps_the_gear():
-    """A character the bot did not build (level 99 / another class): no
-    selling, equipping, stashing or dropping -- potions and scrolls only."""
+    """A character the bot did not build (level 60+ / another class): no
+    selling, identifying, equipping or dropping -- gear it keeps goes to
+    the stash, so the bag can still be emptied (2026-12-20: without that
+    the bag filled up and the boss gate said 'no room for the drop' on
+    every run for 206 runs)."""
     g = SimGame()
     g.add("cap", mode=1, body=1, x=1, stats={31: 3, 72: 10, 73: 10})
     g.add("sst", mode=1, body=4, x=4, quality=4,
@@ -623,7 +626,8 @@ def test_hands_off_keeps_the_gear():
     check("hand axe NOT sold", hax in g.items)
     check("ring NOT identified or worn", not ring.identified
           and ring.mode != 1)
-    check("rune NOT moved", rune in g.items and rune.page != 4)
+    check("rune kept: stashed, not sold or dropped",
+          rune in g.items and rune.page == 4)
     check("potions still bought", any("hp1" in d or "mp1" in d
                                       for d in rep.done), rep.done)
 

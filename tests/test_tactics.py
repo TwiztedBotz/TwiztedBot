@@ -265,6 +265,43 @@ def test_casts_that_do_nothing_still_move_it():
     assert tac.choose([t], (20, 20)).action in ("move", "skip")
 
 
+def test_a_caster_never_walk_clicks_the_pack_when_the_move_fails():
+    """2026-12-20: 190x 'TACTICS: 2 casts, no damage: changing position ->
+    could not move' then a walk-click at the target -- straight into the
+    pack. A caster now leaves the target for a moment instead."""
+    from bot.combat import SorceressCombat
+    clicks, deferred = [], []
+    t = T(7, 19, 30.0, 30.0)
+    t.x, t.y = 500, 400
+    choice = types.SimpleNamespace(
+        action="move", target=t, reason="2 casts, no damage: changing position",
+        vantage=(25.0, 25.0))
+    tac = types.SimpleNamespace(
+        ranged=None, cast_over_walls=None,
+        choose=lambda targets, here: choice,
+        move=lambda goal: False,
+        defer=lambda target, sec: deferred.append((target.unit_id, sec)))
+    c = SorceressCombat.__new__(SorceressCombat)
+    c._combat_kind = lambda: "ranged"
+    c._has_attack_skill = lambda: True
+    c.player_world = lambda: (0.0, 0.0)
+    c.character = None
+    c._targets = [t]
+    c.input = types.SimpleNamespace(
+        click=lambda *a, **k: clicks.append(("click", a, k)),
+        cast_at=lambda *a, **k: clicks.append(("cast", a, k)))
+    c.cfg = types.SimpleNamespace(keys=types.SimpleNamespace(),
+                                  timing=types.SimpleNamespace())
+    assert c._tactical_tick(tac) is True
+    assert clicks == []                         # not into the pack
+    assert deferred == [(7, SorceressCombat.MOVE_FAIL_DEFER)], deferred
+    # melee still walks at the target: the walk-click is its move
+    c._combat_kind = lambda: "melee"
+    clicks.clear()
+    assert c._tactical_tick(tac) is True
+    assert clicks and clicks[0][0] == "click", clicks
+
+
 def test_the_combat_loop_knows_blizzard_and_meteor():
     from bot.combat import LANDS_AT_TARGET
     assert 59 in LANDS_AT_TARGET and 56 in LANDS_AT_TARGET   # skills.txt

@@ -573,7 +573,10 @@ class QuestRunner:
             town.forget_portal()
             return False
         town.walk_to(UNIT_OBJECT, {TOWN_PORTAL}, near=6.0, timeout=20)
-        ok = town.take_portal(to_town=False)
+        if not nav.in_town():
+            ok = True                    # stepped into it while walking there
+        else:
+            ok = town.take_portal(to_town=False)
         logger.info("Portal: %s -> %s", "taken" if ok else "FAILED",
                     nav.status().get("area_name"))
         if ok and dest is not None:
@@ -757,20 +760,52 @@ class QuestRunner:
         inv = _look_inv(town)
         if inv is None:
             return None
+        hands_off = bool(getattr(town, "hands_off", None))
+        key = (getattr(nav, "_game", None), area)
         r = assess(inv, town.prof, columns=town.columns,
-                   failed_equips=getattr(town, "failed_equips", ()))
+                   failed_equips=getattr(town, "failed_equips", ()),
+                   hands_off=hands_off)
         if r.boss_ok:
+            self.__dict__.get("_gate_stalls", {}).pop(key, None)
             return None
         logger.warning("BOSS GATE (%s): not ready -- %s", BOSS_AREAS[area],
                        "; ".join(r.boss_reasons))
         self.town_trip("before " + BOSS_AREAS[area])
         inv = town.inv()
         r = assess(inv, town.prof, columns=town.columns,
-                   failed_equips=getattr(town, "failed_equips", ())) \
+                   failed_equips=getattr(town, "failed_equips", ()),
+                   hands_off=hands_off) \
             if inv else r
         if r.boss_ok:
+            self.__dict__.get("_gate_stalls", {}).pop(key, None)
             return None
         return "; ".join(r.boss_reasons)
+
+    BOSS_GATE_STALLS = 3     # town trips that did not open the boss gate
+
+    def _gate_stalled(self, nav, area, why: str) -> bool:
+        """True when the boss gate has refused this area this many times in
+        a row in this game: the town trips are not fixing it (no room for
+        the drop, gear it will not wear ...), so stop here and let the
+        engine pause instead of skipping every run in silence. 2026-12-20:
+        206 skipped runs in a row on the same "no room for the drop"."""
+        key = (getattr(nav, "_game", None), area)
+        stalls = self.__dict__.setdefault("_gate_stalls", {})
+        n = stalls.get(key, 0) + 1
+        if n < self.BOSS_GATE_STALLS:
+            stalls[key] = n
+            return False
+        stalls.pop(key, None)
+        logger.error("BOSS GATE (%s): still not ready after %d town trips "
+                     "this game (%s) -- pausing so it can be looked at",
+                     area, self.BOSS_GATE_STALLS, why)
+        hook = getattr(self, "on_gate_stall", None)
+        if callable(hook):
+            try:
+                hook(area, why)
+            except Exception as exc:
+                logger.debug("gate stall hook failed: %s", exc)
+        return True
 
     def _skip_clearing_here(self, area: Optional[int] = None) -> bool:
         """True while heading to an objective (transit / seeking waypoint /
@@ -832,6 +867,9 @@ class QuestRunner:
                 if why:
                     logger.warning("Skipping this area: not ready for its "
                                    "boss (%s)", why)
+                    if self._gate_stalled(nav, area, why):
+                        return StepResult(step, Outcome.ABORTED,
+                                          f"boss gate stalled: {why}")
                     if self._clock is time.monotonic:
                         end_wait = self._clock() + 2.0
                         while self._clock() < end_wait and not self._interrupted():
