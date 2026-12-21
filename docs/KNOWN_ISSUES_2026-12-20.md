@@ -61,6 +61,20 @@ Status after the review of the live Hell session (2026-12-20 evening):
   quick pass), "could not pick it up" for non-valuables (already 2 spots
   and 6 for valuables), cow level and pickit priority rules.
 
+Status 2026-12-20 late (user: "filling up the bag with junk still ... the 2
+polearms in the inventory right now are useless. we need well defined
+pickit lists"):
+- Pickit lists are explicit now (bot/pickit_rules.py, pickit/classes/*.json,
+  pickit/farming.json, pickit/README.md): uniques and sets only by base
+  code on the class's keep list (unique pax Poleaxe, 8hb Razor Bow, 2ax
+  Double Axe, gis Giant Sword, axe -> left on the ground; uap, oba, uit,
+  Tal Rasha's set -> kept). pickit.mode auto/leveling = own class list at
+  every level; the multi-class farming list only when pickit.mode=farming.
+  Rare/magic gated by can_use + thresholds; rare armour no longer kept
+  wholesale. Tests: tests/test_pickit_and_combat_fixes.py.
+- Still open from item 10: cow level; pickit priority by class/level is
+  now list-driven for pickup (the lists can be edited in pickit/).
+
 ## 1. Anya reward loop -- biggest time sink (FIX FIRST)
 - 612 town trips "collect from malah: +10 all resistances (scroll) (talk)" from 02:40 ET
   until ~10:50 ET. Every trip: talk to Malah, back out, same objective again.

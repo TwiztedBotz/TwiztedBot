@@ -60,6 +60,32 @@ bows and similar items that are no use to her, no runeword base and worth nothin
 7. Validate rule files on load and log a "would pick / would skip" line per ground
    item for a session, so rules can be tuned from the logs.
 
+## What was done (2026-12-20)
+
+User: "Having an issue with filling up the bag with junk still, for example
+the 2 polearms in the inventory right now are useless. we need well defined
+pickit lists". The loot log showed the sources: 10:15 unique `pax` (Poleaxe),
+13:11 unique `8hb` (Razor Bow), 11:19 unique `2ax` (Double Axe), plus unique
+`axe`, `gis`, and rare armours ("farming rare armor/class").
+
+- Uniques and sets are picked by explicit keep lists per class
+  (`unique_keep_codes`, `set_keep_codes` in `pickit/classes/<class>.json`;
+  rings/amulets/charms by type). `UNIQUE_KEEP_ANY` + `CLASS_UNIQUE_KEEP` +
+  `CLASS_SET_KEEP` in `bot/pickit_rules.py`. Anything else of those
+  qualities is left on the ground (was: every unique/set/crafted kept).
+- `pickit.mode`: auto/leveling = the character's own class list at its level
+  tier, at every level. The multi-class `farming.json` (all 8 classes) is
+  only used when `pickit.mode = farming`; before, level 60+, priority
+  Farming or a chosen farm area silently switched to it.
+- Rare/magic: only what the character can wear counts (plus jewellery,
+  circlet, charms, jewels). Rare armour is no longer kept wholesale; a
+  magic class item needs +skills (endgame +2, `magic_class_skill_min` /
+  `magic_skill_min`). Endgame generic socket bases: only the listed
+  `socket_bases` (no catch-all 2/3/4-socket bases).
+- `pickit/classes/*.json` and `pickit/farming.json` regenerated; an older
+  file gets the new keys (keep lists, thresholds) from the defaults when
+  loaded.
+
 Sources:
 - https://github.com/blizzhackers/pickits/blob/master/NipGuide.md
 - https://bhdocs.github.io/pickit/getting-started
@@ -67,4 +93,4 @@ Sources:
 - https://www.diablobytes.com/tools/loot-filter/
 - https://atma.purediablo.com/?p=11684
 - https://almarsguides.com/Computer/Games/Diablo2/Farming/LootWorthKeeping/UniqueandSetItems/
-- https://maxroll.gg/d2/items/runewords
+- https://maxroll.gg/d2r/items/runewords

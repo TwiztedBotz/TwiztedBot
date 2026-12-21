@@ -559,6 +559,82 @@ def test_merc_gold_guard_and_new_char_no_legacy_progress() -> None:
         os.chdir(orig_cwd)
 
 
+def test_pickit_keep_lists_leave_junk_and_other_classes_alone() -> None:
+    """2026-12-20: "filling up the bag with junk still ... we need well
+    defined pickit lists". A unique Poleaxe (pax), Razor Bow (8hb), Double
+    Axe (2ax) and Giant Sword (gis) were picked up by a level 69
+    Sorceress: every unique and set was kept, and from level 60 on the
+    multi-class farming list was used automatically."""
+    import json
+    tmp = tempfile.mkdtemp()
+    pdir = ensure_pickit_files(tmp)
+    sorc = BuildProfile(char_class="sorceress")
+    inv = Inventory(items=[owned("crs", mode=1, body=4, x=4, quality=2,
+                                 stats={194: 4})],
+                    level=69, strength=60, dexterity=55, gold=1329,
+                    char_class="sorceress")
+
+    for code in ("pax", "8hb", "2ax", "gis", "axe"):
+        got = evaluate_ground_item(gi(code, quality=7), inv, sorc,
+                                   mode="auto", base_dir=tmp)
+        check(f"unique {code} (not on the Sorceress list) is left alone",
+              got is None, str(got))
+    for code in ("uap", "oba", "uit", "rin"):
+        got = evaluate_ground_item(gi(code, quality=7), inv, sorc,
+                                   mode="auto", base_dir=tmp)
+        check(f"unique {code} is on the keep list", got == "unique (keep list)",
+              str(got))
+    check("Tal Rasha's amulet (set) is kept",
+          evaluate_ground_item(gi("amu", quality=5), inv, sorc, mode="auto",
+                               base_dir=tmp) == "set (keep list)")
+    check("a set piece not on the list (Heavy Boots) is left alone",
+          evaluate_ground_item(gi("vbt", quality=5), inv, sorc, mode="auto",
+                               base_dir=tmp) is None)
+    check("a rare polearm with high ED is left alone (not hers)",
+          evaluate_ground_item(gi("pax", quality=6, stats={17: 150}), inv,
+                               sorc, mode="auto", base_dir=tmp) is None)
+    check("a magic orb without skills is left alone at level 69",
+          evaluate_ground_item(gi("ob3", quality=4), inv, sorc, mode="auto",
+                               base_dir=tmp) is None)
+    check("a magic orb with +2 skills is picked",
+          evaluate_ground_item(gi("ob3", quality=4,
+                                  layered={(107, 47): 2}), inv, sorc,
+                               mode="auto", base_dir=tmp) is not None)
+
+    # the lists are in the JSON files
+    doc = json.load(open(os.path.join(pdir, "classes", "sorceress.json"),
+                         encoding="utf-8"))
+    check("sorceress.json carries the keep lists",
+          "uap" in doc["unique_keep_codes"] and "pax" not in doc["unique_keep_codes"]
+          and "amu" in doc["set_keep_codes"])
+
+    # a file written before the lists existed gets them from the defaults
+    old_dir = tempfile.mkdtemp()
+    ensure_pickit_files(old_dir)
+    path = os.path.join(old_dir, "pickit", "classes", "sorceress.json")
+    d = json.load(open(path, encoding="utf-8"))
+    for k in ("unique_keep_codes", "set_keep_codes", "unique_keep_types"):
+        d.pop(k, None)
+    json.dump(d, open(path, "w", encoding="utf-8"))
+    got = evaluate_ground_item(gi("uap", quality=7), inv, sorc, mode="auto",
+                               base_dir=old_dir)
+    check("an old pickit file still gets the keep lists", got == "unique (keep list)",
+          str(got))
+
+    # pickit mode: the class list by default, farming only when chosen
+    from bot.fsm import BotEngine
+    eng = BotEngine.__new__(BotEngine)
+    eng.cfg = BotConfig()
+    eng.cfg.character_level = 69
+    eng.cfg.priority = "farming"
+    eng.cfg.farm_area = 25
+    check("auto rules at level 69 stay on the character's class list",
+          eng._pickit_mode() == "leveling", eng._pickit_mode())
+    eng.cfg.pickit.mode = "farming"
+    check("pickit.mode = farming chooses the multi-class list",
+          eng._pickit_mode() == "farming", eng._pickit_mode())
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_") and callable(fn):

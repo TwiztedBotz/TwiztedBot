@@ -1219,6 +1219,14 @@ class BotGUI(tk.Tk):
                        "Leave empty for the bot's own rules. Save settings "
                        "to apply.").pack(anchor="w")
         self._entry(d2a, "pickit.d2agent_profile", "Profile", width=24)
+        ttk.Label(d2a, wraplength=1100, justify="left",
+                  style="PageMuted.TLabel",
+                  text="Bot's own rules (`pickit/classes/<class>.json`, "
+                       "`pickit/farming.json`): 'auto' / 'leveling' uses "
+                       "your class list for your level tier (early 1-24, "
+                       "mid 25-59, endgame 60+); 'farming' uses the "
+                       "multi-class list for all 8 classes.").pack(anchor="w")
+        self._entry(d2a, "pickit.mode", "Rules", width=16)
         cube = ttk.LabelFrame(tab, text="HORADRIC CUBE")
         cube.pack(fill="x", pady=(0, PAD))
         ttk.Label(cube, wraplength=1100, justify="left",

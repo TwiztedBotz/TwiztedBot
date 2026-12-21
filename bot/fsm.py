@@ -1806,15 +1806,16 @@ class BotEngine:
         return load_profile(name, app_dir())
 
     def _pickit_mode(self) -> str:
-        if str(getattr(self.cfg, "priority", "auto")).lower() == "farming":
-            return "farming"
-        if int(getattr(self.cfg, "farm_area", 0) or 0) > 0:
-            return "farming"
-        if int(getattr(self.cfg, "character_level", 1) or 1) >= 60:
-            return "farming"
-        obj = getattr(self, "objective", None)
-        if obj is not None and getattr(obj, "kind", None) == "farm" \
-                and int(getattr(self.cfg, "character_level", 1) or 1) >= 45:
+        """Which pickit rules decide what to pick up: the character's own
+        class list for its level tier by default (auto / leveling), or the
+        multi-class farming list only when the user chose it
+        (cfg.pickit.mode = farming). The Farming priority, a chosen farm
+        area and level 60+ no longer switch the loot rules: a level 69
+        Sorceress picked up other classes' items and a unique Poleaxe
+        that way (2026-12-20)."""
+        mode = str(getattr(getattr(self.cfg, "pickit", None), "mode", "")
+                   or "auto").lower()
+        if mode in ("farming", "farm", "all", "all_classes"):
             return "farming"
         return "leveling"
 

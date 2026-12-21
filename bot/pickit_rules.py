@@ -7,23 +7,33 @@ identified), stats (including socket count stat 194), and layered skill stats
 while still on the ground. This module evaluates ground items before the bot
 walks over to click them, preventing overburdened bags and wasted trips.
 
+Well defined pickit lists (2026-12-20): an item is picked up only when a
+rule names it. Uniques and sets are kept only when their base code is on the
+character's explicit keep list (`unique_keep_codes`, `set_keep_codes`;
+rings, amulets and charms by `*_keep_types`), runeword bases only when a
+`socket_bases` rule names the sockets and type/code, and a rare/magic item
+only when the character can wear it, it is jewellery/a circlet/a charm, or
+it beats what she wears. Everything else stays on the ground.
+
 Level tiers:
   - early   (1-24): Normal progression (Stealth/Lore/Leaf/Steel bases, early
                     upgrades, runes, gems, optional vendor magic when low gold)
   - mid    (25-59): Late Normal / Nightmare (Spirit/Insight/Rhyme/Treachery
                     bases, real upgrades, charms, jewels, runes, higher gems)
   - endgame (60-99): Hell / Endgame (elite/eth bases, high runes & crafting
-                    runes, flawless/perfect gems, uniques/sets, strong rares,
-                    charms, jewels; zero vendor trash)
+                    runes, flawless/perfect gems, uniques/sets from the keep
+                    lists, strong rares, charms, jewels; zero vendor trash)
 
 Modes:
-  - leveling: Tailored to the active character's class, archetype, skills, and
-              `prof.keep.my_classes`.
-  - farming:  Multi-character farming across ALL 8 classes (Amazon, Sorceress,
-              Necromancer, Paladin, Barbarian, Druid, Assassin, Warlock).
+  - leveling (auto, the default at every level): the character's own class
+              list for its level tier -- `pickit/classes/<class>.json`.
+  - farming:  the multi-class list across ALL 8 classes (Amazon, Sorceress,
+              Necromancer, Paladin, Barbarian, Druid, Assassin, Warlock),
+              only when chosen explicitly (`pickit.mode` = farming).
 
 Editable JSON rule files live under `pickit/classes/<class>.json` and
-`pickit/farming.json` (created automatically if missing).
+`pickit/farming.json` (created automatically if missing; pickit/README.md
+describes every key).
 """
 
 from __future__ import annotations
@@ -102,6 +112,97 @@ CRAFT_UTILITY_RUNES = {7, 8, 9, 10, 11, 12, 13, 15}  # Tal,Ral,Ort,Thul,Amn,Sol,
 UBER_MATERIAL_CODES = {
     "pk1", "pk2", "pk3", "dhn", "bey", "mbr", "fed", "toa", "tes", "ceh", "bet"
 }
+
+# ---- curated keep lists (2026-12-20) --------------------------------------
+# Uniques and sets are picked up only when their base code is on the
+# character's list (or the piece is jewellery / a charm). Every other
+# unique or set is vendor trash for that character: a level 69 Sorceress
+# filled her bag with a unique Poleaxe, Razor Bow, Double Axe and Giant
+# Sword because every unique and set was kept ("we need well defined
+# pickit lists"). Base codes, from item_table.py / the D2_Agent files.
+
+# worth keeping for any class: the staples every build or its Act 2
+# mercenary wants (Shako, Arachnid, Spirit/Insight-era armour, Stormshield,
+# Reaper's Toll / Tomb Reaver / Arioc's Needle ...)
+UNIQUE_KEEP_ANY = sorted({
+    # helms
+    "uap",   # Harlequin Crest (Shako)
+    "usk",   # Andariel's Visage
+    "urn",   # Crown of Ages
+    "uhm",   # Nightwing's Veil
+    "uh9",   # Giant Skull
+    "ci2",   # Kira's Guardian
+    "ci3",   # Griffon's Eye
+    # body armour
+    "uui",   # Ormus' Robes
+    "xea",   # Skin of the Vipermagi
+    "xpl",   # Skullder's Ire
+    "upl",   # Arkaine's Valor
+    "uar",   # Tyrael's Might
+    "xhn",   # Shaftstop (merc)
+    "uul",   # Steel Carapace (merc)
+    # gloves / belts / boots
+    "tgl",   # Magefist
+    "hgl",   # Frostburn
+    "uvg",   # Dracul's Grasp
+    "ulc",   # Arachnid Mesh
+    "umc",   # Verdungo's Hearty Cord
+    "zhb",   # Thundergod's Vigor
+    "ztb",   # Snowclash
+    "zlb",   # String of Ears
+    "uvb",   # Sandstorm Trek
+    "xhb",   # Gore Rider
+    "xtb",   # War Traveler
+    "xvb",   # Waterwalk
+    # shields
+    "uit",   # Stormshield
+    "xsh",   # Lidless Wall
+    "ush",   # Head Hunter's Glory
+    # caster weapon
+    "7dg",   # Wizardspike
+    # Act 2 mercenary weapons (runeword bases for Insight/Infinity are in
+    # socket_bases; these are the uniques worth keeping)
+    "7s8",   # The Reaper's Toll
+    "7pa",   # Tomb Reaver
+    "7sr",   # Arioc's Needle
+})
+
+# rings, amulets and charms: the base code cannot tell which unique/set it
+# is (every unique ring is 'rin'), and almost all are worth identifying
+UNIQUE_KEEP_TYPES = [10, 12, 83, 84, 85]
+SET_KEEP_TYPES = [10, 12]
+
+CLASS_UNIQUE_KEEP: Dict[str, List[str]] = {
+    "sorceress": ["oba", "obc", "obf"],           # Oculus, Eschuta's, Death's Fathom
+    "necromancer": ["7gw", "nea", "nef"],         # Death's Web, Homunculus, Darkforce Spawn
+    "paladin": ["pa9", "pac"],                    # Herald of Zakarum, Alma Negra
+    "barbarian": ["baa", "7wa", "7wh", "7fl", "7cr", "7mp", "72a", "7ws",
+                  "7sc", "7b8", "7bk"],
+    "amazon": ["ama", "amf", "6lw", "6sw"],       # Titan's, Thunderstroke, Windforce, Widowmaker
+    "druid": ["dra", "dre", "8ls"],               # Jalal's Mane, Ravenlore, Ribcracker
+    "assassin": ["9tw", "7wb", "7lw", "uhb"],     # Bartuc's, Jade Talon, Firelizard's, Shadow Dancers
+    "warlock": ["wac", "wae", "waf", "wad", "wa6"],   # the class grimoires
+}
+
+CLASS_SET_KEEP: Dict[str, List[str]] = {
+    "sorceress": ["amu", "oba", "uth", "xsk", "zmb",   # Tal Rasha's Wrappings
+                  "xmg"],                               # Trang-Oul's Claws
+    "necromancer": ["ne9", "uh9", "utc", "xmg", "xul"],   # Trang-Oul's Avatar
+    "paladin": ["7ws", "paf", "urn", "xar"],              # Griswold's Legacy
+    "barbarian": ["7m7", "ba5", "uar", "xhb", "xhg", "zhb"],   # Immortal King
+    "amazon": ["amc", "ci3", "uld", "xtg", "zvb"],        # M'avina's Battle Hymn
+    "druid": ["9mt", "dr8", "uul", "xtb"],                # Aldur's Watchtower
+    "assassin": ["7qr", "ucl", "xh9", "xmb"],             # Natalya's Odium
+    "warlock": [],
+}
+
+
+def _unique_keep_for(cls_name: str) -> List[str]:
+    return sorted(set(UNIQUE_KEEP_ANY) | set(CLASS_UNIQUE_KEEP.get(cls_name, ())))
+
+
+def _set_keep_for(cls_name: str) -> List[str]:
+    return sorted(set(CLASS_SET_KEEP.get(cls_name, ())))
 
 SKIP_POTION_CODES_LATE = {"hp1", "hp2", "hp3", "mp1", "mp2", "mp3"}
 
@@ -190,8 +291,6 @@ def _common_endgame_bases() -> List[dict]:
         _socket_rule("4os eth polearm (any elite)", [4], types=[34], eth_only=True),
         _socket_rule("4-5os Flail (HOTO/CTA)", [4, 5],
                      codes=sorted(CTA_HOTO_FLAIL_CODES)),
-        _socket_rule("5-6os Phase Blade / Berserker Axe", [5, 6],
-                     codes=sorted(GRIEF_MELEE_CODES)),
     ]
 
 
@@ -365,8 +464,15 @@ def _build_class_rules() -> Dict[str, dict]:
         },
     }
 
+    barb_extra_endgame = [
+        _socket_rule("5-6os Phase Blade / Berserker Axe (Grief)",
+                     [5, 6], codes=sorted(GRIEF_MELEE_CODES)),
+    ]
     rules: Dict[str, dict] = {}
     for cls_name, spec in class_specific.items():
+        endgame_bases = _common_endgame_bases() + spec["endgame_bases"]
+        if cls_name == "barbarian":
+            endgame_bases = endgame_bases + barb_extra_endgame
         rules[cls_name] = {
             "class": cls_name,
             "archetype": spec["archetype"],
@@ -374,6 +480,12 @@ def _build_class_rules() -> Dict[str, dict]:
             "class_code_prefixes": spec.get("class_code_prefixes", []),
             "weapon_types": spec["weapon_types"],
             "chase_magic_types": spec.get("chase_magic_types", []),
+            # the explicit keep lists: uniques / sets whose base code is here
+            # are picked up, anything else of those qualities is left alone
+            "unique_keep_codes": _unique_keep_for(cls_name),
+            "unique_keep_types": list(UNIQUE_KEEP_TYPES),
+            "set_keep_codes": _set_keep_for(cls_name),
+            "set_keep_types": list(SET_KEEP_TYPES),
             "tiers": {
                 "early": {
                     "level_range": [1, 24],
@@ -386,6 +498,8 @@ def _build_class_rules() -> Dict[str, dict]:
                     "vendor_magic_below_comfortable_gold": True,
                     "vendor_normal_below_comfortable_gold": False,
                     "rare_min_score": 25.0,
+                    "magic_skill_min": 1,
+                    "magic_class_skill_min": 1,
                     "socket_bases": _common_early_bases() + spec["early_bases"],
                 },
                 "mid": {
@@ -399,6 +513,8 @@ def _build_class_rules() -> Dict[str, dict]:
                     "vendor_magic_below_comfortable_gold": True,
                     "vendor_normal_below_comfortable_gold": False,
                     "rare_min_score": 45.0,
+                    "magic_skill_min": 1,
+                    "magic_class_skill_min": 1,
                     "socket_bases": _common_mid_bases() + spec["mid_bases"],
                 },
                 "endgame": {
@@ -412,7 +528,9 @@ def _build_class_rules() -> Dict[str, dict]:
                     "vendor_magic_below_comfortable_gold": False,
                     "vendor_normal_below_comfortable_gold": False,
                     "rare_min_score": 60.0,
-                    "socket_bases": _common_endgame_bases() + spec["endgame_bases"],
+                    "magic_skill_min": 2,
+                    "magic_class_skill_min": 2,
+                    "socket_bases": endgame_bases,
                 },
             },
         }
@@ -450,11 +568,21 @@ def _build_farming_rules() -> dict:
         "all_classes": True,
         "target_classes": list(ALL_CLASSES),
         "description": (
-            "Multi-character farming rules. Collects uniques, sets, high & "
+            "Multi-character farming rules (chosen explicitly: pickit.mode "
+            "= farming). Collects the listed uniques and sets, high & "
             "crafting runes, flawless/perfect gems, jewels, charms, strong "
             "rares, chase magic items, and premier runeword bases across ALL 8 "
             "classes while leaving vendor trash on the ground."
         ),
+        "unique_keep_codes": sorted(
+            set(UNIQUE_KEEP_ANY)
+            | {c for lst in CLASS_UNIQUE_KEEP.values() for c in lst}
+        ),
+        "unique_keep_types": list(UNIQUE_KEEP_TYPES),
+        "set_keep_codes": sorted(
+            {c for lst in CLASS_SET_KEEP.values() for c in lst}
+        ),
+        "set_keep_types": list(SET_KEEP_TYPES),
         "keep_qualities": ["unique", "set", "crafted"],
         "chase_magic_codes": sorted(
             JEWELLERY_CODES | CIRCLET_CODES | MONARCH_CODES | {"jew", "cjw"}
@@ -507,8 +635,9 @@ def _write_json_if_missing(path: str, payload: dict) -> None:
     if os.path.exists(path):
         return
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as fh:
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(payload, fh, indent=2)
+        fh.write("\n")
 
 
 def ensure_pickit_files(base_dir: str = ".", overwrite: bool = False) -> str:
@@ -527,16 +656,44 @@ def ensure_pickit_files(base_dir: str = ".", overwrite: bool = False) -> str:
         os.remove(farming)
     _write_json_if_missing(farming, FARMING_DEFAULTS)
     readme = os.path.join(root, "README.md")
+    if overwrite and os.path.exists(readme):
+        os.remove(readme)
     if not os.path.exists(readme):
-        with open(readme, "w", encoding="utf-8") as fh:
+        with open(readme, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(
                 "# Pickit Rules\n\n"
-                "- `classes/<class>.json`: Class-specific leveling rules across "
-                "`early` (1-24), `mid` (25-59), and `endgame` (60-99) for all 8 "
-                "classes (`amazon`, `sorceress`, `necromancer`, `paladin`, "
-                "`barbarian`, `druid`, `assassin`, `warlock`).\n"
-                "- `farming.json`: Multi-character farming rules used during farming "
-                "mode (collects gear and bases across all 8 classes without vendor trash).\n"
+                "Every ground item is judged before the bot walks to it: it is\n"
+                "picked up only when a rule names it. What is NOT named is left\n"
+                "on the ground.\n\n"
+                "- `classes/<class>.json`: the character's own list, used by\n"
+                "  default (`pickit.mode` = auto / leveling). Tiers: `early`\n"
+                "  (1-24), `mid` (25-59), `endgame` (60-99), for all 8 classes\n"
+                "  (`amazon`, `sorceress`, `necromancer`, `paladin`,\n"
+                "  `barbarian`, `druid`, `assassin`, `warlock`).\n"
+                "- `farming.json`: the multi-class list for all 8 classes, used\n"
+                "  only when `pickit.mode` = farming.\n\n"
+                "## What is in a class file\n\n"
+                "- `unique_keep_codes`: base codes of uniques worth picking up\n"
+                "  for this class and its mercenary (e.g. `uap` Harlequin Crest,\n"
+                "  `ulc` Arachnid Mesh, `oba` The Oculus). Every other unique is\n"
+                "  vendor trash for this character and is left alone.\n"
+                "- `set_keep_codes`: base codes of the set pieces worth keeping\n"
+                "  (e.g. Tal Rasha's Wrappings `amu oba uth xsk zmb`).\n"
+                "- `unique_keep_types` / `set_keep_types`: item types always\n"
+                "  worth a look: rings (10), amulets (12), charms (83-85).\n"
+                "- `tiers.<tier>.min_rune` / `utility_runes`: runes by number.\n"
+                "- `tiers.<tier>.gem_grades`: gem grades (chipped ... perfect).\n"
+                "- `tiers.<tier>.socket_bases`: runeword bases -- socket counts,\n"
+                "  types or codes, for this class and its mercenary (Spirit\n"
+                "  sword/Monarch, Insight/Infinity polearms, ...).\n"
+                "- `tiers.<tier>.rare_min_score`, `magic_skill_min`,\n"
+                "  `magic_class_skill_min`: thresholds for rare and magic items\n"
+                "  the character can wear; jewellery, circlets, charms and\n"
+                "  jewels are always identified.\n"
+                "- `weapon_types`, `class_types`, `chase_magic_types`: what the\n"
+                "  class wields.\n\n"
+                "Edit the JSON files, save, restart the bot (a file written\n"
+                "before a key existed gets the missing key from the defaults).\n"
             )
     return root
 
@@ -567,6 +724,16 @@ class _PickitCache:
             with open(path, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
             if isinstance(data, dict) and "tiers" in data:
+                # a file written before a key existed (the keep lists of
+                # 2026-12-20) gets that key from the defaults; what the
+                # user wrote in the file is kept
+                for k, v in default.items():
+                    data.setdefault(k, v)
+                for tier, spec in (default.get("tiers") or {}).items():
+                    got = data.get("tiers", {}).get(tier)
+                    if isinstance(got, dict):
+                        for k, v in spec.items():
+                            got.setdefault(k, v)
                 self._cache[path] = (mt, data)
                 return data
         except Exception:
@@ -741,12 +908,16 @@ def _class_for_code_or_info(info: ItemInfo) -> Optional[str]:
 
 
 def _resolve_mode(mode: str, level: int) -> str:
+    """'leveling' = the character's own class list for its level tier
+    (early/mid/endgame), the default at every level. 'farming' = the
+    multi-class list covering all 8 classes, only when chosen explicitly
+    (pickit.mode = farming): 2026-12-20, auto used to switch to the
+    multi-class list at level 60, and a level 69 Sorceress picked up a
+    unique Poleaxe, Razor Bow and other classes' items."""
     m = (mode or "auto").lower()
-    if m in ("farming", "farm"):
+    if m in ("farming", "farm", "all", "all_classes"):
         return "farming"
-    if m in ("leveling", "quest", "questing"):
-        return "leveling"
-    return "farming" if level >= 60 else "leveling"
+    return "leveling"
 
 
 def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
@@ -867,10 +1038,29 @@ def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
     if code in UBER_MATERIAL_CODES or info.cls in ROTW_SPECIAL_RANGE:
         return ("endgame material", True)
 
-    # 7. Uniques, Sets, Crafted (always kept across all classes & modes)
+    # 7. Uniques, Sets, Crafted: the explicit keep lists decide. A unique
+    # or set whose base code is not on the list (and is not jewellery or a
+    # charm) is vendor trash for this character: a unique Poleaxe, Razor
+    # Bow, Double Axe and Giant Sword were kept for a level 69 Sorceress
+    # when every unique and set was picked (2026-12-20).
     if q in (Q_UNIQUE, Q_SET, Q_CRAFTED):
-        name = {Q_UNIQUE: "unique", Q_SET: "set", Q_CRAFTED: "crafted"}[q]
-        return (name, True)
+        if q == Q_CRAFTED:
+            return ("crafted", True)
+        if q == Q_UNIQUE:
+            keep = set(rule_doc.get("unique_keep_codes", ())) \
+                | set(tier_cfg.get("unique_keep_codes", ()))
+            kinds = set(rule_doc.get("unique_keep_types", ())) \
+                | set(tier_cfg.get("unique_keep_types", ()))
+            if code in keep or t in kinds:
+                return ("unique (keep list)", True)
+            return (None, False)
+        keep = set(rule_doc.get("set_keep_codes", ())) \
+            | set(tier_cfg.get("set_keep_codes", ()))
+        kinds = set(rule_doc.get("set_keep_types", ())) \
+            | set(tier_cfg.get("set_keep_types", ()))
+        if code in keep or t in kinds:
+            return ("set (keep list)", True)
+        return (None, False)
 
     # 8. Low quality (cracked / crude / damaged)
     if q == Q_LOW:
@@ -914,10 +1104,11 @@ def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
         rw_why = _socket_base_reason(rw_rules, item, info, sockets or 2)
         if rw_why:
             return (rw_why, True)
-        # In leveling early mode, accept 2/3/4os generic shields/helms/armor
-        # that weren't explicitly caught only if sockets in prof.keep.socket_counts
-        # and it's actually usable by player or merc.
-        if (resolved_mode == "leveling" and sockets in prof.keep.socket_counts
+        # Early/mid only: a generic 2/3/4-socket base the rules above did
+        # not name (the endgame list is the socket_bases above and nothing
+        # else -- 2026-12-20: "well defined pickit lists").
+        if (resolved_mode == "leveling" and tier != "endgame"
+                and sockets in prof.keep.socket_counts
                 and info.type in set(rule_doc.get("weapon_types", ())) | {2, 3, 37}):
             return (f"{sockets}-socket base", True)
         return (None, False)
@@ -962,7 +1153,10 @@ def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
         rare_floor = float(tier_cfg.get("rare_min_score", prof.keep.rare_min_score))
         # High stat roll visible in memory (for self or alt class)
         if potential_score(owned, prof) >= rare_floor:
-            return ("high-score rare", True)
+            if resolved_mode == "farming":
+                return ("high-score rare", True)
+            if can_use(owned, inv, prof):
+                return ("high-score rare", True)
         if resolved_mode == "farming":
             if t in set(rule_doc.get("rare_armor_types", ())):
                 return ("farming rare armor/class", True)
@@ -973,10 +1167,14 @@ def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
             if stats.get(S["ED_DMG"], 0) >= 100 or stats.get(S["FCR"], 0) >= 10:
                 return ("strong rare mod roll", True)
             return (None, False)
-        # Leveling mode: keep rares if usable/my_classes or low on gold with room
+        # The character's own class list: a rare must be wearable by her
+        # to be worth a slot. 2026-12-20: every rare armour piece of any
+        # type was kept at every level ("farming rare armor/class", "rare").
+        if not can_use(owned, inv, prof):
+            return (None, False)
         if owner_cls and owner_cls not in my_classes and not low_gold:
             return (None, False)
-        if tier == "early" or t in RARE_ARMOR_TYPES or owner_cls in my_classes:
+        if tier == "early" or owner_cls in my_classes:
             return ("rare", True)
         if low_gold and inv is not None and inv.bag_free_cells() >= 8:
             return ("rare (sell for gold)", True)
@@ -1003,17 +1201,24 @@ def _evaluate_reason(item, inv: Optional[Inventory], prof: BuildProfile,
             if other_class_skill_bonus(owned, prof, classes=ALL_CLASSES) >= 2:
                 return ("magic +skills", True)
             return (None, False)
-        # Leveling mode:
+        # Leveling mode (the character's own class list). A magic class
+        # item is worth a slot only with the skills the tier asks for
+        # (endgame +2); 2026-12-20: every magic orb was picked, with or
+        # without skills.
+        skill_min = int(tier_cfg.get("magic_skill_min", 1) or 1)
+        class_min = int(tier_cfg.get("magic_class_skill_min", 1) or 1)
         if owner_cls is not None:
             if owner_cls == prof.char_class or owner_cls in my_classes:
-                return (f"magic {owner_cls} item", True)
+                if _skill_bonus_total(layered) >= class_min:
+                    return (f"magic {owner_cls} +skills", True)
+                return (None, False)
             if other_class_skill_bonus(owned, prof) >= 2:
                 return ("magic +skills", True)
             # Foreign class item: ignore unless genuinely poor and roomy
             if not (low_gold and inv is not None and inv.bag_free_cells() >= 14):
                 return (None, False)
         # Own-class skill sticks / caster bases
-        if t in (24, 25, 26) and _skill_bonus_total(layered) >= 1:
+        if t in (24, 25, 26) and _skill_bonus_total(layered) >= skill_min:
             return ("magic +skill weapon", True)
         # Wearable armor slots in early/mid (boots/gloves/belt/helm) with empty slot
         if (inv is not None and tier in ("early", "mid")

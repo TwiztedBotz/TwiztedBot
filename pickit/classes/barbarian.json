@@ -20,6 +20,71 @@
   "chase_magic_types": [
     72
   ],
+  "unique_keep_codes": [
+    "72a",
+    "7b8",
+    "7bk",
+    "7cr",
+    "7dg",
+    "7fl",
+    "7mp",
+    "7pa",
+    "7s8",
+    "7sc",
+    "7sr",
+    "7wa",
+    "7wh",
+    "7ws",
+    "baa",
+    "ci2",
+    "ci3",
+    "hgl",
+    "tgl",
+    "uap",
+    "uar",
+    "uh9",
+    "uhm",
+    "uit",
+    "ulc",
+    "umc",
+    "upl",
+    "urn",
+    "ush",
+    "usk",
+    "uui",
+    "uul",
+    "uvb",
+    "uvg",
+    "xea",
+    "xhb",
+    "xhn",
+    "xpl",
+    "xsh",
+    "xtb",
+    "xvb",
+    "zhb",
+    "zlb",
+    "ztb"
+  ],
+  "unique_keep_types": [
+    10,
+    12,
+    83,
+    84,
+    85
+  ],
+  "set_keep_codes": [
+    "7m7",
+    "ba5",
+    "uar",
+    "xhb",
+    "xhg",
+    "zhb"
+  ],
+  "set_keep_types": [
+    10,
+    12
+  ],
   "tiers": {
     "early": {
       "level_range": [
@@ -57,6 +122,8 @@
       "vendor_magic_below_comfortable_gold": true,
       "vendor_normal_below_comfortable_gold": false,
       "rare_min_score": 25.0,
+      "magic_skill_min": 1,
+      "magic_class_skill_min": 1,
       "socket_bases": [
         {
           "label": "2os armor (Stealth)",
@@ -189,6 +256,8 @@
       "vendor_magic_below_comfortable_gold": true,
       "vendor_normal_below_comfortable_gold": false,
       "rare_min_score": 45.0,
+      "magic_skill_min": 1,
+      "magic_class_skill_min": 1,
       "socket_bases": [
         {
           "label": "2-3os armor (Smoke/Treachery/Hustle)",
@@ -370,6 +439,8 @@
       "vendor_magic_below_comfortable_gold": false,
       "vendor_normal_below_comfortable_gold": false,
       "rare_min_score": 60.0,
+      "magic_skill_min": 2,
+      "magic_class_skill_min": 2,
       "socket_bases": [
         {
           "label": "3-4os elite light armor",
@@ -480,8 +551,22 @@
           "class_skill_min": 0
         },
         {
-          "label": "5-6os Phase Blade / Berserker Axe",
+          "label": "3os +skill Barbarian helm (Delirium)",
           "sockets": [
+            3
+          ],
+          "types": [
+            72
+          ],
+          "codes": [],
+          "slots": [],
+          "eth_only": false,
+          "class_skill_min": 2
+        },
+        {
+          "label": "4-6os elite sword/axe/polearm (Oath/Grief/BotD)",
+          "sockets": [
+            4,
             5,
             6
           ],
@@ -499,22 +584,8 @@
           "class_skill_min": 0
         },
         {
-          "label": "3os +skill Barbarian helm (Delirium)",
+          "label": "5-6os Phase Blade / Berserker Axe (Grief)",
           "sockets": [
-            3
-          ],
-          "types": [
-            72
-          ],
-          "codes": [],
-          "slots": [],
-          "eth_only": false,
-          "class_skill_min": 2
-        },
-        {
-          "label": "4-6os elite sword/axe/polearm (Oath/Grief/BotD)",
-          "sockets": [
-            4,
             5,
             6
           ],

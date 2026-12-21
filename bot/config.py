@@ -377,6 +377,11 @@ class CubeConfig:
 
 @dataclass
 class PickitConfig:
+    # Which list the bot's own rules use: "auto"/"leveling" = the
+    # character's class list for its level tier (pickit/classes/<class>.json),
+    # "farming" = the multi-class list covering all 8 classes
+    # (pickit/farming.json). Limits of the lists are in pickit/README.md.
+    mode: str = "auto"
     # A D2_Agent pickit imported with tools/import_d2agent_pickit.py (a name
     # under pickit/d2agent/, e.g. "STRICT"). Empty: the bot's own rules.
     d2agent_profile: str = ""

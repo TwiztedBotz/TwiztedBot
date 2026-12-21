@@ -16,6 +16,62 @@
     25,
     70
   ],
+  "unique_keep_codes": [
+    "7dg",
+    "7gw",
+    "7pa",
+    "7s8",
+    "7sr",
+    "ci2",
+    "ci3",
+    "hgl",
+    "nea",
+    "nef",
+    "tgl",
+    "uap",
+    "uar",
+    "uh9",
+    "uhm",
+    "uit",
+    "ulc",
+    "umc",
+    "upl",
+    "urn",
+    "ush",
+    "usk",
+    "uui",
+    "uul",
+    "uvb",
+    "uvg",
+    "xea",
+    "xhb",
+    "xhn",
+    "xpl",
+    "xsh",
+    "xtb",
+    "xvb",
+    "zhb",
+    "zlb",
+    "ztb"
+  ],
+  "unique_keep_types": [
+    10,
+    12,
+    83,
+    84,
+    85
+  ],
+  "set_keep_codes": [
+    "ne9",
+    "uh9",
+    "utc",
+    "xmg",
+    "xul"
+  ],
+  "set_keep_types": [
+    10,
+    12
+  ],
   "tiers": {
     "early": {
       "level_range": [
@@ -53,6 +109,8 @@
       "vendor_magic_below_comfortable_gold": true,
       "vendor_normal_below_comfortable_gold": false,
       "rare_min_score": 25.0,
+      "magic_skill_min": 1,
+      "magic_class_skill_min": 1,
       "socket_bases": [
         {
           "label": "2os armor (Stealth)",
@@ -179,6 +237,8 @@
       "vendor_magic_below_comfortable_gold": true,
       "vendor_normal_below_comfortable_gold": false,
       "rare_min_score": 45.0,
+      "magic_skill_min": 1,
+      "magic_class_skill_min": 1,
       "socket_bases": [
         {
           "label": "2-3os armor (Smoke/Treachery/Hustle)",
@@ -352,6 +412,8 @@
       "vendor_magic_below_comfortable_gold": false,
       "vendor_normal_below_comfortable_gold": false,
       "rare_min_score": 60.0,
+      "magic_skill_min": 2,
+      "magic_class_skill_min": 2,
       "socket_bases": [
         {
           "label": "3-4os elite light armor",
@@ -456,25 +518,6 @@
             "7fl",
             "9fl",
             "fla"
-          ],
-          "slots": [],
-          "eth_only": false,
-          "class_skill_min": 0
-        },
-        {
-          "label": "5-6os Phase Blade / Berserker Axe",
-          "sockets": [
-            5,
-            6
-          ],
-          "types": [],
-          "codes": [
-            "72h",
-            "7bt",
-            "7cr",
-            "7fb",
-            "7gd",
-            "7wa"
           ],
           "slots": [],
           "eth_only": false,
